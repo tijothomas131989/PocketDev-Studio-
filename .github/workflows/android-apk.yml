@@ -92,16 +92,27 @@ jobs:
         if: github.event_name != 'pull_request'
         env:
           GH_TOKEN: ${{ github.token }}
+          APK: ${{ steps.apk.outputs.name }}
+          SHA7: ${{ steps.apk.outputs.sha }}
         run: |
           if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
             TAG="${GITHUB_REF_NAME}"
           else
-            TAG="apk-${{ github.run_number }}-${{ steps.apk.outputs.sha }}"
+            TAG="apk-${{ github.run_number }}-${SHA7}"
+            git tag "$TAG" "${GITHUB_SHA}"
+            git push origin "refs/tags/$TAG" || { echo "::warning::could not push tag $TAG"; }
           fi
-          gh release create "$TAG" "${{ steps.apk.outputs.name }}" \
-            --target "${GITHUB_SHA}" \
-            --title "PocketDev Studio APK ${TAG}" \
-            --notes "Debug-signed Android build of ${GITHUB_SHA}. Download the .apk on your phone and open it to install (allow installs from your browser if Android asks)." \
-            --prerelease
-          echo "### APK ready" >> "$GITHUB_STEP_SUMMARY"
-          echo "https://github.com/${GITHUB_REPOSITORY}/releases/tag/${TAG}" >> "$GITHUB_STEP_SUMMARY"
+          if gh release create "$TAG" "$APK" \
+              --verify-tag \
+              --title "PocketDev Studio APK ${TAG}" \
+              --notes "Debug-signed Android build of ${GITHUB_SHA}. Download the .apk on your phone and open it to install (allow installs from your browser if Android asks)." \
+              --prerelease; then
+            echo "### APK ready" >> "$GITHUB_STEP_SUMMARY"
+            echo "https://github.com/${GITHUB_REPOSITORY}/releases/tag/${TAG}" >> "$GITHUB_STEP_SUMMARY"
+          else
+            # The APK itself built fine and is in this run's artifacts.
+            echo "::warning::Release upload failed. Download the APK from this run's Artifacts section instead."
+            echo "### Release upload failed" >> "$GITHUB_STEP_SUMMARY"
+            echo "The APK is still available under **Artifacts** on this run (pocketdev-android-apk)." >> "$GITHUB_STEP_SUMMARY"
+            echo "Repo setting to check: Settings > Actions > General > Workflow permissions > Read and write." >> "$GITHUB_STEP_SUMMARY"
+          fi
