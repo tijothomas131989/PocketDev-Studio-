@@ -10,6 +10,10 @@ import { LayoutSummary } from "home.slint";
 
 export component WorkspaceScreen inherits ScrollView {
     in property <length> window-width;
+    in property <[image]> terminal-rows;
+    in property <length> terminal-cell-height;
+    in property <string> terminal-text;
+    callback terminal-grid-resized(length, length);
 
     property <int> n: PdLayout.panes;
     property <length> gap: PdMetrics.gap;
@@ -52,12 +56,11 @@ export component WorkspaceScreen inherits ScrollView {
         width: root.pane-w;
         height: root.n == 1 ? self.preferred-height : root.row-h;
         caption: "Terminal";
-        lines: [
-            { spans: [{ text: "~/pocketdev", ansi: 1 }, { text: "$ cargo xtask ci", ansi: 0 }] },
-            { spans: [{ text: "ok", ansi: 2 }, { text: "fmt clippy test deny layers colors", ansi: 7 }] },
-            { spans: [{ text: "warn", ansi: 3 }, { text: "err", ansi: 4 }, { text: "magenta", ansi: 5 }, { text: "cyan", ansi: 6 }] },
-            { spans: [{ text: "~/pocketdev", ansi: 1 }, { text: "$", ansi: 0 }] },
-        ];
+        rows: root.terminal-rows;
+        cell-height: root.terminal-cell-height;
+        text: root.terminal-text;
+        preferred-lines: 9;
+        grid-resized(w, h) => { root.terminal-grid-resized(w, h); }
     }
     inspector := CardA {
         x: root.n == 3 ? root.pad + 2 * (root.pane-w + root.gap) : root.pad;

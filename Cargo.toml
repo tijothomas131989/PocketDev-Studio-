@@ -83,6 +83,8 @@ slint = "1.19"
 # Terminal model (domain): pure parser state machine and character widths.
 vte = "0.15"
 unicode-width = "0.2"
+# Terminal glyph rasterisation (presentation).
+ab_glyph = "0.2"
 # Logging facade (no I/O). Allowed in the application layer; subscribers live in infrastructure.
 tracing = { version = "0.1", default-features = false, features = ["std", "attributes"] }
 tracing-subscriber = { version = "0.3", default-features = false, features = ["std", "registry"] }

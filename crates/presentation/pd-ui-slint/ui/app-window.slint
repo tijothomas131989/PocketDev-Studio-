@@ -25,6 +25,11 @@ export component AppWindow inherits Window {
     in property <string> app-version;
     in property <string> platform-name;
     in property <string> milestone;
+    // Workspace terminal (Stage 1.2): one image per row, drawn in Rust.
+    in property <[image]> terminal-rows;
+    in property <length> terminal-cell-height: 19px;
+    in property <string> terminal-text;
+    callback terminal-grid-resized(length, length);
     in property <[CapabilityRow]> capabilities;
 
     // Self-check (0.3).
@@ -157,6 +162,10 @@ export component AppWindow inherits Window {
                 }
                 if root.route == 1: WorkspaceScreen {
                     window-width: root.width;
+                    terminal-rows: root.terminal-rows;
+                    terminal-cell-height: root.terminal-cell-height;
+                    terminal-text: root.terminal-text;
+                    terminal-grid-resized(w, h) => { root.terminal-grid-resized(w, h); }
                 }
                 if root.route == 2: AppearanceScreen {
                     appearance-title: root.appearance-title;

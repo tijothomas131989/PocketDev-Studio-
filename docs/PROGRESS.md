@@ -668,9 +668,9 @@ Plan (each step: build, tests, CI, a record here):
 
 | Step | What | Status |
 |---|---|---|
-| 1.1 | Terminal model: `pd-terminal` (domain) | **Done** |
-| 1.2 | Renderer C in `pd-ui-slint`: `TerminalSurface`, theme palette, scale factor, cursor, selection, faster blending, frame-time probe | Next |
-| 1.3 | Local sessions: `pd-pty` (infrastructure) and a terminal screen on desktop; Android `/system/bin/sh` | — |
+| 1.1 | Terminal model: `pd-terminal` (domain) | **Done** (CI run 47681495667 green) |
+| 1.2 | Renderer C in `pd-ui-slint`: `TerminalSurface`, theme palette, scale factor, cursor, selection, faster blending, frame-time probe | **Done** |
+| 1.3 | Local sessions: `pd-pty` (infrastructure) and a terminal screen on desktop; Android `/system/bin/sh` | Next |
 | 1.4 | Web: bind the terminal to the remote session (gateway protocol from S1.3) | — |
 | 1.5 | Input on every platform: keyboard, touch selection, paste, extra-keys row on phones | — |
 
@@ -713,3 +713,45 @@ Plan (each step: build, tests, CI, a record here):
   - DCS (Sixel) is ignored.
 
 **Local gate:** `cargo xtask ci` passes (24 crates).
+
+### 1.2 Terminal renderer (2026-12-06)
+`pd_ui_slint::terminal`, decided in ADR 0011.
+- **What it draws:**
+  - one image per row, at the window's scale factor and shown pixel for pixel;
+  - the theme's terminal palette, following theme transitions frame by frame;
+  - bold, dim, underline, strike-through, inverse, hidden and reverse video;
+  - the selection, and block, underline and bar cursors (an outline without focus; blinking
+    redraws one row);
+  - a missing glyph as a box of the right width.
+- **What it redraws:**
+  - only damaged rows, plus the rows the cursor left and entered;
+  - scrolls move images in the model and are not redrawn.
+- **Speed** (`docs/evidence/stage1.2-renderer-benchmark.md`): 2.0–4.2× faster than the spike's
+  renderer C on the same output. Typing costs 20–42 µs per frame; the slowest case, a full
+  200×60 redraw, takes 6.6 ms.
+- **Frame-time probe:** the renderer keeps the last 240 drawing times. The workspace terminal
+  logs `terminal draw: p50 …, p95 …` (target `pd::terminal`) every 240 updates. That line is
+  what to read on a phone.
+- **In the app:** the Workspace screen's terminal is now the real renderer, showing a demo
+  transcript until 1.3 connects a session.
+  - It fits its grid to the pane at every size class: 38 columns at 360 px, more on wider
+    windows.
+  - Screen readers get the screen text.
+- **Checks:**
+  - 15 pixel and behaviour tests;
+  - `examples/terminal_snapshot.rs` renders the renderer alone (`docs/evidence/stage1.2-terminal-2x.png`);
+  - the layout gallery shows it in the app (`docs/evidence/stage1.2-workspace-1024.png`);
+  - the web app still builds for wasm32.
+- **Found on the way:**
+  - The demo's line-drawing box looked broken in the gallery, but a pixel dump showed the
+    renderer was right: the transcript's middle line was one cell wider than its top and
+    bottom.
+  - The layout test finds the pane by the accessible label "Terminal", so the caption stays
+    "Terminal".
+  - The disk allowance filled up again; the release, wasm and Android build caches were
+    cleared.
+- **Known gaps:** no fallback font for CJK or emoji (drawn as boxes), and italics are drawn
+  upright.
+
+**Local gate:** `cargo xtask ci` passes.
+

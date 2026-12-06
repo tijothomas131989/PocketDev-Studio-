@@ -12,6 +12,8 @@ pd-core.workspace = true
 pd-ports.workspace = true
 pd-app.workspace = true
 pd-theme-model.workspace = true
+pd-terminal.workspace = true
+ab_glyph.workspace = true
 slint = { workspace = true }
 tracing.workspace = true
 

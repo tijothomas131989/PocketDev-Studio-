@@ -8,6 +8,7 @@ mod navigation;
 mod self_check;
 mod shell;
 mod sink;
+pub mod terminal;
 pub mod theme;
 
 pub use self_check::{CheckItem, IncidentItem, SelfCheckViewModel};

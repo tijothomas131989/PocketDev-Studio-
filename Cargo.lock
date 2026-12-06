@@ -3883,6 +3883,8 @@ name = "pd-spike-terminal"
 version = "0.1.0"
 dependencies = [
  "ab_glyph",
+ "pd-terminal",
+ "pd-ui-slint",
  "png",
  "slint",
  "slint-build",
@@ -3933,10 +3935,12 @@ dependencies = [
 name = "pd-ui-slint"
 version = "0.1.0"
 dependencies = [
+ "ab_glyph",
  "i-slint-backend-testing",
  "pd-app",
  "pd-core",
  "pd-ports",
+ "pd-terminal",
  "pd-theme-model",
  "png",
  "slint",

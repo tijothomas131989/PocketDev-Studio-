@@ -12,6 +12,8 @@ slint.workspace = true
 vte = "0.15"
 ab_glyph = "0.2"
 png.workspace = true
+pd-terminal.workspace = true
+pd-ui-slint.workspace = true
 
 [build-dependencies]
 slint-build.workspace = true

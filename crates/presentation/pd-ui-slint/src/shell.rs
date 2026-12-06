@@ -107,6 +107,7 @@ pub fn launch(
     });
     let initial = controller.snapshot();
     theme::install_animator(ThemeAnimator::new(&window, initial.appearance));
+    crate::terminal::workspace::install(&window, theme::tokens(initial.appearance));
     ScreenUpdate::present(&initial).apply(&window);
 
     let c = controller.clone();

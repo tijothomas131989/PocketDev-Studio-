@@ -211,6 +211,7 @@ fn step(state: &RefCell<AnimationState>, window: &slint::Weak<AppWindow>, by: f6
     if let Some(w) = window.upgrade() {
         apply_tokens(&w.global::<PocketDevTheme<'_>>(), &s.shown);
     }
+    crate::terminal::workspace::set_tokens(&s.shown);
     s.progress >= 1.0
 }
 
