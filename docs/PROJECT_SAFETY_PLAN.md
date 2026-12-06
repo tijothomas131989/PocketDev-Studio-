@@ -27,7 +27,7 @@ Windows, macOS, iOS and Android.
 | # | Measure | Protects against | Status |
 |---|---|---|---|
 | F1 | Every change is committed and pushed straight away (the session's stop hook enforces it) | losing work in an ephemeral container | in place |
-| F2 | **Milestone tags** `m0.1` … `m0.8`: annotated, never moved, each on the commit that recorded that milestone's result | accidental history rewrite; finding a known-good state | added with this plan |
+| F2 | **Milestone tags** `m0.1` … `m0.8`: annotated, never moved, each on the commit that recorded that milestone's result | accidental history rewrite; finding a known-good state | **needs you**: the cloud session may push branches but not tags (refused, HTTP 403); commands below |
 | F3 | A **second copy outside GitHub**: a mirror clone on your own computer, refreshed weekly (commands below) | losing the GitHub account, the repository or access | **needs you** (about 2 minutes a week) |
 | F4 | Optional third copy: a mirror on another host (GitLab, Codeberg or a private server), pushed with the same mirror command | GitHub-wide outage or account lock | optional, needs an account |
 | F5 | Protect `main` from force-push and deletion (Settings → Rules, or Branches → Branch protection, where your plan offers it for private repos) | a bad `push --force` wiping history | **needs you** |
@@ -53,6 +53,23 @@ To restore from the mirror or a bundle:
 git clone pocketdev-backup.git pocketdev-studio          # or: git clone pocketdev-YYYYMMDD.bundle pocketdev-studio
 git -C pocketdev-studio push --mirror <new-remote-url>   # only if GitHub itself was lost
 ```
+
+**Milestone tags (F2).** Run once in any clone of the repository (your mirror works too):
+
+```sh
+git fetch origin
+git tag -a m0.1 a622329 -m "Milestone 0.1: workspace and governance"
+git tag -a m0.2 25fa43d -m "Milestone 0.2: platform shells"
+git tag -a m0.3 19b0111 -m "Milestone 0.3: executor and observability"
+git tag -a m0.4 6e71a22 -m "Milestone 0.4: theme engine"
+git tag -a m0.5 6005242 -m "Milestone 0.5: adaptive layout"
+git tag -a m0.6 ed6e180 -m "Milestone 0.6: pd-crypto"
+git tag -a m0.7 c65f3f7 -m "Milestone 0.7: vault and encrypted storage"
+git tag -a m0.8 3f14515 -m "Milestone 0.8: settings, incident history, health reports"
+git push origin --tags
+```
+
+Tags do not start CI (the full run is manual), so pushing them costs no minutes.
 
 To go back to a milestone: `git checkout m0.7` (read-only), or
 `git switch -c fix-from-m0.7 m0.7` to work from it.
@@ -94,8 +111,8 @@ Xcode anyway. Choose (b) only if you are happy for the code to be open.
 
 ## 5. Order of work
 
-1. Done with this plan: the two-tier CI, path filters, the pre-push hook, milestone tags.
-2. You: create the mirror clone (F3) and protect `main` (F5).
+1. Done with this plan: the two-tier CI, path filters and the pre-push hook.
+2. You: create the mirror clone (F3), push the milestone tags (F2) and protect `main` (F5).
 3. When minutes are available: one Tier 2 run on the latest commit. This is the first iOS
    simulator run, and it closes the 0.7 and 0.8 CI items in `docs/PROGRESS.md`.
 4. Stage 0 sign-off then waits only on the physical-device checks.

@@ -598,9 +598,11 @@ records the plan:
   simulator, Android emulator) started by hand once per milestone;
 - docs-only pushes no longer trigger CI;
 - an opt-in pre-push hook runs `cargo xtask ci`;
-- annotated milestone tags `m0.1`–`m0.8` mark restore points.
+- milestone tags `m0.1`–`m0.8` are planned as restore points. The cloud session cannot
+  push tags (refused, HTTP 403); the plan lists the commands.
 
-Still needed from you: a mirror clone on your own computer, and protecting `main`.
+Still needed from you: a mirror clone on your own computer, pushing the tags, and protecting
+`main`.
 
 ## Next: Stage 0 sign-off, then spike S1
 Once CI and the device checks above pass, Stage 0 is signed off. Next is the S1 spikes from
