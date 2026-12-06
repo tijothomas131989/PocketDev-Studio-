@@ -923,7 +923,7 @@ The plan says: Session + `ExecutionEnvironment` trait, the trait in `pd-ports`, 
 | 2.2 | This device as an environment (`pd-exec`): terminals through `pd-pty`, and commands run to completion with bounded output, a timeout and cancellation | **Done** (full CI run 47709201475 green, including the Android, iOS and Windows checks) |
 | 2.3 | Several sessions in the workspace: tabs to open, switch and close; the workspace talks to environments, not launchers | **Done** (run 47713068905, 14/14 green) |
 | 2.4 | A real gateway in place of the S1.3 spike: a shared protocol crate, flow control, command runs, optional TLS; the web's `RemoteGateway` environment | **Done** (run 47714993944, 14/14 green) |
-| 2.5 | Session events in the log (redacted) and open sessions in Diagnostics | **Done** (CI pending) |
+| 2.5 | Session events in the log (redacted) and open sessions in Diagnostics | **Done** (run 47715946415, 14/14 green) |
 
 ### 2.1 Sessions and the environment port (2026-12-06)
 - **`crates/domain/pd-session`** (pure):
@@ -1155,4 +1155,8 @@ the iOS simulator.
     logs "opened" first.
 
 **Local gate:** `cargo xtask ci` passes (30 crates).
+**Full CI:** run 47715946415 on the 2.5 commits: all 14 jobs passed.
+
+**Stage 2 is complete** (full CI runs 47709201475, 47713068905, 47714993944, 47715946415).
+Still open on devices: the Android phone checks and the iPhone (see Stage 1).
 
