@@ -3914,6 +3914,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "pd-terminal"
+version = "0.1.0"
+dependencies = [
+ "unicode-width",
+ "vte",
+]
+
+[[package]]
 name = "pd-theme-model"
 version = "0.1.0"
 dependencies = [

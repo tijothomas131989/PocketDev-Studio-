@@ -663,11 +663,53 @@ with the same results (proot start-up median 264 ms this run, 204 ms before: the
 **Still open:** phone measurements (proot start-up on ARM64, terminal frame times), S1.4 on an
 iPhone, and the Stage 0 device checks listed above.
 
-## Next: Stage 1 (terminal foundation)
-Stage 1 builds the terminal from the S1.2 result. It covers:
-- the screen model (choose `alacritty_terminal` or grow the spike's `vte` screen);
-- renderer C with scale-factor rasterisation, cursor, selection, wide characters and faster
-  blending;
-- on the web, binding to the remote session through the gateway protocol from S1.3.
+## Stage 1: Terminal foundation
+Plan (each step: build, tests, CI, a record here):
 
-Stage 0 sign-off and S1.4 can complete in parallel once the device checks are done.
+| Step | What | Status |
+|---|---|---|
+| 1.1 | Terminal model: `pd-terminal` (domain) | **Done** |
+| 1.2 | Renderer C in `pd-ui-slint`: `TerminalSurface`, theme palette, scale factor, cursor, selection, faster blending, frame-time probe | Next |
+| 1.3 | Local sessions: `pd-pty` (infrastructure) and a terminal screen on desktop; Android `/system/bin/sh` | — |
+| 1.4 | Web: bind the terminal to the remote session (gateway protocol from S1.3) | — |
+| 1.5 | Input on every platform: keyboard, touch selection, paste, extra-keys row on phones | — |
+
+### 1.1 Terminal model (2026-12-06)
+`crates/domain/pd-terminal`, decided in ADR 0010.
+- **Choice: our own screen on `vte`.** `alacritty_terminal` 0.26 does not build for the web
+  (`polling does not support this target OS`), and the web client needs the same model.
+- **Features:**
+  - primary and alternate screens, and a 10,000-line scrollback ring with a viewport that stays
+    put while output arrives;
+  - scroll regions, origin mode, insert mode, tabs;
+  - SGR with 16, 256 and true colour (`;` and `:` forms), wide characters, the DEC
+    line-drawing set;
+  - cursor shapes, mouse, focus and bracketed-paste modes;
+  - damage tracking for renderer C;
+  - selection (cell, word, line), kept on its text while output scrolls;
+  - key, paste, mouse and focus encoding (xterm).
+- **Safety:**
+  - sizes, scrollback, replies and titles are bounded;
+  - OSC 52 (clipboard) and title or window reports are ignored;
+  - paste removes control characters, so pasted text cannot break out of bracketed paste.
+- **Checks:**
+  - 65 tests, including a randomised 60,000-piece stream with resizes, scrolling and selection,
+    which checks that the cursor stays on screen and wide characters keep their spacers;
+  - builds for `wasm32-unknown-unknown`, added to the cross-target CI job;
+  - **differential test against tmux:** real programs run in tmux, their raw output is
+    replayed through `pd-terminal`, and the screen text and cursor must match:
+    - the programs: `ls --color`, `less` (also scrolled), `vim` (open, edit, split, quit),
+      `top` and a scroll region;
+    - 11 of 11 match;
+    - this now runs in the Linux CI gate.
+- **Found on the way:**
+  - The first tmux run differed on vim, but that was the harness: tmux ran without a UTF-8
+    locale, so vim wrote raw bytes. With `LANG=C.UTF-8`, it matches.
+  - tmux reports a pending wrap as column 80; our model keeps xterm's last-column-plus-flag.
+    These are the same state.
+- **Known gaps** (ADR 0010):
+  - combining marks are dropped;
+  - rows are not re-wrapped on resize;
+  - DCS (Sixel) is ignored.
+
+**Local gate:** `cargo xtask ci` passes (24 crates).

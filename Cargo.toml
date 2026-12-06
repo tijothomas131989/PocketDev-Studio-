@@ -3,6 +3,7 @@ resolver = "3"
 members = [
     "crates/domain/pd-core",
     "crates/domain/pd-theme-model",
+    "crates/domain/pd-terminal",
     "crates/application/pd-ports",
     "crates/application/pd-app",
     "crates/infrastructure/pd-runtime-exec",
@@ -28,6 +29,7 @@ members = [
 default-members = [
     "crates/domain/pd-core",
     "crates/domain/pd-theme-model",
+    "crates/domain/pd-terminal",
     "crates/application/pd-ports",
     "crates/application/pd-app",
     "crates/infrastructure/pd-runtime-exec",
@@ -58,6 +60,7 @@ authors = ["PocketDev Studio contributors"]
 # Internal crates (path deps). Layer rules are enforced by `cargo xtask check-layers`.
 pd-core = { path = "crates/domain/pd-core" }
 pd-theme-model = { path = "crates/domain/pd-theme-model" }
+pd-terminal = { path = "crates/domain/pd-terminal" }
 pd-ports = { path = "crates/application/pd-ports" }
 pd-app = { path = "crates/application/pd-app" }
 pd-runtime-exec = { path = "crates/infrastructure/pd-runtime-exec" }
@@ -77,6 +80,9 @@ thiserror = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 slint = "1.19"
+# Terminal model (domain): pure parser state machine and character widths.
+vte = "0.15"
+unicode-width = "0.2"
 # Logging facade (no I/O). Allowed in the application layer; subscribers live in infrastructure.
 tracing = { version = "0.1", default-features = false, features = ["std", "attributes"] }
 tracing-subscriber = { version = "0.3", default-features = false, features = ["std", "registry"] }

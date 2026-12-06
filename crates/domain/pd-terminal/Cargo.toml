@@ -1,0 +1,15 @@
+[package]
+name = "pd-terminal"
+description = "PocketDev Studio domain layer: the terminal model. A vte-driven screen with scrollback, alternate screen, wide characters, selection and key/paste/mouse encoding. Pure: no I/O, no UI."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+authors.workspace = true
+
+[dependencies]
+vte.workspace = true
+unicode-width.workspace = true
+
+[lints]
+workspace = true
