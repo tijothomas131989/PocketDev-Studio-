@@ -1,0 +1,107 @@
+name: Android APK
+
+# One-tap APK generator.
+#   - Run it from the GitHub mobile app or github.com: Actions > "Android APK" > Run workflow.
+#   - When it finishes, the APK is attached to a GitHub Release (direct download link,
+#     no zip, no extra steps), so you can install it straight from your phone.
+#   - Pushing a tag such as v0.1.0 does the same.
+#   - On pull requests that touch this file it only builds and uploads an artifact,
+#     to prove the workflow still works.
+
+on:
+  workflow_dispatch:
+    inputs:
+      include_x86_64:
+        description: "Also build x86_64 (Android emulator). Slower; phones do not need it."
+        type: boolean
+        default: false
+  push:
+    tags: ["v*"]
+  pull_request:
+    paths:
+      - ".github/workflows/android-apk.yml"
+
+concurrency:
+  group: android-apk-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: write # create the GitHub Release
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Choose ABIs
+        run: |
+          if [ "${{ inputs.include_x86_64 }}" = "true" ]; then
+            echo "CARGO_NDK_TARGETS=-t arm64-v8a -t x86_64" >> "$GITHUB_ENV"
+            echo "RUST_TARGETS=aarch64-linux-android x86_64-linux-android" >> "$GITHUB_ENV"
+          else
+            echo "CARGO_NDK_TARGETS=-t arm64-v8a" >> "$GITHUB_ENV"
+            echo "RUST_TARGETS=aarch64-linux-android" >> "$GITHUB_ENV"
+          fi
+
+      - run: rustup target add $RUST_TARGETS
+      - uses: Swatinem/rust-cache@v2
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-ndk
+
+      - name: Build Rust library
+        run: |
+          export ANDROID_NDK_HOME="$ANDROID_NDK_LATEST_HOME"
+          # Slint's android-activity backend needs android.jar at build time.
+          ANDROID_JAR="$(ls -d "$ANDROID_HOME"/platforms/android-*/android.jar | sort -V | tail -n 1)"
+          test -f "$ANDROID_JAR" || { echo "no android.jar under $ANDROID_HOME/platforms"; exit 1; }
+          export ANDROID_JAR
+          cargo ndk $CARGO_NDK_TARGETS -P 26 \
+            -o platforms/android/app/src/main/jniLibs \
+            build -p pocketdev-mobile --lib --release
+
+      - name: Package APK
+        working-directory: platforms/android
+        run: ./gradlew --no-daemon assembleDebug
+
+      - name: Name the APK
+        id: apk
+        run: |
+          SHA="$(git rev-parse --short HEAD)"
+          NAME="PocketDev-Studio-${SHA}-debug.apk"
+          cp platforms/android/app/build/outputs/apk/debug/app-debug.apk "$NAME"
+          echo "name=$NAME" >> "$GITHUB_OUTPUT"
+          echo "sha=$SHA" >> "$GITHUB_OUTPUT"
+          ls -lh "$NAME"
+
+      - uses: actions/upload-artifact@v5
+        with:
+          name: pocketdev-android-apk
+          path: ${{ steps.apk.outputs.name }}
+
+      - name: Publish to GitHub Releases
+        if: github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
+            TAG="${GITHUB_REF_NAME}"
+          else
+            TAG="apk-${{ github.run_number }}-${{ steps.apk.outputs.sha }}"
+          fi
+          gh release create "$TAG" "${{ steps.apk.outputs.name }}" \
+            --target "${GITHUB_SHA}" \
+            --title "PocketDev Studio APK ${TAG}" \
+            --notes "Debug-signed Android build of ${GITHUB_SHA}. Download the .apk on your phone and open it to install (allow installs from your browser if Android asks)." \
+            --prerelease
+          echo "### APK ready" >> "$GITHUB_STEP_SUMMARY"
+          echo "https://github.com/${GITHUB_REPOSITORY}/releases/tag/${TAG}" >> "$GITHUB_STEP_SUMMARY"
