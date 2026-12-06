@@ -19,6 +19,7 @@ members = [
     "apps/desktop",
     "apps/mobile",
     "apps/web",
+    "apps/exec-probe",
     "xtask",
 ]
 default-members = [
@@ -37,6 +38,7 @@ default-members = [
     "crates/platform/pd-platform-android",
     "crates/presentation/pd-ui-slint",
     "apps/desktop",
+    "apps/exec-probe",
 ]
 
 [workspace.package]

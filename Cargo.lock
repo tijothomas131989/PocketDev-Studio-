@@ -3700,6 +3700,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "pd-exec-probe"
+version = "0.1.0"
+
+[[package]]
 name = "pd-observability"
 version = "0.1.0"
 dependencies = [
@@ -3985,6 +3989,7 @@ dependencies = [
  "pd-core",
  "pd-crypto",
  "pd-observability",
+ "pd-platform-android",
  "pd-ports",
  "pd-runtime-exec",
  "pd-storage",

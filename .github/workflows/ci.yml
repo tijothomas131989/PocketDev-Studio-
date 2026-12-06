@@ -168,12 +168,26 @@ jobs:
           test -f "$ANDROID_JAR" || { echo "no android.jar under $ANDROID_HOME/platforms"; exit 1; }
           export ANDROID_JAR
           echo "Using NDK at $ANDROID_NDK_HOME, SDK at $ANDROID_HOME, jar $ANDROID_JAR"
+          # `spikes`: this CI APK also carries the S1 experiments (off unless
+          # asked for; see apps/mobile/src/spike_exec.rs). Never in a release.
           cargo ndk -t arm64-v8a -t x86_64 -P 26 \
             -o platforms/android/app/src/main/jniLibs \
-            build -p pocketdev-mobile --lib --release
+            build -p pocketdev-mobile --lib --release --features spikes
+      - name: Package spike S1.1 programs (probe and proot) as jniLibs
+        run: |
+          export ANDROID_NDK_HOME="$ANDROID_NDK_LATEST_HOME"
+          cargo ndk -t arm64-v8a -t x86_64 -P 26 build -p pd-exec-probe --release
+          JNI=platforms/android/app/src/main/jniLibs
+          cp target/aarch64-linux-android/release/pd-exec-probe "$JNI/arm64-v8a/libpdprobe.so"
+          cp target/x86_64-linux-android/release/pd-exec-probe "$JNI/x86_64/libpdprobe.so"
+          sudo apt-get install -y patchelf > /dev/null
+          bash platforms/android/fetch-proot.sh arm64-v8a "$JNI"
+          bash platforms/android/fetch-proot.sh x86_64 "$JNI"
       - name: Package APK
         working-directory: platforms/android
-        run: ./gradlew --no-daemon assembleDebug
+        run: |
+          ./gradlew --no-daemon assembleDebug
+          unzip -l app/build/outputs/apk/debug/app-debug.apk | grep "lib/"
       - uses: actions/upload-artifact@v5
         with:
           name: pocketdev-android-debug-apk
@@ -206,7 +220,8 @@ jobs:
           target: google_apis
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
-          script: bash platforms/android/ci-smoke.sh
+          # The smoke test, then spike S1.1 (exec on Android 10+: W^X).
+          script: bash platforms/android/ci-smoke.sh && bash platforms/android/spike-exec.sh
       - uses: actions/upload-artifact@v5
         if: always()
         with:

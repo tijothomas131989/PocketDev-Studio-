@@ -1,0 +1,15 @@
+[package]
+name = "pd-exec-probe"
+description = "Spike S1.1: a tiny program the Android app tries to run from different locations (packaged as libpdprobe.so)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+authors.workspace = true
+
+[[bin]]
+name = "pd-exec-probe"
+path = "src/main.rs"
+
+[lints]
+workspace = true

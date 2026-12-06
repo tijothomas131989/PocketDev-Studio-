@@ -17,6 +17,10 @@ crate-type = ["cdylib", "lib"]
 name = "pocketdev-ios"
 path = "src/bin/ios.rs"
 
+[features]
+# Spike S1 experiments (CI emulator builds only; never in a release).
+spikes = []
+
 [dependencies]
 pd-app.workspace = true
 pd-core.workspace = true
@@ -26,6 +30,7 @@ pd-runtime-exec.workspace = true
 pd-crypto.workspace = true
 pd-storage.workspace = true
 pd-vault.workspace = true
+pd-platform-android.workspace = true
 pd-ui-slint.workspace = true
 tracing.workspace = true
 slint.workspace = true

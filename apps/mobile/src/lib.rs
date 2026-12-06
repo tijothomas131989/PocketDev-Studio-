@@ -4,6 +4,9 @@
 //!   [`android_main`].
 //! - **iOS/iPadOS:** the `pocketdev-ios` binary calls [`run`].
 
+#[cfg(feature = "spikes")]
+pub mod spike_exec;
+
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -31,6 +34,8 @@ pub fn default_data_dir() -> PathBuf {
 pub fn run(data_dir: PathBuf) -> Result<(), Box<dyn std::error::Error>> {
     let clock: Arc<dyn Clock> = Arc::new(SystemClock);
     let logs = pd_observability::init(ObservabilityConfig::default(), Arc::clone(&clock))?;
+    #[cfg(all(target_os = "android", feature = "spikes"))]
+    start_spikes(&data_dir);
     let executor = Arc::new(TokioExecutor::new()?);
     // Opened on first use, on a worker (the startup self-check opens it).
     let vault = pd_vault::platform_vault(&data_dir);
@@ -66,6 +71,33 @@ pub fn run(data_dir: PathBuf) -> Result<(), Box<dyn std::error::Error>> {
     window.run()?;
     executor.shutdown(Duration::from_secs(2));
     Ok(())
+}
+
+/// Spike S1.1 (feature `spikes`, CI builds only): runs the exec experiments
+/// on their own thread when `debug.pocketdev.spike` asks for them.
+#[cfg(all(target_os = "android", feature = "spikes"))]
+fn start_spikes(data_dir: &std::path::Path) {
+    let data_dir = data_dir.to_path_buf();
+    std::thread::spawn(move || {
+        let work_dir = data_dir.join("spike-exec");
+        if !spike_exec::requested(&data_dir) {
+            return;
+        }
+        match pd_platform_android::native_exec::native_library_dir("libpocketdev_mobile.so") {
+            Ok(native_dir) => {
+                let paths = spike_exec::SpikePaths {
+                    native_dir,
+                    work_dir,
+                };
+                tracing::info!(target: "pd::spike", "{}", spike_exec::context_line(&paths));
+                for outcome in spike_exec::run_all(&paths) {
+                    tracing::info!(target: "pd::spike", "{}", outcome.line());
+                }
+            }
+            Err(e) => tracing::warn!(target: "pd::spike", "spike exec: no native dir: {e}"),
+        }
+        tracing::info!(target: "pd::spike", "spike exec: done");
+    });
 }
 
 /// Android entry point, called by `android-activity` on its own thread.

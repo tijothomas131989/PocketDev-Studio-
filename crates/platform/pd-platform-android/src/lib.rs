@@ -8,7 +8,13 @@
 //! [`logcat`]: writes log lines to logcat, so `adb logcat` (and the CI
 //! emulator run) can see the app's redacted log.
 //!
-//! Empty on other operating systems.
+//! [`native_exec`]: finds `nativeLibraryDir`, the only app location Android
+//! 10+ lets an app execute programs from (spike S1.1). Pure parsing, so it
+//! builds and is tested on every OS.
+//!
+//! The JNI parts are empty on other operating systems.
+
+pub mod native_exec;
 
 #[cfg(target_os = "android")]
 mod keystore;
