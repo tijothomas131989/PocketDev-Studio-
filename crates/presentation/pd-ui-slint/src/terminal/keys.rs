@@ -93,6 +93,33 @@ pub fn map_key(text: &str, mods: Modifiers) -> KeyAction {
     KeyAction::Key(Key::Char(c), mods)
 }
 
+/// A key on the phone's extra-keys row.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExtraKey {
+    /// Latches Ctrl for the next key.
+    Ctrl,
+    /// Latches Alt for the next key.
+    Alt,
+    Key(Key),
+}
+
+/// The extra-keys row's ids (see `TerminalSurface`).
+#[must_use]
+pub fn extra_key(id: &str) -> Option<ExtraKey> {
+    Some(match id {
+        "ctrl" => ExtraKey::Ctrl,
+        "alt" => ExtraKey::Alt,
+        "esc" => ExtraKey::Key(Key::Escape),
+        "tab" => ExtraKey::Key(Key::Tab),
+        "left" => ExtraKey::Key(Key::Left),
+        "right" => ExtraKey::Key(Key::Right),
+        "up" => ExtraKey::Key(Key::Up),
+        "down" => ExtraKey::Key(Key::Down),
+        "|" | "~" | "/" | "-" => ExtraKey::Key(Key::Char(id.chars().next()?)),
+        _ => return None,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -188,5 +215,16 @@ mod tests {
     #[test]
     fn input_method_text_is_sent_whole() {
         assert_eq!(map_key("日本", none()), KeyAction::Text("日本".into()));
+    }
+
+    #[test]
+    fn extra_keys() {
+        assert_eq!(extra_key("ctrl"), Some(ExtraKey::Ctrl));
+        assert_eq!(extra_key("alt"), Some(ExtraKey::Alt));
+        assert_eq!(extra_key("esc"), Some(ExtraKey::Key(Key::Escape)));
+        assert_eq!(extra_key("up"), Some(ExtraKey::Key(Key::Up)));
+        assert_eq!(extra_key("~"), Some(ExtraKey::Key(Key::Char('~'))));
+        assert_eq!(extra_key("rm -rf"), None);
+        assert_eq!(extra_key(""), None);
     }
 }

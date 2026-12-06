@@ -15,9 +15,13 @@ export component WorkspaceScreen inherits ScrollView {
     in property <string> terminal-text;
     callback terminal-grid-resized(length, length);
     callback terminal-key(string, bool, bool, bool, bool) -> bool;
-    callback terminal-pointer(int, length, length);
-    callback terminal-scroll(float);
+    callback terminal-pointer(int, int, length, length, int, bool);
+    callback terminal-scroll(float, length, length, int);
     callback terminal-focus-changed(bool);
+    in property <bool> terminal-extra-keys;
+    in property <bool> terminal-ctrl-latched;
+    in property <bool> terminal-alt-latched;
+    callback terminal-extra-key(string);
 
     property <int> n: PdLayout.panes;
     property <length> gap: PdMetrics.gap;
@@ -66,8 +70,12 @@ export component WorkspaceScreen inherits ScrollView {
         preferred-lines: 9;
         grid-resized(w, h) => { root.terminal-grid-resized(w, h); }
         key(text, ctrl, alt, shift, meta) => { root.terminal-key(text, ctrl, alt, shift, meta) }
-        pointer(kind, x, y) => { root.terminal-pointer(kind, x, y); }
-        scroll(rows) => { root.terminal-scroll(rows); }
+        pointer(kind, button, x, y, mods, touch) => { root.terminal-pointer(kind, button, x, y, mods, touch); }
+        scroll(rows, x, y, mods) => { root.terminal-scroll(rows, x, y, mods); }
+        show-extra-keys: root.terminal-extra-keys;
+        ctrl-latched: root.terminal-ctrl-latched;
+        alt-latched: root.terminal-alt-latched;
+        extra-key(id) => { root.terminal-extra-key(id); }
         focus-changed(on) => { root.terminal-focus-changed(on); }
     }
     inspector := CardA {

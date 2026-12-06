@@ -166,6 +166,13 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
+          # Keeps Gradle's downloads between runs: Maven Central answered
+          # 429 (Too Many Requests) once (run 47704554707).
+          cache: gradle
+          cache-dependency-path: |
+            platforms/android/*.gradle.kts
+            platforms/android/app/*.gradle.kts
+            platforms/android/gradle/wrapper/gradle-wrapper.properties
       - run: rustup target add aarch64-linux-android x86_64-linux-android
       - uses: Swatinem/rust-cache@v2
       - uses: taiki-e/install-action@v2
@@ -201,7 +208,8 @@ jobs:
       - name: Package APK
         working-directory: platforms/android
         run: |
-          ./gradlew --no-daemon assembleDebug
+          # One retry after a pause, for a rate-limited repository.
+          ./gradlew --no-daemon assembleDebug || { sleep 60; ./gradlew --no-daemon assembleDebug; }
           unzip -l app/build/outputs/apk/debug/app-debug.apk | grep "lib/"
       - uses: actions/upload-artifact@v5
         with:

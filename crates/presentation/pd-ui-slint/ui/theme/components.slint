@@ -536,6 +536,34 @@ export component CodeSurface inherits Rectangle {
     }
 }
 
+// One key of the terminal's extra-keys row. A TouchArea takes no focus, so
+// the on-screen keyboard stays up while it is pressed.
+component ExtraKeyButton inherits Rectangle {
+    in property <string> label;
+    in property <bool> latched;
+    callback pressed();
+    min-height: max(PdMetrics.touch-target, 36px);
+    min-width: 40px;
+    horizontal-stretch: 1;
+    border-radius: 6px;
+    background: root.latched ? PocketDevTheme.control-track-on
+        : touch.pressed ? PocketDevTheme.control-track : PocketDevTheme.chip-background;
+    accessible-role: button;
+    accessible-checked: root.latched;
+    accessible-action-default => { root.pressed(); }
+    Text {
+        text: root.label;
+        font-size: PdType.caption;
+        font-weight: 600;
+        color: root.latched ? PocketDevTheme.text-on-accent : PocketDevTheme.terminal-foreground;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    touch := TouchArea {
+        clicked => { root.pressed(); }
+    }
+}
+
 // The terminal (Stage 1.2, ADR 0011). Rust draws each row of cells into an
 // image at the window's scale factor (renderer C); this component only places
 // them, so every cell sits exactly on the grid. `grid-resized` reports the
@@ -552,11 +580,20 @@ export component TerminalSurface inherits Rectangle {
     callback grid-resized(/* width */ length, /* height */ length);
     // A key press while focused; return true when the terminal used it.
     callback key(/* text */ string, /* ctrl */ bool, /* alt */ bool, /* shift */ bool, /* meta */ bool) -> bool;
-    // Pointer on the grid: kind 0 press, 1 drag, 2 release, 3 double click.
-    callback pointer(/* kind */ int, /* x */ length, /* y */ length);
-    // Wheel or two-finger scroll, in rows; positive goes back in history.
-    callback scroll(/* rows */ float);
+    // Pointer on the grid. kind: 0 press, 1 move, 2 release, 3 double click,
+    // 4 cancel. button: 0 none, 1 left, 2 middle, 3 right. mods: 1 shift,
+    // 2 alt, 4 ctrl. touch: a finger, not a mouse.
+    callback pointer(/* kind */ int, /* button */ int, /* x */ length, /* y */ length,
+        /* mods */ int, /* touch */ bool);
+    // Wheel or two-finger scroll at a point, in rows; positive goes back.
+    callback scroll(/* rows */ float, /* x */ length, /* y */ length, /* mods */ int);
     callback focus-changed(/* focused */ bool);
+    // The row of keys phones lack (Esc, Tab, Ctrl, Alt, arrows, symbols),
+    // shown once the terminal has been touched.
+    in property <bool> show-extra-keys;
+    in property <bool> ctrl-latched;
+    in property <bool> alt-latched;
+    callback extra-key(/* id */ string);
     background: PocketDevTheme.terminal-background;
     border-radius: PdMetrics.radius-control;
     border-width: 1px;
@@ -608,20 +645,56 @@ export component TerminalSurface inherits Rectangle {
                 height: parent.height;
                 mouse-cursor: MouseCursor.text;
                 pointer-event(e) => {
-                    if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
+                    if e.kind == PointerEventKind.down {
                         keys.focus();
-                        root.pointer(0, self.mouse-x, self.mouse-y);
-                    } else if e.button == PointerEventButton.left && e.kind == PointerEventKind.up {
-                        root.pointer(2, self.mouse-x, self.mouse-y);
                     }
+                    root.pointer(
+                        e.kind == PointerEventKind.down ? 0
+                            : e.kind == PointerEventKind.move ? 1
+                            : e.kind == PointerEventKind.up ? 2 : 4,
+                        e.button == PointerEventButton.left ? 1
+                            : e.button == PointerEventButton.middle ? 2
+                            : e.button == PointerEventButton.right ? 3 : 0,
+                        self.mouse-x, self.mouse-y,
+                        (e.modifiers.shift ? 1 : 0) + (e.modifiers.alt ? 2 : 0) + (e.modifiers.control ? 4 : 0),
+                        e.touch-finger-id != 0);
                 }
-                moved => {
-                    if self.pressed { root.pointer(1, self.mouse-x, self.mouse-y); }
-                }
-                double-clicked => { root.pointer(3, self.mouse-x, self.mouse-y); }
+                double-clicked => { root.pointer(3, 1, self.mouse-x, self.mouse-y, 0, false); }
                 scroll-event(e) => {
-                    root.scroll(e.delta-y / root.cell-height);
+                    root.scroll(e.delta-y / root.cell-height, self.mouse-x, self.mouse-y,
+                        (e.modifiers.shift ? 1 : 0) + (e.modifiers.alt ? 2 : 0) + (e.modifiers.control ? 4 : 0));
                     EventResult.accept
+                }
+            }
+        }
+        // Two rows of six: wide enough for a finger on a 360 px phone, with
+        // the arrows together (↑ above ↓).
+        if root.show-extra-keys: VerticalLayout {
+            spacing: 4px;
+            for key-row in [
+                [
+                    { id: "esc", label: "Esc", name: "Escape" },
+                    { id: "|", label: "|", name: "Vertical bar" },
+                    { id: "~", label: "~", name: "Tilde" },
+                    { id: "/", label: "/", name: "Slash" },
+                    { id: "up", label: "↑", name: "Up arrow" },
+                    { id: "-", label: "-", name: "Minus" },
+                ],
+                [
+                    { id: "tab", label: "Tab", name: "Tab" },
+                    { id: "ctrl", label: "Ctrl", name: "Control, for the next key" },
+                    { id: "alt", label: "Alt", name: "Alt, for the next key" },
+                    { id: "left", label: "←", name: "Left arrow" },
+                    { id: "down", label: "↓", name: "Down arrow" },
+                    { id: "right", label: "→", name: "Right arrow" },
+                ],
+            ]: HorizontalLayout {
+                spacing: 4px;
+                for k in key-row: ExtraKeyButton {
+                    label: k.label;
+                    accessible-label: k.name;
+                    latched: (k.id == "ctrl" && root.ctrl-latched) || (k.id == "alt" && root.alt-latched);
+                    pressed => { root.extra-key(k.id); }
                 }
             }
         }

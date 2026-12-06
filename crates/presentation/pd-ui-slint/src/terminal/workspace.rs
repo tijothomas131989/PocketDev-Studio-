@@ -6,6 +6,11 @@
 //! through a [`Console`], keys and pastes to the program, selection and
 //! copy, wheel scrolling through the history, and a new shell on Enter
 //! after the old one ends.
+//!
+//! Pointer input goes through [`Gestures`]: mouse reports when the program
+//! asks for them, selection otherwise, and touch scrolling and long-press
+//! selection. Phones get a row of extra keys (Esc, Tab, Ctrl, Alt, arrows)
+//! once the terminal has been touched; Ctrl and Alt latch for the next key.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -13,13 +18,16 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use pd_ports::{PtyLauncher, SpawnRequest};
-use pd_terminal::input::{Modifiers, encode_focus, encode_key, encode_paste};
-use pd_terminal::{SelectionKind, Terminal};
+use pd_terminal::input::{
+    Key, Modifiers, MouseAction, MouseButton, encode_focus, encode_key, encode_mouse, encode_paste,
+};
+use pd_terminal::{MouseMode, Terminal};
 use pd_theme_model::ThemeTokens;
 use slint::{ComponentHandle as _, SharedString, Timer, TimerMode};
 
 use super::console::{Console, Status};
-use super::keys::{KeyAction, map_key};
+use super::gesture::{Effect, Gestures, Kind, PointerEvent};
+use super::keys::{ExtraKey, KeyAction, extra_key, map_key};
 use super::{DEFAULT_FONT_PX, TerminalRenderer, native_clock, palette_from_tokens};
 use crate::ui::AppWindow;
 
@@ -43,6 +51,21 @@ const PROBE_WINDOW: usize = 240;
 /// Cursor blink half-period.
 const BLINK: Duration = Duration::from_millis(530);
 
+/// How long a finger rests before it selects.
+const LONG_PRESS: Duration = Duration::from_millis(500);
+
+/// Most rows one wheel or drag step sends to a program as keys or reports.
+const MAX_SCROLL_REPORTS: usize = 10;
+
+fn mods_from_bits(bits: i32) -> Modifiers {
+    Modifiers {
+        shift: bits & 1 != 0,
+        alt: bits & 2 != 0,
+        ctrl: bits & 4 != 0,
+        meta: false,
+    }
+}
+
 struct State {
     window: slint::Weak<AppWindow>,
     console: Console,
@@ -52,6 +75,13 @@ struct State {
     focused: bool,
     /// Drawing updates since the probe was last logged.
     since_log: usize,
+    gestures: Gestures,
+    /// Fractions of a row left over from the wheel.
+    wheel: f32,
+    /// Ctrl and Alt from the extra-keys row, for the next key.
+    latched: Modifiers,
+    /// The extra-keys row is showing (the terminal was touched).
+    extra_keys: bool,
 }
 
 impl State {
@@ -135,6 +165,12 @@ impl State {
     }
 
     fn key(&mut self, text: &str, mods: Modifiers) -> bool {
+        let latched = self.take_latched();
+        let mods = Modifiers {
+            ctrl: mods.ctrl || latched.ctrl,
+            alt: mods.alt || latched.alt,
+            ..mods
+        };
         match map_key(text, mods) {
             KeyAction::Pass => false,
             KeyAction::Copy => {
@@ -171,7 +207,7 @@ impl State {
             }
             KeyAction::Key(key, mods) => {
                 if matches!(self.console.status(), Status::Ended(_) | Status::Failed(_))
-                    && key == pd_terminal::input::Key::Enter
+                    && key == Key::Enter
                 {
                     self.start_session();
                     return true;
@@ -196,20 +232,161 @@ impl State {
         self.redraw();
     }
 
-    fn pointer(&mut self, kind: i32, x: f32, y: f32) {
-        let (row, col) = self.cell_at(x, y);
-        let screen = self.console.terminal.screen_mut();
-        match kind {
-            0 => screen.clear_selection(),
-            1 => {
-                if screen.has_selection() {
-                    screen.extend_selection(row, col);
+    /// The latched Ctrl and Alt, cleared.
+    fn take_latched(&mut self) -> Modifiers {
+        let l = std::mem::take(&mut self.latched);
+        if l != Modifiers::default() {
+            self.show_latched();
+        }
+        l
+    }
+
+    fn show_latched(&self) {
+        if let Some(w) = self.window.upgrade() {
+            w.set_terminal_ctrl_latched(self.latched.ctrl);
+            w.set_terminal_alt_latched(self.latched.alt);
+        }
+    }
+
+    fn extra_key(&mut self, id: &str) {
+        match extra_key(id) {
+            Some(ExtraKey::Ctrl) => self.latched.ctrl = !self.latched.ctrl,
+            Some(ExtraKey::Alt) => self.latched.alt = !self.latched.alt,
+            Some(ExtraKey::Key(key)) => {
+                let mods = self.take_latched();
+                if matches!(self.console.status(), Status::Ended(_) | Status::Failed(_))
+                    && key == Key::Enter
+                {
+                    self.start_session();
                 } else {
-                    screen.start_selection(row, col, SelectionKind::Simple);
+                    let state = self.console.terminal.screen().modes();
+                    self.send(&encode_key(key, mods, &state));
                 }
             }
-            3 => screen.start_selection(row, col, SelectionKind::Word),
-            _ => {}
+            None => {}
+        }
+        self.show_latched();
+    }
+
+    /// Whether pointer input goes to the program: it asked for mouse
+    /// reports, the view shows the live screen, and Shift is not held.
+    fn reporting(&self, mods: Modifiers) -> bool {
+        let screen = self.console.terminal.screen();
+        self.console.status() == &Status::Running
+            && screen.modes().mouse != MouseMode::Off
+            && screen.display_offset() == 0
+            && !mods.shift
+    }
+
+    fn cell_h(&self) -> f32 {
+        #[allow(clippy::cast_precision_loss)]
+        let h = self.renderer.metrics().cell_h as f32;
+        h / self.scale()
+    }
+
+    fn pointer(&mut self, kind: i32, button: i32, x: f32, y: f32, mods: i32, touch: bool) {
+        let (row, col) = self.cell_at(x, y);
+        let mods = mods_from_bits(mods);
+        let event = PointerEvent {
+            kind: match kind {
+                0 => Kind::Down,
+                1 => Kind::Move,
+                2 => Kind::Up,
+                3 => Kind::DoubleClick,
+                _ => Kind::Cancel,
+            },
+            button: match button {
+                1 => Some(MouseButton::Left),
+                2 => Some(MouseButton::Middle),
+                3 => Some(MouseButton::Right),
+                _ => None,
+            },
+            row,
+            col,
+            y,
+            mods,
+            touch,
+        };
+        if touch && !self.extra_keys {
+            self.extra_keys = true;
+            if let Some(w) = self.window.upgrade() {
+                w.set_terminal_extra_keys(true);
+            }
+        }
+        let reporting = self.reporting(mods);
+        let effects = self.gestures.event(event, reporting, self.cell_h());
+        self.apply(effects, row, col);
+    }
+
+    fn apply(&mut self, effects: Vec<Effect>, row: usize, col: usize) {
+        if effects.is_empty() {
+            return;
+        }
+        for effect in effects {
+            let screen = self.console.terminal.screen_mut();
+            match effect {
+                Effect::Mouse(action, r, c, mods) => {
+                    let report = encode_mouse(action, r, c, mods, &screen.modes());
+                    if !report.is_empty() {
+                        self.console.write(&report);
+                    }
+                }
+                Effect::SelectStart(r, c, kind) => screen.start_selection(r, c, kind),
+                Effect::SelectExtend(r, c) => screen.extend_selection(r, c),
+                Effect::SelectClear => screen.clear_selection(),
+                Effect::Scroll(rows) => self.scroll_rows(rows, row, col, Modifiers::default()),
+                Effect::ArmLongPress => LONG_PRESS_TIMER.with(|t| {
+                    t.start(TimerMode::SingleShot, LONG_PRESS, || {
+                        with_state(|s| {
+                            let effects = s.gestures.long_press();
+                            s.apply(effects, 0, 0);
+                        });
+                    });
+                }),
+                Effect::CancelLongPress => LONG_PRESS_TIMER.with(Timer::stop),
+            }
+        }
+        self.redraw();
+    }
+
+    /// Wheel or touch scrolling by `rows` (positive goes back): reports to
+    /// a program that wants the mouse, arrow keys on the alternate screen
+    /// (less, vim, man), otherwise the history.
+    fn scroll_rows(&mut self, rows: f32, row: usize, col: usize, mods: Modifiers) {
+        if self.wheel * rows < 0.0 {
+            self.wheel = 0.0; // the direction changed: drop the old remainder
+        }
+        self.wheel += rows;
+        let whole = self.wheel.trunc();
+        if whole == 0.0 {
+            return;
+        }
+        self.wheel -= whole;
+        #[allow(clippy::cast_possible_truncation)]
+        let n = whole as isize;
+        let count = n.unsigned_abs().min(MAX_SCROLL_REPORTS);
+        let screen = self.console.terminal.screen();
+        let state = screen.modes();
+        let mut bytes = Vec::new();
+        if self.reporting(mods) {
+            let b = if n > 0 {
+                MouseButton::WheelUp
+            } else {
+                MouseButton::WheelDown
+            };
+            for _ in 0..count {
+                bytes.extend(encode_mouse(MouseAction::Press(b), row, col, mods, &state));
+            }
+        } else if screen.alternate_screen() && self.console.status() == &Status::Running {
+            let key = if n > 0 { Key::Up } else { Key::Down };
+            for _ in 0..count {
+                bytes.extend(encode_key(key, Modifiers::default(), &state));
+            }
+        } else {
+            self.console.terminal.screen_mut().scroll_display(n);
+        }
+        if !bytes.is_empty() {
+            self.console.write(&bytes);
         }
         self.redraw();
     }
@@ -218,6 +395,7 @@ impl State {
 thread_local! {
     static STATE: RefCell<Option<Rc<RefCell<State>>>> = const { RefCell::new(None) };
     static BLINK_TIMER: Timer = Timer::default();
+    static LONG_PRESS_TIMER: Timer = Timer::default();
 }
 
 fn with_state(f: impl FnOnce(&mut State)) {
@@ -265,6 +443,10 @@ pub(crate) fn install(window: &AppWindow, tokens: &ThemeTokens) {
         blink_on: true,
         focused: false,
         since_log: 0,
+        gestures: Gestures::default(),
+        wheel: 0.0,
+        latched: Modifiers::default(),
+        extra_keys: false,
     }));
     state.borrow_mut().redraw();
 
@@ -280,17 +462,16 @@ pub(crate) fn install(window: &AppWindow, tokens: &ThemeTokens) {
         with_state(|s| used = s.key(&text, mods));
         used
     });
-    window.on_terminal_pointer(|kind, x, y| with_state(|s| s.pointer(kind, x, y)));
-    window.on_terminal_scroll(|rows| {
+    window.on_terminal_pointer(|kind, button, x, y, mods, touch| {
+        with_state(|s| s.pointer(kind, button, x, y, mods, touch));
+    });
+    window.on_terminal_scroll(|rows, x, y, mods| {
         with_state(|s| {
-            #[allow(clippy::cast_possible_truncation)]
-            let rows = rows.round() as isize;
-            if rows != 0 {
-                s.console.terminal.screen_mut().scroll_display(rows);
-                s.redraw();
-            }
+            let (row, col) = s.cell_at(x, y);
+            s.scroll_rows(rows, row, col, mods_from_bits(mods));
         });
     });
+    window.on_terminal_extra_key(|id| with_state(|s| s.extra_key(&id)));
     window.on_terminal_focus_changed(|on| {
         with_state(|s| {
             s.focused = on;

@@ -26,6 +26,8 @@ struct Shot {
     /// Platform default font size to simulate (0 = none reported).
     font_px: f32,
     overlay: bool,
+    /// The terminal was touched: the extra-keys row shows (Ctrl latched).
+    touched: bool,
 }
 
 const fn shot(name: &'static str, width: u32, height: u32, route: Route) -> Shot {
@@ -36,12 +38,17 @@ const fn shot(name: &'static str, width: u32, height: u32, route: Route) -> Shot
         route,
         font_px: 0.0,
         overlay: false,
+        touched: false,
     }
 }
 
-const SHOTS: [Shot; 11] = [
+const SHOTS: [Shot; 12] = [
     shot("compact-360-home", 360, 780, Route::Home),
     shot("compact-360-workspace", 360, 780, Route::Workspace),
+    Shot {
+        touched: true,
+        ..shot("compact-360-workspace-touch", 360, 780, Route::Workspace)
+    },
     shot("compact-360-themes", 360, 780, Route::Appearance),
     shot("compact-360-health", 360, 780, Route::Diagnostics),
     shot("compact-360-about", 360, 780, Route::About),
@@ -73,6 +80,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     for s in &SHOTS {
         app.set_font_size_override(s.font_px);
+        app.set_terminal_extra_keys(s.touched);
+        app.set_terminal_ctrl_latched(s.touched);
         controller.dispatch(AppCommand::Navigate(s.route));
         screen.render(s.width, s.height);
         if s.overlay {

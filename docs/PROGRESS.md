@@ -607,6 +607,9 @@ Restoring a saved choice is verified on desktop, web and the Android emulator.
 1. ~~A green full matrix including the iOS simulator~~: done (run 47671922587).
 2. Physical devices (FOUNDATION_PLAN: needs your hardware):
    - an Android phone: Argon2 timing, Keystore, a cold-start restore after changing the theme;
+   - Stage 1 on the Android phone: the workspace terminal on `/system/bin/sh` (the
+     `pd::terminal` "terminal draw" line from the log), touch scrolling, long-press selection,
+     and the extra-keys row with the on-screen keyboard up;
    - an iPhone or iPad;
    - Windows and macOS runs of the app itself (their tests already pass in CI);
    - TV D-pad inside screens.
@@ -672,7 +675,7 @@ Plan (each step: build, tests, CI, a record here):
 | 1.2 | Renderer C in `pd-ui-slint`: `TerminalSurface`, theme palette, scale factor, cursor, selection, faster blending, frame-time probe | **Done** (full CI run 47683484959: every job green; the gallery job was cancelled by the 1.3 push and passed in 1.3's run) |
 | 1.3 | Local sessions: `pd-pty` (infrastructure) and a terminal screen on desktop; Android `/system/bin/sh` | **Done** (full CI run 47685562497: 14/14 jobs green, including the gallery, the Android APK and emulator run with `pd-pty`, and the iOS, macOS and Windows checks) |
 | 1.4 | Web: bind the terminal to the remote session (gateway protocol from S1.3) | **Done** (CI pending) |
-| 1.5 | Input on every platform: keyboard, touch selection, paste, extra-keys row on phones | Next |
+| 1.5 | Input on every platform: keyboard, touch selection, paste, extra-keys row on phones | **Done** (CI pending; touch needs a phone check) |
 
 ### 1.1 Terminal model (2026-12-06)
 `crates/domain/pd-terminal`, decided in ADR 0010.
@@ -854,4 +857,55 @@ controls, reached through the S1.3 gateway.
   - The terminal shows why a session ended only in the console.
 
 **Local gate:** `cargo xtask ci` passes.
+
+### 1.5 Input on every platform (2026-12-06)
+- **Gestures** (`terminal::gesture`): a state machine that turns pointer events into effects,
+  tested without Slint (6 tests).
+  - **Mouse:** when the program asks for mouse reports (vim `mouse=a`, htop, tmux), presses,
+    drags, releases and motion go to it in its encoding. Otherwise dragging selects and a
+    double click selects a word. Shift always selects, as in xterm. A press that was reported
+    always gets its release reported, even if Shift came down in between.
+  - **Touch** (told apart by Slint's `touch-finger-id`):
+    - a drag scrolls by whole rows;
+    - a long press (500 ms) selects a word, and dragging after it extends the selection;
+    - a tap clears the selection, or clicks when the program asked for the mouse.
+- **Wheel and touch scrolling** go to the program as wheel reports when it asks for the
+  mouse. On the alternate screen without mouse mode (less, man), they become arrow keys.
+  Otherwise they scroll the history. At most 10 rows per step; a remainder is dropped when
+  the direction changes.
+- **Extra-keys row** for phones (`ExtraKeyButton`): two rows of six.
+  - Row one: Esc | ~ / ↑ -. Row two: Tab, Ctrl, Alt, ← ↓ →.
+  - The row appears the first time the terminal is touched, so desktops never show it.
+  - Ctrl and Alt latch for the next key, typed or on the row, and are shown latched.
+  - The keys take no focus, so the on-screen keyboard stays up.
+  - Screen readers get names ("Control, for the next key") and the latched state.
+- **Checks:**
+  - `tests/terminal_input.rs`, through the window:
+    - without mouse mode, clicks are not sent and the wheel scrolls the history;
+    - on the alternate screen the wheel sends ↑/↓;
+    - with SGR mouse mode a click sends `ESC[<0;…M` then `…m`, and the wheel sends `ESC[<64;…`;
+    - Shift+click is not reported;
+    - latched Ctrl + `c` sends 0x03 once, then lets go;
+    - Esc and `~` from the row arrive.
+  - **The real desktop app with real programs:**
+    - in `vim -c "set mouse=a"`, a click on line 3 moved vim's cursor there
+      (`docs/evidence/stage1.5-vim-mouse.png`);
+    - the wheel scrolled `less`, and quitting restored the shell.
+  - Layout gallery: new shot `compact-360-workspace-touch` with the row, Ctrl latched
+    (`docs/evidence/stage1.5-extra-keys-360.png`).
+- **Found on the way:**
+  - The first row of 12 keys gave 24 px targets at 360 px, too small for a finger; it is now
+    two rows (keys about 48×36 px).
+  - A wheel step after a change of direction was swallowed by the old remainder.
+  - Slint's testing platform can be installed once per test binary, so the terminal's input
+    scenarios run from one test.
+- **CI:** the 1.4 run's Android job failed on HTTP 429 from Maven Central while Gradle
+  packaged the APK (the Rust build had passed). The job was re-run. The Android job now
+  caches Gradle downloads (`setup-java` `cache: gradle`) and retries the packaging once
+  after 60 s.
+- **Needs a phone** (Slint has no public touch events to test headless): touch scrolling,
+  long-press selection, and the extra keys with the on-screen keyboard. They are now in the
+  physical-device list under "Stage 0 is not signed off yet".
+
+**Local gate:** `cargo xtask ci` passes; the web target passes clippy.
 

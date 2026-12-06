@@ -6,6 +6,7 @@
 //! [`TerminalRenderer::update`] on the UI thread.
 
 pub mod console;
+pub mod gesture;
 pub mod keys;
 mod raster;
 #[cfg(test)]
