@@ -922,7 +922,7 @@ The plan says: Session + `ExecutionEnvironment` trait, the trait in `pd-ports`, 
 | 2.1 | Session domain model (`pd-session`) and the `ExecutionEnvironment` port | **Done** (full CI run 47709201475 green) |
 | 2.2 | This device as an environment (`pd-exec`): terminals through `pd-pty`, and commands run to completion with bounded output, a timeout and cancellation | **Done** (full CI run 47709201475 green, including the Android, iOS and Windows checks) |
 | 2.3 | Several sessions in the workspace: tabs to open, switch and close; the workspace talks to environments, not launchers | **Done** (run 47713068905, 14/14 green) |
-| 2.4 | A real gateway in place of the S1.3 spike: a shared protocol crate, flow control, command runs, optional TLS; the web's `RemoteGateway` environment | **Done** (CI pending) |
+| 2.4 | A real gateway in place of the S1.3 spike: a shared protocol crate, flow control, command runs, optional TLS; the web's `RemoteGateway` environment | **Done** (run 47714993944, 14/14 green) |
 | 2.5 | Session events in the log (redacted) and open sessions in Diagnostics | **Done** (CI pending) |
 
 ### 2.1 Sessions and the environment port (2026-12-06)
@@ -1110,6 +1110,9 @@ happens if acknowledgements flow, and the console shows "The program ended with 
 
 **Local gate:** `cargo xtask ci` passes (30 crates; cargo-deny accepts rustls, ring and
 rcgen). `pd-gateway-protocol` was added to the cross-target CI checks.
+**Full CI:** run 47714993944 on the 2.4 commit: all 14 jobs passed. That includes the
+Windows and macOS gates (ring builds on both), the web job with the new e2e, Android and
+the iOS simulator.
 
 ### 2.5 Sessions in the log and in Diagnostics (2026-12-06)
 - **The workspace reports the open sessions to the application.** The new command
