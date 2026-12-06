@@ -93,7 +93,13 @@ jobs:
         # visible through the `env` expression context, so read it in the shell.
         run: |
           export ANDROID_NDK_HOME="$ANDROID_NDK_LATEST_HOME"
-          echo "Using NDK at $ANDROID_NDK_HOME, SDK at $ANDROID_HOME"
+          # Slint's android-activity backend compiles Java helpers at build
+          # time and needs android.jar; point it at the newest installed one.
+          ls "$ANDROID_HOME/platforms"
+          ANDROID_JAR="$(ls -d "$ANDROID_HOME"/platforms/android-*/android.jar | sort -V | tail -n 1)"
+          test -f "$ANDROID_JAR" || { echo "no android.jar under $ANDROID_HOME/platforms"; exit 1; }
+          export ANDROID_JAR
+          echo "Using NDK at $ANDROID_NDK_HOME, SDK at $ANDROID_HOME, jar $ANDROID_JAR"
           cargo ndk -t arm64-v8a -t x86_64 -P 26 \
             -o platforms/android/app/src/main/jniLibs \
             build -p pocketdev-mobile --lib --release
