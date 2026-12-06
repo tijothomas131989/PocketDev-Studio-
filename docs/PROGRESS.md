@@ -922,8 +922,8 @@ The plan says: Session + `ExecutionEnvironment` trait, the trait in `pd-ports`, 
 | 2.1 | Session domain model (`pd-session`) and the `ExecutionEnvironment` port | **Done** (full CI run 47709201475 green) |
 | 2.2 | This device as an environment (`pd-exec`): terminals through `pd-pty`, and commands run to completion with bounded output, a timeout and cancellation | **Done** (full CI run 47709201475 green, including the Android, iOS and Windows checks) |
 | 2.3 | Several sessions in the workspace: tabs to open, switch and close; the workspace talks to environments, not launchers | **Done** (run 47713068905, 14/14 green) |
-| 2.4 | A real gateway in place of the S1.3 spike: a shared protocol crate, flow control, command runs, optional TLS; the web's `RemoteGateway` environment | Next |
-| 2.5 | Session events in the log (redacted) and open sessions in Diagnostics | — |
+| 2.4 | A real gateway in place of the S1.3 spike: a shared protocol crate, flow control, command runs, optional TLS; the web's `RemoteGateway` environment | **Done** (CI pending) |
+| 2.5 | Session events in the log (redacted) and open sessions in Diagnostics | Next |
 
 ### 2.1 Sessions and the environment port (2026-12-06)
 - **`crates/domain/pd-session`** (pure):
@@ -1024,4 +1024,90 @@ The plan says: Session + `ExecutionEnvironment` trait, the trait in `pd-ports`, 
 
 **Local gate:** `cargo xtask ci` passes (27 crates).
 **Full CI:** run 47713068905 on the 2.3 commit: all 14 jobs passed.
+
+### 2.4 The gateway, for real (2026-12-06)
+The S1.3 spike was one file with an ad hoc protocol. The product now has three parts, and
+the spike stays only as the S1.3 record (with `spikes/web-terminal`, which speaks its
+protocol).
+
+**`crates/application/pd-gateway-protocol`** (pure) is protocol version 1, shared by both
+ends:
+- typed messages tagged by `type` (`hello`, `welcome`, `open_terminal`, `run`, `resize`,
+  `ack`, `cancel`, `exit`, `result`, `error`);
+- unknown fields and malformed messages are refused;
+- limits: messages up to 1 MiB, sizes up to 1000 cells, at most 256 arguments of 32 KiB
+  with no NUL bytes, stdin up to 1 MiB, output up to 8 MiB per stream, runs up to one hour;
+- `Credit` (server) and `Acks` (client) for flow control;
+- conversions to and from `CommandSpec`, `SpawnRequest` and `ExecError`;
+- 9 tests.
+
+**`crates/infrastructure/pd-gateway`** serves any `ExecutionEnvironment`. The binary is
+`apps/gateway` (`pd-gateway`), which serves `LocalEnvironment`:
+- **Handshake.** One deadline of 10 s covers TLS, the WebSocket handshake with its `Origin`
+  check (HTTP 403), `hello` with the token (constant-time compare) and the request. The
+  spike had no deadline before `hello`, so a slow client could hold a slot.
+- **Flow control.** The PTY reader blocks once 256 KiB of output is unacknowledged. The
+  client acknowledges every 64 KiB that reached its terminal. A flood is paced to the
+  client, so neither end buffers without bound and Ctrl+C still gets through.
+- **Terminal input** runs on its own thread, because PTY writes can block. At most 1 MiB
+  of input may wait for a program that is not reading; past that the connection closes.
+- **Exit codes** reach the client. The web console now says "ended with code 7", where it
+  could only say "ended" before.
+- **Command runs:**
+  - stdin follows as binary frames;
+  - output comes back in frames tagged stdout or stderr, then `result`;
+  - `cancel`, or the client leaving, stops the command;
+  - errors map back to `ExecError` (spawn, timeout, cancelled, unsupported).
+- **TLS** (rustls with ring) uses PEM files. Any address other than loopback is refused
+  without it.
+  - ring rather than aws-lc-rs: aws-lc-rs needs CMake on every desktop and carries the
+    OpenSSL licence.
+  - rustls marks ring's provider deprecated only because it lacks post-quantum key
+    exchange.
+- **Closing properly.** After its close frame, the gateway reads until the client answers.
+  The first web run showed why this matters: when the gateway dropped the socket with the
+  client's pipelined request unread, the TCP reset made the browser report 1006, not
+  "authentication required (1008)".
+- **Other details:** keep-alive pings every 30 s, `TCP_NODELAY`, at most 12 connections,
+  and a pause on accept errors. `--token-file` keeps one token across restarts. The log
+  goes through the redacting logger and never holds the token.
+- **Tests:** 5 unit tests and 10 end-to-end tests with real programs:
+  - a foreign or missing Origin gets 403;
+  - a wrong token gets close 1008;
+  - another protocol version is told so;
+  - a terminal echoes input and returns exit code 3;
+  - 2 MB of output stops near the window until acknowledged, then arrives complete;
+  - an over-acknowledgement is a protocol error;
+  - a run returns stdin, stdout, stderr and code 4;
+  - a missing program and a timeout are reported;
+  - cancelling stops `sleep 30` at once;
+  - a run works over TLS with a self-signed certificate, and a plain client gets nowhere.
+- **Operator guide:** `docs/GATEWAY.md`.
+
+**Web client.** `GatewayPty` is now `pd_platform_web::RemoteGateway`, which supports both
+terminals and commands:
+- **Terminals** acknowledge output as it reaches the console and show exit codes.
+- **Command runs** use a socket each. The future settles from the socket's handlers. The
+  handlers are freed by the future, never inside their own call, which also breaks the
+  reference cycle between them. Cancelling sends `cancel`, or settles at once if the
+  socket is not open yet.
+- **Checks:** `RunCollector` (frames, output limit, errors) has 3 native tests. wasm
+  clippy is clean.
+- **Not yet exercised in a browser:** command runs. Nothing in the web UI starts one yet;
+  the Runtime Manager (Stage 3) will.
+
+**Web e2e** (`apps/web/scripts/terminal-e2e.sh`) now runs `pd-gateway` with a token file.
+All 6 checks pass. One is new: `yes | head -c 2000000; exit 7` reaches the end, which only
+happens if acknowledgements flow, and the console shows "The program ended with code 7"
+(`docs/evidence/stage2.4-web-flood-exit-code.png`). The checks are:
+- the token is removed from the address bar;
+- two sessions were opened;
+- the gateway welcomed the client;
+- the flood finished and the session ended;
+- no page errors;
+- a wrong token is refused with "authentication required (1008)". The token appears in
+  no log.
+
+**Local gate:** `cargo xtask ci` passes (30 crates; cargo-deny accepts rustls, ring and
+rcgen). `pd-gateway-protocol` was added to the cross-target CI checks.
 

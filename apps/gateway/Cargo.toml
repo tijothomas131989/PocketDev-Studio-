@@ -1,0 +1,25 @@
+[package]
+name = "pocketdev-gateway"
+description = "PocketDev Studio remote gateway (composition root): serves this machine's shell and programs to the web app over WebSocket."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+authors.workspace = true
+
+[[bin]]
+name = "pd-gateway"
+path = "src/main.rs"
+
+[dependencies]
+pd-ports.workspace = true
+pd-observability.workspace = true
+pd-runtime-exec.workspace = true
+pd-pty.workspace = true
+pd-exec.workspace = true
+pd-gateway.workspace = true
+tokio = { workspace = true, features = ["net", "rt-multi-thread"] }
+tracing.workspace = true
+
+[lints]
+workspace = true

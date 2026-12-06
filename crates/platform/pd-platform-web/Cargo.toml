@@ -10,6 +10,8 @@ authors.workspace = true
 [dependencies]
 pd-ports.workspace = true
 pd-session.workspace = true
+pd-gateway-protocol.workspace = true
+serde_json.workspace = true
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wasm-bindgen.workspace = true

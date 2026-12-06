@@ -47,7 +47,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     // gateway named in the page's `#token=…&gw=…` fragment. Without one the
     // workspace keeps its demo transcript.
     if let Some(gateway) = pd_platform_web::gateway::take_from_location() {
-        pd_ui_slint::attach_terminal(Arc::new(pd_platform_web::GatewayPty::new(gateway)));
+        pd_ui_slint::attach_terminal(Arc::new(pd_platform_web::RemoteGateway::new(gateway)));
     }
     window.run()?;
     Ok(())

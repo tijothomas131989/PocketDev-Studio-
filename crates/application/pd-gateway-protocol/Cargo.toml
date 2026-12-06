@@ -1,0 +1,19 @@
+[package]
+name = "pd-gateway-protocol"
+description = "PocketDev Studio application layer: the remote gateway's wire protocol (messages, limits, flow-control accounting), shared by the gateway server and the web client. Pure: no I/O."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+authors.workspace = true
+
+[dependencies]
+pd-ports.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true

@@ -19,7 +19,7 @@ pub mod sink;
 pub mod storage;
 pub mod vault;
 
-pub use cancel::{CancellationToken, Outcome, with_cancellation};
+pub use cancel::{CancellationToken, Cancelled, Outcome, with_cancellation};
 pub use clock::Clock;
 pub use environment::{Capabilities, CommandOutput, CommandSpec, ExecError, ExecutionEnvironment};
 pub use executor::{BoxTask, Executor, boxed};

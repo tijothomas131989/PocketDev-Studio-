@@ -1,4 +1,4 @@
-// Stage 1.4 end to end: web app -> gateway -> bash, and back.
+// Web terminal end to end: web app -> pd-gateway -> bash, and back.
 // Usage: node terminal-e2e.js <token> <out dir>   (see terminal-e2e.sh)
 const { chromium } = require('playwright');
 const [,, token, outDir] = process.argv;
@@ -29,9 +29,14 @@ function check(ok, what) {
   await page.keyboard.type('printf "\\033[1;32mgreen\\033[0m \\033[44mblue bg\\033[0m\\n"; tput cols; tput lines', { delay: 20 });
   await page.keyboard.press('Enter');
   await page.waitForTimeout(800);
-  await page.keyboard.type('exit', { delay: 40 });
+  // A flood: 2 MB through the terminal. The gateway sends at most a window
+  // ahead of the browser's acknowledgements, so this finishes (and the shell
+  // reads `exit`) only if acknowledgements flow.
+  await page.keyboard.type('yes pd-flood | head -c 2000000; exit 7', { delay: 20 });
   await page.keyboard.press('Enter');
-  await page.waitForTimeout(1000);
+  for (let i = 0; i < 60 && !logs.some((l) => l.includes('pd::gateway session ended')); i++) {
+    await page.waitForTimeout(500);
+  }
   // Enter reconnects: a new shell through the gateway.
   await page.keyboard.press('Enter');
   await page.waitForTimeout(1500);
@@ -42,7 +47,8 @@ function check(ok, what) {
 
   const connects = logs.filter((l) => l.includes('pd::gateway connecting')).length;
   check(connects === 2, `two sessions were opened (${connects})`);
-  check(logs.some((l) => l.includes('pd::gateway session ended: shell exited')), 'the first session ended when the shell exited');
+  check(logs.some((l) => l.includes('pd::gateway connected: bash')), 'the gateway welcomed the client');
+  check(logs.some((l) => l.includes('pd::gateway session ended: program ended')), 'the first session ended after the 2 MB flood, when the shell exited');
   check(!logs.some((l) => l.startsWith('PAGEERROR') || l.includes('panicked')), 'no page errors');
   // A wrong token: the gateway closes the connection without a shell.
   const bad = await browser.newPage({ viewport: { width: 960, height: 760 } });
@@ -51,7 +57,7 @@ function check(ok, what) {
   await bad.goto('http://127.0.0.1:8080/index.html#token=wrong&gw=ws://127.0.0.1:7681');
   await bad.waitForTimeout(8000);
   const refused = badLogs.find((l) => l.includes('pd::gateway session ended'));
-  check(refused !== undefined && !refused.includes('shell exited'), `a wrong token is refused (${refused})`);
+  check(refused !== undefined && refused.includes('authentication required'), `a wrong token is refused (${refused})`);
   require('fs').writeFileSync(`${outDir}/browser.log`, logs.join('\n') + '\n');
   await browser.close();
 })();

@@ -7,6 +7,7 @@ members = [
     "crates/domain/pd-session",
     "crates/application/pd-ports",
     "crates/application/pd-app",
+    "crates/application/pd-gateway-protocol",
     "crates/infrastructure/pd-runtime-exec",
     "crates/infrastructure/pd-observability",
     "crates/infrastructure/pd-crypto",
@@ -14,6 +15,7 @@ members = [
     "crates/infrastructure/pd-vault",
     "crates/infrastructure/pd-pty",
     "crates/infrastructure/pd-exec",
+    "crates/infrastructure/pd-gateway",
     "crates/platform/pd-platform-sqlite",
     "crates/platform/pd-platform-windows",
     "crates/platform/pd-platform-apple",
@@ -23,6 +25,7 @@ members = [
     "apps/desktop",
     "apps/mobile",
     "apps/web",
+    "apps/gateway",
     "spikes/exec-probe",
     "spikes/terminal",
     "spikes/gateway",
@@ -36,6 +39,7 @@ default-members = [
     "crates/domain/pd-session",
     "crates/application/pd-ports",
     "crates/application/pd-app",
+    "crates/application/pd-gateway-protocol",
     "crates/infrastructure/pd-runtime-exec",
     "crates/infrastructure/pd-observability",
     "crates/infrastructure/pd-crypto",
@@ -43,12 +47,14 @@ default-members = [
     "crates/infrastructure/pd-vault",
     "crates/infrastructure/pd-pty",
     "crates/infrastructure/pd-exec",
+    "crates/infrastructure/pd-gateway",
     "crates/platform/pd-platform-sqlite",
     "crates/platform/pd-platform-windows",
     "crates/platform/pd-platform-apple",
     "crates/platform/pd-platform-android",
     "crates/presentation/pd-ui-slint",
     "apps/desktop",
+    "apps/gateway",
     "spikes/exec-probe",
     "spikes/terminal",
     "spikes/gateway",
@@ -69,8 +75,10 @@ pd-theme-model = { path = "crates/domain/pd-theme-model" }
 pd-terminal = { path = "crates/domain/pd-terminal" }
 pd-session = { path = "crates/domain/pd-session" }
 pd-exec = { path = "crates/infrastructure/pd-exec" }
+pd-gateway = { path = "crates/infrastructure/pd-gateway" }
 pd-ports = { path = "crates/application/pd-ports" }
 pd-app = { path = "crates/application/pd-app" }
+pd-gateway-protocol = { path = "crates/application/pd-gateway-protocol" }
 pd-runtime-exec = { path = "crates/infrastructure/pd-runtime-exec" }
 pd-observability = { path = "crates/infrastructure/pd-observability" }
 pd-crypto = { path = "crates/infrastructure/pd-crypto" }

@@ -18,13 +18,14 @@
 //! browser downloads and [`WebClipboard`] copies them. Empty on non-wasm
 //! targets.
 //!
-//! [`GatewayPty`] is the web terminal: shells on a machine the user controls,
-//! through the WebSocket gateway ([`gateway`]).
+//! [`RemoteGateway`] is the web's execution environment: terminals and
+//! command runs on a machine the user controls, through the gateway
+//! ([`gateway`]).
 //!
 //! [`KeyValueStore`]: pd_ports::KeyValueStore
 //! [`DownloadExporter`]: crate::DownloadExporter
 //! [`WebClipboard`]: crate::WebClipboard
-//! [`GatewayPty`]: gateway
+//! [`RemoteGateway`]: gateway
 
 #[cfg(target_arch = "wasm32")]
 mod clipboard;
@@ -45,4 +46,4 @@ pub use store::{WebStorageProbe, WebStore};
 
 pub use gateway::GatewayConfig;
 #[cfg(target_arch = "wasm32")]
-pub use gateway::GatewayPty;
+pub use gateway::RemoteGateway;
