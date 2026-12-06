@@ -480,7 +480,117 @@ Android, iOS, macOS and Windows on ARM.
   claimed.
 - Settings are not stored yet; that is 0.8.
 
-## Next: 0.8: Settings persistence and Stage 0 sign-off
-Theme family and mode persisted through use case → port → database, and restored on a cold
-start. Gate: every item of the roadmap's "Every-Build Checklist" that applies to Stage 0
-passes, with recorded evidence.
+## 0.8: Settings persistence and Stage 0 sign-off (built and verified locally; sign-off waits on CI and devices)
+
+**Built** (ADR 0008)
+- Settings (theme family, Light/Dark, reduced motion):
+  - one atomic record, `settings/ui.v1`, through `KeyValueStore`: SQLCipher on native,
+    IndexedDB + WebCrypto on the web;
+  - restored on cold start, with no theme animation at launch;
+  - saved by a single writer task that keeps only the newest value, and only after saved
+    data has been read;
+  - a choice made before the restore finishes wins;
+  - a storage failure is shown on Themes ("Not saved: …") and is never fatal.
+- Diagnostics:
+  - **Current health** (the latest self-check only) and **Incident history** are separate
+    cards;
+  - incidents are failed checks merged per check (count, first and last seen), capped at
+    50, and stored in `diagnostics/incidents.v1`;
+  - **Copy report** and **Export** produce a sanitised report (`.txt` and `.json`,
+    `format: 1`). Every string is redacted again, and logs are limited to the last 50
+    warnings and errors.
+- New ports: `Clipboard` (asynchronous; a refusal is reported, never claimed as a copy) and
+  `ReportExporter`.
+  - Native: the window's own clipboard, and `FolderExporter` (atomic writes to Downloads or
+    `<data>/reports`; names containing a path are refused).
+  - Web: `WebClipboard` (`navigator.clipboard`) and `DownloadExporter` (Blob downloads).
+- `Timestamp::to_utc_string` (RFC 3339, tested against known instants, including 2100, which
+  is not a leap year, and dates before 1970).
+- The Android and iOS smoke tests also require "settings restored" on both launches.
+
+**Evidence (local)**
+- `cargo xtask ci`: all gates pass. 161 tests, `cargo deny` clean, layers OK (19 crates),
+  colours OK. Clippy is clean for `wasm32-unknown-unknown` too.
+- New tests:
+  - **Settings:** every one of the 40 appearance × reduced-motion combinations round-trips;
+    the stored form is pinned; bad parts fall back one setting at a time.
+  - **Controller:**
+    - saved values are restored on start, and the restore writes nothing;
+    - eleven rapid changes give one writer and one write of the last value;
+    - a choice made before the restore wins, and nothing is written early;
+    - a storage failure leaves the session working;
+    - incidents survive a restart through the store;
+    - copy and export work, and a second request while one is running is ignored.
+  - **Report:** an `sk-ant-` key, a Bearer token and `GITHUB_TOKEN=` reach neither format;
+    the JSON parses with `serde_json`.
+  - **Real-stack end-to-end** (Tokio executor, redacting logger, log ring): the copied report
+    has both sections and masks `api_key="…"`.
+  - **Exporter:** files are written atomically; a name containing a path is refused.
+- **Desktop** (Linux, Xvfb, release build, its own data folder):
+  1. Chose Emerald Forest, then Light, then reduced motion; the status read "Saved on this
+     device, encrypted" (`m0.8-desktop-theme-chosen-saved.png`).
+  2. Killed the process and started again. The log said "settings restored (saved values)",
+     and the first frame was Emerald Forest · Light (`m0.8-desktop-cold-start-restored.png`).
+     No data file contains "emerald" or "theme.family".
+  3. **Copy report**: `xclip -o` returned the 20-line report.
+  4. **Export**: wrote `pocketdev-health-….txt` and `.json`, and the JSON parses
+     (`m0.8-health-report-sample.txt`, `.json`; `m0.8-desktop-health-current-history-report.png`).
+  5. Hid `pocketdev.key`:
+     - Current health shows "Encrypted storage: FAIL … key file is missing";
+     - Incident history records it;
+     - Themes says "Not saved: …" (`m0.8-desktop-lost-key-incident.png`,
+       `m0.8-desktop-lost-key-not-saved.png`);
+     - no new key or database was created.
+
+     With the key restored, the saved appearance came back.
+  6. Keyboard: Tab moves a visible focus ring through Copy → Export → the top bar, and
+     Return activates the focused button.
+- **Web** (Chromium, wasm release build):
+  - Arctic Cyan · Light survived a reload ("settings restored (saved values)",
+    `m0.8-web-restored-after-reload.png`).
+  - The IndexedDB record `settings/ui.v1` is 90 bytes with no plaintext.
+  - The browser clipboard received the 749-character report.
+  - Export produced two downloads, and the JSON says `"platform": "Web"`.
+  - A refused clipboard write shows "Copy failed: the browser refused: NotAllowedError …"
+    (`m0.8-web-copy-refused-reported.png`).
+- Theme gallery re-rendered: all 20 appearances (`m0.8-theme-gallery-20-appearances.png`).
+
+**Bugs found and fixed**
+- **Web copy did nothing while the app said "copied".** Slint's web backend has no clipboard.
+  Fixed with a browser clipboard adapter, and by making the port asynchronous so failures
+  surface.
+- **Wrapped check details were covered by the "Run self-check again" button.** An explicit
+  `min-height` on the row layout made it ignore the wrapped text's height. The minimum height
+  is now on the status column.
+- **The Home screen still said "milestone 0.6".**
+
+**CI (commit 181c52f): not run.** GitHub started no job: "recent account payments have failed
+or your spending limit needs to be increased". Commit 0d8b20c (the iOS simulator run) is also
+waiting.
+
+### Stage 0 sign-off: the roadmap's Every-Build Checklist
+
+| Checklist item | Stage 0 status | Evidence |
+|---|---|---|
+| Build, clippy (`-D warnings`), tests, Slint compilation across targets | **Linux, web and cross-checks pass locally; full matrix waits on CI.** The last green matrix was ebd79ce (0.7, 14 jobs, including the Android emulator); 0.8 has not run (billing). | `cargo xtask ci` (161 tests); wasm clippy |
+| Adaptive UI, centre alignment: phone, tablet multi-pane, desktop, TV focus, 200% text, one title, no stuck overlays | **Pass in the headless test and on desktop and web.** Not yet on a physical phone, tablet or TV. Arrow keys move between destinations (D-pad); Tab and Return traverse and activate controls inside screens. D-pad traversal inside screens on a real TV is not tested. | `adaptive_layout` test; 0.5 evidence; 0.8 keyboard run |
+| 20-appearance theme audit | **Pass.** WCAG, ΔE and dark-hue tests for all 20; the gallery reviewed by eye again in 0.8; `check-colors` finds no hard-coded colours. | `theme_engine` test; `m0.8-theme-gallery-20-appearances.png` |
+| Diagnostics and truthfulness: worker threads, no UI freeze, current health separate from incident history, sanitised `.txt`/`.json` copy and export | **Pass** on desktop and web. Phones export to the app's private folder; "Copy report" is the way out until a share sheet exists. | controller and end-to-end tests; 0.3 executor timing; 0.8 desktop and web runs |
+| Security and privacy: SQLCipher, OS keystore, `pd-crypto` self-tests, `before_tool_callback` gates, no plaintext secrets | **Pass where it applies.** SQLCipher and crypto self-tests on every run; DPAPI and Keychain tested in CI; Android Keystore on the emulator. `before_tool_callback`: **not applicable** in Stage 0 (there are no agent tools yet; it starts with the agent stages). Redaction is tested on logs, reports and exports. | 0.6 and 0.7 evidence; report tests |
+| Honest verification | **Pass.** Every claim above has a test, log or screenshot; what is not verified is listed below. | this log |
+
+**Stage 0 is not signed off yet.** Still needed:
+1. Fix GitHub Actions billing, then get a green matrix on 181c52f, including the iOS
+   simulator run (first iOS runtime proof).
+2. Physical devices (FOUNDATION_PLAN: needs your hardware):
+   - an Android phone: Argon2 timing, Keystore, a cold-start restore after changing the theme;
+   - an iPhone or iPad;
+   - Windows and macOS runs of the app itself (their tests already pass in CI);
+   - TV D-pad inside screens.
+3. Open decisions (yours): the iOS icon alpha, the Slint licence (ADR 0002), and the commit
+   author identity.
+
+## Next: Stage 0 sign-off, then spike S1
+Once CI and the device checks above pass, Stage 0 is signed off. Next is the S1 spikes from
+FOUNDATION_PLAN Part 4: terminal renderer performance, Android W^X `libproot.so` exec, iOS
+Slint on device, and the web WS gateway shell.
