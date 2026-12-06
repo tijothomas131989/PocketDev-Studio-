@@ -674,7 +674,7 @@ Plan (each step: build, tests, CI, a record here):
 | 1.1 | Terminal model: `pd-terminal` (domain) | **Done** (CI run 47681495667 green) |
 | 1.2 | Renderer C in `pd-ui-slint`: `TerminalSurface`, theme palette, scale factor, cursor, selection, faster blending, frame-time probe | **Done** (full CI run 47683484959: every job green; the gallery job was cancelled by the 1.3 push and passed in 1.3's run) |
 | 1.3 | Local sessions: `pd-pty` (infrastructure) and a terminal screen on desktop; Android `/system/bin/sh` | **Done** (full CI run 47685562497: 14/14 jobs green, including the gallery, the Android APK and emulator run with `pd-pty`, and the iOS, macOS and Windows checks) |
-| 1.4 | Web: bind the terminal to the remote session (gateway protocol from S1.3) | **Done** (CI pending) |
+| 1.4 | Web: bind the terminal to the remote session (gateway protocol from S1.3) | **Done** (full CI run 47704554707: 14/14 green, including the web e2e; Android passed on a re-run after a Maven Central 429) |
 | 1.5 | Input on every platform: keyboard, touch selection, paste, extra-keys row on phones | **Done** (CI pending; touch needs a phone check) |
 
 ### 1.1 Terminal model (2026-12-06)
