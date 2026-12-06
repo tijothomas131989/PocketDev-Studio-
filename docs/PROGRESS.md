@@ -121,8 +121,17 @@ nothing has run on Windows, macOS, Android or iOS (milestone 0.2).
 - Passed: `apple` (iOS simulator app built with Xcode, the first real iOS build), macOS gate,
   web bundle, supply chain, and every core cross-target.
 - Failed: `android`. The workflow read `ANDROID_NDK_LATEST_HOME` through the `env`
-  expression context, which cannot see runner variables. Fixed in this milestone; awaiting
-  the next run.
+  expression context, which cannot see runner variables. Fixed in this milestone.
+
+**CI follow-ups (milestone 0.3)**
+- `android` next failed in Slint's `i-slint-backend-android-activity` build script: "No
+  Android platforms found". It compiles Java helpers and needs `android.jar`. The workflow now
+  exports `ANDROID_JAR`, using the newest `$ANDROID_HOME/platforms/android-*`. The job then
+  passed: cargo-ndk built arm64-v8a and x86_64, and Gradle packaged the debug APK (uploaded
+  as an artifact). This is the first real Android build.
+- On a cold cache, the Linux and Windows gates compile the full Slint/winit stack twice (clippy
+  check, then the test build), which takes more than 20 minutes. Every job now has a 60-minute
+  `timeout-minutes`, so a real hang fails within a bounded time.
 
 **Deferred:** the platform font-scale bridge moves to 0.5, where the adaptive layout uses it.
 Logcat and Apple unified-logging sinks wait for the `crates/platform/*` FFI crates.
