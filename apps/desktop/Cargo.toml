@@ -12,7 +12,12 @@ name = "pocketdev-studio"
 path = "src/main.rs"
 
 [dependencies]
+pd-app.workspace = true
+pd-ports.workspace = true
+pd-observability.workspace = true
+pd-runtime-exec.workspace = true
 pd-ui-slint.workspace = true
+tracing.workspace = true
 slint.workspace = true
 
 [lints]

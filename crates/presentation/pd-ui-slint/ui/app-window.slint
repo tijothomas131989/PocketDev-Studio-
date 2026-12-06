@@ -1,12 +1,18 @@
 // Milestone 0.2 platform shell. The same UI runs on desktop, Android, iOS and Web.
 // Uses std-widgets Palette only: no hard-coded colors (theme rule; the
 // PocketDevTheme engine replaces Palette in milestone 0.4).
-import { Palette, ScrollView } from "std-widgets.slint";
+import { Button, Palette, ScrollView, Spinner } from "std-widgets.slint";
 
 export struct CapabilityRow {
     name: string,
     support: string,
     on-device: bool,
+}
+
+export struct CheckRow {
+    name: string,
+    detail: string,
+    passed: bool,
 }
 
 export component AppWindow inherits Window {
@@ -16,6 +22,12 @@ export component AppWindow inherits Window {
     in property <[CapabilityRow]> capabilities;
     // Minimum touch target: 48px on touch-first platforms, 32px otherwise.
     in property <length> touch-target: 32px;
+
+    // Self-check (milestone 0.3): state comes from AppSnapshot via the presenter.
+    in property <string> self-check-status;
+    in property <bool> self-check-running;
+    in property <[CheckRow]> checks;
+    callback run-self-check();
 
     title: "PocketDev Studio";
     icon: @image-url("../../../../assets/icon/web/icon-512.png");
@@ -94,6 +106,85 @@ export component AppWindow inherits Window {
                                 color: Palette.alternate-foreground;
                             }
                         }
+                    }
+                }
+
+                Rectangle { height: 8px; }
+
+                Text {
+                    text: "Startup self-check";
+                    font-size: 16px;
+                    font-weight: 600;
+                    horizontal-alignment: center;
+                    color: Palette.foreground;
+                }
+                HorizontalLayout {
+                    alignment: center;
+                    spacing: 12px;
+                    // Keeps animating while checks run: visible proof that the
+                    // UI thread is not blocked by background work.
+                    Spinner {
+                        indeterminate: true;
+                        visible: root.self-check-running;
+                        width: 24px;
+                        height: 24px;
+                    }
+                    Text {
+                        text: root.self-check-status;
+                        vertical-alignment: center;
+                        color: Palette.foreground;
+                        accessible-role: text;
+                    }
+                }
+                Rectangle {
+                    border-radius: 12px;
+                    border-width: 1px;
+                    border-color: Palette.border;
+                    background: Palette.alternate-background;
+                    visible: root.checks.length > 0;
+                    VerticalLayout {
+                        padding: 12px;
+                        spacing: 4px;
+                        for check in root.checks: HorizontalLayout {
+                            min-height: root.touch-target;
+                            spacing: 12px;
+                            // Tabular data: start-aligned (documented exception
+                            // to the center-alignment rule).
+                            Text {
+                                text: check.passed ? "PASS" : "FAIL";
+                                width: 40px;
+                                font-weight: 700;
+                                vertical-alignment: center;
+                                color: Palette.alternate-foreground;
+                                accessible-role: text;
+                                accessible-label: check.name + (check.passed ? " passed" : " failed");
+                            }
+                            VerticalLayout {
+                                alignment: center;
+                                Text {
+                                    text: check.name;
+                                    horizontal-alignment: left;
+                                    font-weight: 600;
+                                    color: Palette.alternate-foreground;
+                                }
+                                Text {
+                                    text: check.detail;
+                                    horizontal-alignment: left;
+                                    wrap: word-wrap;
+                                    font-size: 12px;
+                                    color: Palette.alternate-foreground;
+                                }
+                            }
+                        }
+                    }
+                }
+                HorizontalLayout {
+                    alignment: center;
+                    Button {
+                        text: "Run self-check again";
+                        enabled: !root.self-check-running;
+                        min-height: root.touch-target;
+                        clicked => { root.run-self-check(); }
                     }
                 }
             }

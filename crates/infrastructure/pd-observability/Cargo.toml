@@ -1,0 +1,25 @@
+[package]
+name = "pd-observability"
+description = "PocketDev Studio infrastructure: tracing subscriber with secret redaction, in-memory log ring and platform console output."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+authors.workspace = true
+
+[dependencies]
+pd-core.workspace = true
+pd-ports.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+web-sys.workspace = true
+wasm-bindgen.workspace = true
+
+[dev-dependencies]
+pd-app.workspace = true
+pd-runtime-exec.workspace = true
+
+[lints]
+workspace = true

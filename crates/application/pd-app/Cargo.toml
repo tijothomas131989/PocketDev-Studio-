@@ -1,0 +1,16 @@
+[package]
+name = "pd-app"
+description = "PocketDev Studio application layer: use cases and the UI-facing controller (Command → Snapshot)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+authors.workspace = true
+
+[dependencies]
+pd-core.workspace = true
+pd-ports.workspace = true
+tracing.workspace = true
+
+[lints]
+workspace = true

@@ -7,8 +7,32 @@
     windows_subsystem = "windows"
 )]
 
+use std::sync::Arc;
+use std::time::Duration;
+
+use pd_app::{AppController, AppPorts};
+use pd_observability::ObservabilityConfig;
+use pd_ports::Clock;
+use pd_runtime_exec::{SystemClock, TokioExecutor};
 use slint::ComponentHandle as _;
 
-fn main() -> Result<(), slint::PlatformError> {
-    pd_ui_slint::launch()?.run()
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let clock: Arc<dyn Clock> = Arc::new(SystemClock);
+    let logs = pd_observability::init(ObservabilityConfig::default(), Arc::clone(&clock))?;
+    let executor = Arc::new(TokioExecutor::new()?);
+
+    let (window, _controller) = pd_ui_slint::launch(|sink| {
+        AppController::new(AppPorts {
+            executor: executor.clone(),
+            clock,
+            logs,
+            sink,
+        })
+    })?;
+    window.run()?;
+
+    // Constitution law 7: cancel and join background work before exiting.
+    executor.shutdown(Duration::from_secs(2));
+    tracing::info!(target: "pd::app", "exited cleanly");
+    Ok(())
 }

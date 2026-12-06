@@ -4,8 +4,10 @@
 //! presenters that turn domain data into immutable view models. Presenters
 //! are pure functions and are unit tested without a window.
 
+mod self_check;
 mod shell;
 
+pub use self_check::{CheckItem, SelfCheckViewModel};
 pub use shell::{CapabilityItem, ShellViewModel, launch};
 
 /// Slint-generated UI types. Lint exemptions apply to generated code only.

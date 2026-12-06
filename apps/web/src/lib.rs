@@ -5,11 +5,31 @@
 //! features reach a remote runner (see the capability matrix); the browser
 //! sandbox never runs processes.
 
-use slint::ComponentHandle as _;
+/// Wires adapters, shows the window and starts the browser event loop.
+#[cfg(target_arch = "wasm32")]
+pub fn run() -> Result<(), Box<dyn std::error::Error>> {
+    use std::sync::Arc;
 
-/// Creates the shell window and starts the browser event loop.
-pub fn run() -> Result<(), slint::PlatformError> {
-    pd_ui_slint::launch()?.run()
+    use pd_app::{AppController, AppPorts};
+    use pd_observability::ObservabilityConfig;
+    use pd_ports::Clock;
+    use pd_runtime_exec::{SystemClock, WasmExecutor};
+    use slint::ComponentHandle as _;
+
+    let clock: Arc<dyn Clock> = Arc::new(SystemClock);
+    let logs = pd_observability::init(ObservabilityConfig::default(), Arc::clone(&clock))?;
+    let executor = Arc::new(WasmExecutor::new());
+
+    let (window, _controller) = pd_ui_slint::launch(|sink| {
+        AppController::new(AppPorts {
+            executor,
+            clock,
+            logs,
+            sink,
+        })
+    })?;
+    window.run()?;
+    Ok(())
 }
 
 /// Called automatically by the wasm-bindgen glue once the module loads.

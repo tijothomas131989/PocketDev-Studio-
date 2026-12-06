@@ -18,7 +18,12 @@ name = "pocketdev-ios"
 path = "src/bin/ios.rs"
 
 [dependencies]
+pd-app.workspace = true
+pd-ports.workspace = true
+pd-observability.workspace = true
+pd-runtime-exec.workspace = true
 pd-ui-slint.workspace = true
+tracing.workspace = true
 slint.workspace = true
 
 [target.'cfg(target_os = "android")'.dependencies]

@@ -5,7 +5,7 @@
 A cross-platform, AI-assisted development workstation built with a **Rust core** and
 **Slint UI**. It has no garbage collector. Targets: Android, iOS/iPadOS, Windows, macOS and Web.
 
-> Status: **Foundation milestone 0.2** (platform shells). See `docs/PROGRESS.md` for evidence.
+> Status: **Foundation milestone 0.3** (background executor, redacted logging, self-check). See `docs/PROGRESS.md` for evidence.
 > See `docs/FOUNDATION_PLAN.md` for the full plan.
 
 ## Quick start
@@ -19,7 +19,11 @@ Linux also needs: `libfontconfig1-dev libxkbcommon-dev libxkbcommon-x11-0 libway
 
 ## Layout
 - `crates/domain/pd-core`: errors, typed IDs, timestamps, the universal install state machine
-- `crates/application/pd-ports`: port traits (`Clock`, `IdGenerator`)
+- `crates/domain/pd-core`: also the platform capability matrix and the secret redactor
+- `crates/application/pd-ports`: port traits (`Executor`, `SnapshotSink`, `LogReader`, `Clock`, `IdGenerator`) and `CancellationToken`
+- `crates/application/pd-app`: `AppController` (Command → Snapshot) and the startup self-check
+- `crates/infrastructure/pd-runtime-exec`: Tokio / WebAssembly executors, system clock
+- `crates/infrastructure/pd-observability`: redacting `tracing` subscriber and bounded log ring
 - `crates/presentation/pd-ui-slint`: the single shared Slint UI and its presenters
 - `apps/desktop`, `apps/mobile`, `apps/web`: composition roots per platform family
 - `platforms/*`: native packaging shells (Android Gradle, iOS XcodeGen, macOS, Windows), each with a README

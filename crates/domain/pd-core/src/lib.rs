@@ -10,6 +10,7 @@ pub mod error;
 pub mod id;
 pub mod install_state;
 pub mod platform;
+pub mod redact;
 pub mod time;
 
 pub use error::{ErrorKind, PdError, PdResult};

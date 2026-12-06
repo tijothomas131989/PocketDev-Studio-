@@ -1,15 +1,21 @@
 //! # pd-ports — Application layer ports
 //!
-//! Traits that the application layer needs and the infrastructure layer
-//! implements (Ports & Adapters). Use cases depend on these traits only, so
-//! they run unchanged on native platforms and the web, and in tests with fakes.
-//!
-//! Milestone 0.1 defines the two most basic ports. `Executor` (0.3),
-//! `VaultPort` (0.7) and `KeyValueStore` (0.7) arrive with their milestones.
+//! Traits that the application layer needs and the infrastructure or
+//! presentation layers implement (Ports & Adapters). Use cases depend on these
+//! traits only, so they run unchanged on native platforms and the web, and in
+//! tests with fakes.
 #![forbid(unsafe_code)]
 
+pub mod cancel;
 pub mod clock;
+pub mod executor;
 pub mod id_generator;
+pub mod logs;
+pub mod sink;
 
+pub use cancel::{CancellationToken, Outcome, with_cancellation};
 pub use clock::Clock;
-pub use id_generator::IdGenerator;
+pub use executor::{BoxTask, Executor, boxed};
+pub use id_generator::{IdGenerator, IdGeneratorExt};
+pub use logs::{LogLevel, LogReader, LogRecord};
+pub use sink::SnapshotSink;

@@ -23,7 +23,7 @@ jobs:
         os: [ubuntu-latest, windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Linux GUI build dependencies
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libfontconfig1-dev libxkbcommon-dev libxkbcommon-x11-0 libwayland-dev
@@ -37,7 +37,7 @@ jobs:
   supply-chain:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: EmbarkStudios/cargo-deny-action@v2
 
   # The pure core must build for every target platform from the first day.
@@ -54,7 +54,7 @@ jobs:
           - { target: aarch64-pc-windows-msvc, os: windows-latest }
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - run: rustup target add ${{ matrix.target }}
       - uses: Swatinem/rust-cache@v2
       - run: cargo check -p pd-core -p pd-ports --target ${{ matrix.target }}
@@ -63,7 +63,7 @@ jobs:
   web:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - run: rustup target add wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@v2
       - uses: taiki-e/install-action@v2
@@ -78,7 +78,7 @@ jobs:
   android:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -89,12 +89,14 @@ jobs:
         with:
           tool: cargo-ndk
       - name: Build Rust library (arm64-v8a, x86_64)
-        env:
-          ANDROID_NDK_HOME: ${{ env.ANDROID_NDK_LATEST_HOME }}
-        run: >
-          cargo ndk -t arm64-v8a -t x86_64 -P 26
-          -o platforms/android/app/src/main/jniLibs
-          build -p pocketdev-mobile --lib --release
+        # ANDROID_NDK_LATEST_HOME is a runner environment variable; it is not
+        # visible through the `env` expression context, so read it in the shell.
+        run: |
+          export ANDROID_NDK_HOME="$ANDROID_NDK_LATEST_HOME"
+          echo "Using NDK at $ANDROID_NDK_HOME, SDK at $ANDROID_HOME"
+          cargo ndk -t arm64-v8a -t x86_64 -P 26 \
+            -o platforms/android/app/src/main/jniLibs \
+            build -p pocketdev-mobile --lib --release
       - name: Package APK
         working-directory: platforms/android
         run: ./gradlew --no-daemon assembleDebug
@@ -106,7 +108,7 @@ jobs:
   apple:
     runs-on: macos-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - run: rustup target add aarch64-apple-ios aarch64-apple-ios-sim x86_64-apple-darwin
       - uses: Swatinem/rust-cache@v2
       - run: cargo check -p pocketdev-desktop --target x86_64-apple-darwin

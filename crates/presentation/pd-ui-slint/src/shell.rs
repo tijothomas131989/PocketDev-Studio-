@@ -1,8 +1,13 @@
 //! The platform-shell screen: presenter, view model and binding.
 
-use pd_core::{Capability, Platform, Support};
-use slint::{ModelRc, SharedString, VecModel};
+use std::sync::Arc;
 
+use pd_app::{AppCommand, AppController, AppSnapshot};
+use pd_core::{Capability, Platform, Support};
+use pd_ports::SnapshotSink;
+use slint::{ComponentHandle as _, ModelRc, SharedString, VecModel};
+
+use crate::self_check::{SelfCheckViewModel, SlintSnapshotSink};
 use crate::ui::{AppWindow, CapabilityRow};
 
 /// One row of the capability list.
@@ -30,7 +35,7 @@ impl ShellViewModel {
         Self {
             app_version: env!("CARGO_PKG_VERSION"),
             platform_name: platform.name(),
-            milestone: "Foundation milestone 0.2: platform shell",
+            milestone: "Foundation milestone 0.3: background work and redacted logging",
             touch_target_px: if platform.is_touch_first() { 48 } else { 32 },
             capabilities: Capability::ALL
                 .into_iter()
@@ -64,12 +69,27 @@ impl ShellViewModel {
     }
 }
 
-/// Creates the main window for the running platform and binds its view model.
-/// The caller (a composition root) decides how to run the event loop.
-pub fn launch() -> Result<AppWindow, slint::PlatformError> {
+/// Creates the main window, connects it to the application controller and
+/// starts the startup self-check. Must be called on the UI thread.
+///
+/// `make_controller` receives the UI's snapshot sink and returns the
+/// controller wired to the platform's adapters; this keeps the composition
+/// root in charge of which adapters are used.
+pub fn launch(
+    make_controller: impl FnOnce(Arc<dyn SnapshotSink<AppSnapshot>>) -> AppController,
+) -> Result<(AppWindow, AppController), slint::PlatformError> {
     let window = AppWindow::new()?;
     ShellViewModel::present(Platform::current()).apply(&window);
-    Ok(window)
+
+    let sink: Arc<dyn SnapshotSink<AppSnapshot>> =
+        Arc::new(SlintSnapshotSink::new(window.as_weak()));
+    let controller = make_controller(sink);
+    SelfCheckViewModel::present(&controller.snapshot()).apply(&window);
+
+    let for_callback = controller.clone();
+    window.on_run_self_check(move || for_callback.dispatch(AppCommand::RunSelfCheck));
+    controller.dispatch(AppCommand::RunSelfCheck);
+    Ok((window, controller))
 }
 
 #[cfg(test)]

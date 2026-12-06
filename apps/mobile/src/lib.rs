@@ -4,11 +4,32 @@
 //!   [`android_main`].
 //! - **iOS/iPadOS:** the `pocketdev-ios` binary calls [`run`].
 
+use std::sync::Arc;
+use std::time::Duration;
+
+use pd_app::{AppController, AppPorts};
+use pd_observability::ObservabilityConfig;
+use pd_ports::Clock;
+use pd_runtime_exec::{SystemClock, TokioExecutor};
 use slint::ComponentHandle as _;
 
-/// Creates the shell window and runs the event loop until the app exits.
-pub fn run() -> Result<(), slint::PlatformError> {
-    pd_ui_slint::launch()?.run()
+/// Wires adapters, shows the window and runs the event loop until exit.
+pub fn run() -> Result<(), Box<dyn std::error::Error>> {
+    let clock: Arc<dyn Clock> = Arc::new(SystemClock);
+    let logs = pd_observability::init(ObservabilityConfig::default(), Arc::clone(&clock))?;
+    let executor = Arc::new(TokioExecutor::new()?);
+
+    let (window, _controller) = pd_ui_slint::launch(|sink| {
+        AppController::new(AppPorts {
+            executor: executor.clone(),
+            clock,
+            logs,
+            sink,
+        })
+    })?;
+    window.run()?;
+    executor.shutdown(Duration::from_secs(2));
+    Ok(())
 }
 
 /// Android entry point, called by `android-activity` on its own thread.
@@ -19,9 +40,11 @@ pub fn run() -> Result<(), slint::PlatformError> {
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
 fn android_main(app: slint::android::AndroidApp) {
-    // Errors cannot be shown before the UI exists. Structured logging to
-    // logcat arrives with the observability layer in milestone 0.3.
     if slint::android::init(app).is_ok() {
-        let _ = run();
+        if let Err(e) = run() {
+            // Logged through the redacting ring; logcat output arrives with
+            // the Android platform crate.
+            tracing::error!(target: "pd::app", "startup failed: {e}");
+        }
     }
 }

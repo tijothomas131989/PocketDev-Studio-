@@ -47,7 +47,8 @@ impl fmt::Display for Layer {
 
 /// Third-party crates allowed in the pure core layers.
 const DOMAIN_EXTERNAL_ALLOW: &[&str] = &["thiserror", "serde"];
-const APPLICATION_EXTERNAL_ALLOW: &[&str] = &["thiserror", "serde"];
+/// `tracing` is a pure logging facade (no I/O); subscribers live in infrastructure.
+const APPLICATION_EXTERNAL_ALLOW: &[&str] = &["thiserror", "serde", "tracing"];
 
 /// The dependency rule. `from` may depend on `to`.
 pub fn allowed(from: Layer, to: Layer) -> bool {

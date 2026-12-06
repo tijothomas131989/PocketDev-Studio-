@@ -9,7 +9,10 @@ authors.workspace = true
 
 [dependencies]
 pd-core.workspace = true
+pd-ports.workspace = true
+pd-app.workspace = true
 slint = { workspace = true }
+tracing.workspace = true
 
 [build-dependencies]
 slint-build.workspace = true

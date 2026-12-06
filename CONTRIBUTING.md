@@ -18,7 +18,7 @@ crates/presentation/    Slint UI and presenters   → domain, application
 crates/platform/        audited OS/FFI shims       → domain, application
 apps/*                  composition roots          → any crate layer (not other apps, not xtask)
 ```
-- Domain and application may only use the allowlisted third-party crates (`thiserror`, `serde`).
+- Domain may only use `thiserror` and `serde`; application may also use the `tracing` facade (ADR 0003).
 - `unsafe` is forbidden everywhere except `crates/platform/*`.
 - The UI thread never blocks: workers send immutable snapshots to Slint.
 
@@ -33,7 +33,10 @@ apps/*                  composition roots          → any crate layer (not othe
 
 ## Code rules
 - Errors: return `pd_core::PdResult`; no `unwrap`/`expect`/`panic!` in production code.
-- No secrets in errors, logs or tests: use `vault://` references.
+- No secrets in errors, logs or tests: use `vault://` references. All logging goes through
+  `tracing`; the subscriber redacts before storing (ADR 0003).
+- UI code never awaits or blocks: call `AppController::dispatch` and render snapshots.
+- Every background task must stop when the executor's shutdown token is cancelled.
 - No hard-coded colors outside the theme engine.
 - Every new crate inherits `[lints] workspace = true`.
 - Tests live beside the code; core state machines get exhaustive tests.

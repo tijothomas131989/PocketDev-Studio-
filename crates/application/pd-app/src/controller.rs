@@ -1,0 +1,278 @@
+//! The UI-facing controller: accepts commands, runs use cases on the
+//! executor, publishes snapshots.
+
+use std::fmt;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+
+use pd_ports::{Clock, Executor, LogReader, Outcome, SnapshotSink, boxed, with_cancellation};
+
+use crate::self_check;
+use crate::snapshot::{AppSnapshot, SelfCheckState};
+
+/// Everything the UI can ask the application to do.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AppCommand {
+    /// Run (or re-run) the startup self-check.
+    RunSelfCheck,
+}
+
+/// The ports the controller depends on, supplied by the composition root.
+pub struct AppPorts {
+    pub executor: Arc<dyn Executor>,
+    pub clock: Arc<dyn Clock>,
+    pub logs: Arc<dyn LogReader>,
+    pub sink: Arc<dyn SnapshotSink<AppSnapshot>>,
+}
+
+impl fmt::Debug for AppPorts {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("AppPorts").finish_non_exhaustive()
+    }
+}
+
+struct Shared {
+    ports: AppPorts,
+    state: Mutex<AppSnapshot>,
+}
+
+/// Single entry point for the UI. Cheap to clone (shared state).
+#[derive(Clone)]
+pub struct AppController {
+    shared: Arc<Shared>,
+}
+
+impl fmt::Debug for AppController {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("AppController")
+            .field("state", &*self.shared.lock())
+            .finish()
+    }
+}
+
+impl Shared {
+    fn lock(&self) -> MutexGuard<'_, AppSnapshot> {
+        // State updates are single assignments; a poisoned lock holds valid data.
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Applies `change` and publishes the new snapshot (outside the lock).
+    fn update(&self, change: impl FnOnce(&mut AppSnapshot)) {
+        let snapshot = {
+            let mut state = self.lock();
+            change(&mut state);
+            state.revision += 1;
+            state.clone()
+        };
+        self.ports.sink.publish(snapshot);
+    }
+}
+
+impl AppController {
+    #[must_use]
+    pub fn new(ports: AppPorts) -> Self {
+        Self {
+            shared: Arc::new(Shared {
+                ports,
+                state: Mutex::new(AppSnapshot::initial()),
+            }),
+        }
+    }
+
+    /// The current state (for the initial render).
+    #[must_use]
+    pub fn snapshot(&self) -> AppSnapshot {
+        self.shared.lock().clone()
+    }
+
+    /// Handles a command. **Never blocks**: work is spawned on the executor
+    /// and results arrive later through the snapshot sink.
+    pub fn dispatch(&self, command: AppCommand) {
+        match command {
+            AppCommand::RunSelfCheck => self.start_self_check(),
+        }
+    }
+
+    fn start_self_check(&self) {
+        let requested_at = self.shared.ports.clock.now();
+        {
+            let mut state = self.shared.lock();
+            if matches!(state.self_check, SelfCheckState::Running { .. }) {
+                return; // already running: the command is idempotent
+            }
+            state.self_check = SelfCheckState::Running { requested_at };
+        }
+        self.shared.update(|_| {}); // publish "Running"
+        tracing::debug!(target: "pd::app", "self-check requested");
+
+        let shared = Arc::clone(&self.shared);
+        let shutdown = shared.ports.executor.shutdown_token();
+        self.shared.ports.executor.spawn(
+            "self-check",
+            boxed(async move {
+                let work = async {
+                    self_check::run(&*shared.ports.clock, &*shared.ports.logs, requested_at)
+                };
+                match with_cancellation(work, &shutdown).await {
+                    Outcome::Completed(report) => {
+                        let passed = report.all_passed();
+                        shared.update(|s| s.self_check = SelfCheckState::Finished(report));
+                        if passed {
+                            tracing::info!(target: "pd::app", "self-check passed");
+                        } else {
+                            tracing::warn!(target: "pd::app", "self-check found problems");
+                        }
+                    }
+                    Outcome::Cancelled => {
+                        tracing::debug!(target: "pd::app", "self-check cancelled by shutdown");
+                    }
+                }
+            }),
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::{AtomicI64, Ordering};
+    use std::task::{Context, Poll, Waker};
+
+    use pd_core::Timestamp;
+    use pd_ports::{BoxTask, CancellationToken, LogRecord};
+
+    use super::*;
+
+    /// Executor that only queues tasks; the test decides when they run.
+    #[derive(Default)]
+    struct QueueExecutor {
+        queue: Mutex<Vec<BoxTask>>,
+        shutdown: CancellationToken,
+    }
+    impl Executor for QueueExecutor {
+        fn spawn(&self, _name: &'static str, task: BoxTask) {
+            self.queue
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push(task);
+        }
+        fn shutdown_token(&self) -> CancellationToken {
+            self.shutdown.clone()
+        }
+    }
+    impl QueueExecutor {
+        /// Polls every queued task once (the self-check completes in one poll).
+        fn run_all(&self) {
+            let tasks: Vec<_> = self
+                .queue
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .drain(..)
+                .collect();
+            let mut cx = Context::from_waker(Waker::noop());
+            for mut t in tasks {
+                assert!(matches!(t.as_mut().poll(&mut cx), Poll::Ready(())));
+            }
+        }
+    }
+
+    struct FixedClock(AtomicI64);
+    impl Clock for FixedClock {
+        fn now(&self) -> Timestamp {
+            Timestamp::from_unix_millis(self.0.fetch_add(5, Ordering::Relaxed))
+        }
+    }
+
+    struct EmptyLogs;
+    impl LogReader for EmptyLogs {
+        fn recent(&self, _max: usize) -> Vec<LogRecord> {
+            Vec::new()
+        }
+        fn total_written(&self) -> u64 {
+            0
+        }
+    }
+
+    #[derive(Default)]
+    struct RecordingSink(Mutex<Vec<AppSnapshot>>);
+    impl SnapshotSink<AppSnapshot> for RecordingSink {
+        fn publish(&self, s: AppSnapshot) {
+            self.0
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push(s);
+        }
+    }
+
+    fn setup() -> (AppController, Arc<QueueExecutor>, Arc<RecordingSink>) {
+        let executor = Arc::new(QueueExecutor::default());
+        let sink = Arc::new(RecordingSink::default());
+        let controller = AppController::new(AppPorts {
+            executor: executor.clone(),
+            clock: Arc::new(FixedClock(AtomicI64::new(1_800_000_000_000))),
+            logs: Arc::new(EmptyLogs),
+            sink: sink.clone(),
+        });
+        (controller, executor, sink)
+    }
+
+    #[test]
+    fn dispatch_returns_before_any_work_runs() {
+        let (controller, executor, sink) = setup();
+        controller.dispatch(AppCommand::RunSelfCheck);
+        // Nothing ran yet, but the UI already knows the check is running.
+        assert!(matches!(
+            controller.snapshot().self_check,
+            SelfCheckState::Running { .. }
+        ));
+        assert_eq!(sink.0.lock().map_or(0, |v| v.len()), 1);
+        assert_eq!(executor.queue.lock().map_or(0, |q| q.len()), 1);
+    }
+
+    #[test]
+    fn worker_publishes_finished_report_with_honest_results() {
+        let (controller, executor, sink) = setup();
+        controller.dispatch(AppCommand::RunSelfCheck);
+        executor.run_all();
+        let SelfCheckState::Finished(report) = controller.snapshot().self_check else {
+            panic!("self-check did not finish");
+        };
+        let by_name = |n: &str| report.checks.iter().find(|c| c.name == n).map(|c| c.passed);
+        assert_eq!(by_name("Background executor"), Some(true));
+        assert_eq!(by_name("Secret redaction"), Some(true));
+        assert_eq!(by_name("System clock"), Some(true));
+        // No subscriber in this test, so the log check must honestly fail.
+        assert_eq!(by_name("Log pipeline"), Some(false));
+        assert!(!report.all_passed());
+        let revisions: Vec<u64> = sink
+            .0
+            .lock()
+            .map(|v| v.iter().map(|s| s.revision).collect())
+            .unwrap_or_default();
+        assert_eq!(
+            revisions,
+            vec![1, 2],
+            "revisions must increase by one per publish"
+        );
+    }
+
+    #[test]
+    fn repeated_dispatch_while_running_is_ignored() {
+        let (controller, executor, sink) = setup();
+        controller.dispatch(AppCommand::RunSelfCheck);
+        controller.dispatch(AppCommand::RunSelfCheck);
+        assert_eq!(executor.queue.lock().map_or(0, |q| q.len()), 1);
+        assert_eq!(sink.0.lock().map_or(0, |v| v.len()), 1);
+    }
+
+    #[test]
+    fn shutdown_cancels_pending_work_without_publishing() {
+        let (controller, executor, sink) = setup();
+        controller.dispatch(AppCommand::RunSelfCheck);
+        executor.shutdown.cancel();
+        executor.run_all();
+        assert!(matches!(
+            controller.snapshot().self_check,
+            SelfCheckState::Running { .. }
+        ));
+        assert_eq!(sink.0.lock().map_or(0, |v| v.len()), 1);
+    }
+}

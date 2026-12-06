@@ -77,6 +77,56 @@ nothing has run on Windows, macOS, Android or iOS (milestone 0.2).
 
 **Open decision:** iOS App Store icons cannot be transparent (see `platforms/ios/README.md`).
 
-## Next: 0.3: Executor + observability
-`Executor` port (Tokio / WASM adapters), Command→Snapshot UI bridge, `tracing` with a
-secret-redaction layer and ring-buffer sink, platform font-scale bridge.
+## 0.3: Executor and observability (complete for Linux and Web; other platforms via CI)
+
+**Built**
+- `pd_core::redact`: a dependency-free secret redactor covering PEM private keys, URL
+  passwords, Bearer/Basic/Token values, sensitive `key=value` and JSON keys, and 17 token
+  formats plus JWTs. It is idempotent, keeps `vault://` references, is UTF-8 safe, and
+  includes a runtime `self_test()` corpus whose samples are assembled at runtime.
+- `pd-ports`: `Executor` + `BoxTask` (`Send` on native, not on wasm), `SnapshotSink<S>`,
+  `LogReader`/`LogRecord`/`LogLevel`, and a std-only hierarchical `CancellationToken` with
+  leak-free waiters and `with_cancellation`.
+- `pd-app`: `AppController` (Command → Snapshot, revisioned, idempotent dispatch) and the
+  startup self-check use case (executor latency, redaction corpus, log pipeline probe,
+  clock plausibility).
+- `pd-runtime-exec`: `TokioExecutor` (2–4 `pd-worker` threads, cancel-then-join shutdown),
+  `WasmExecutor` (`spawn_local`), `SystemClock` (`Date.now()` on the web).
+- `pd-observability`: redact-before-store `tracing` layer, bounded `LogRing`, stderr or
+  browser console output, panic hook, third-party noise cap.
+- `pd-ui-slint`: `SlintSnapshotSink` (view model computed off the UI thread, stale revisions
+  dropped) and the self-check panel with a spinner and a re-run button.
+- ADR 0003; `clippy.toml` allows panic/unwrap/expect in tests only.
+
+**Evidence (local)**
+- `cargo xtask ci`: all gates pass (71 tests, 10 crates, layers OK). Clippy is also clean for
+  `wasm32-unknown-unknown`, `aarch64-apple-ios` and `x86_64-pc-windows-gnu`.
+- End-to-end test (real Tokio executor, real subscriber, real controller): all 4 checks pass,
+  and the probe line is stored as `password=[REDACTED]`.
+- `spawn()` returns in under 50 ms while the task takes 300 ms, and the task runs on a
+  different thread. Shutdown cancels 8 never-ending tasks in under 1 s.
+- Linux desktop: self-check passes at startup; stderr shows the redacted probe
+  (`docs/evidence/m0.3-desktop-linux.png`).
+- Web (Chromium): self-check passes at startup (276 ms latency, single-threaded). Clicking
+  "Run self-check again" runs a second check through the full UI → worker → UI round trip
+  (`docs/evidence/m0.3-web-chromium-rerun.png`).
+
+**Bugs found by tests and fixed**
+- Re-redacting already-redacted text corrupted the `[REDACTED]` marker (idempotence test).
+- winit DEBUG output flooded the log ring in debug builds; third-party targets are now
+  capped at WARN.
+- Self-check rows were centered; tabular rows are now start-aligned per the alignment rules.
+
+**CI (first run on GitHub, milestone 0.2 commit)**
+- Passed: `apple` (iOS simulator app built with Xcode, the first real iOS build), macOS gate,
+  web bundle, supply chain, and every core cross-target.
+- Failed: `android`. The workflow read `ANDROID_NDK_LATEST_HOME` through the `env`
+  expression context, which cannot see runner variables. Fixed in this milestone; awaiting
+  the next run.
+
+**Deferred:** the platform font-scale bridge moves to 0.5, where the adaptive layout uses it.
+Logcat and Apple unified-logging sinks wait for the `crates/platform/*` FFI crates.
+
+## Next: 0.4: Theme engine
+Ten theme families as TOML, generated into the `PocketDevTheme` Slint global, animated per-stop
+gradient colors, a Light/Dark toggle, automated WCAG/ΔE/dark-hue tests and `xtask theme-gallery`.
