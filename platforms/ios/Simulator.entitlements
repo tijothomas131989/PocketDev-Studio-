@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyLists-1.0.dtd">
+<!--
+  Simulated entitlements for iOS simulator builds only (see
+  apps/mobile/build.rs). The simulator's Keychain refuses an app without an
+  application identifier and access group (errSecMissingEntitlement, -34018).
+  Xcode embeds such a list when it links an app; our executable is linked by
+  Cargo, so the build script embeds this one. The team prefix is a
+  placeholder: the simulator does not check it. Device builds get their
+  entitlements from real code signing, never from this file.
+-->
+<plist version="1.0">
+<dict>
+	<key>application-identifier</key>
+	<string>PDSIMULATR.studio.pocketdev</string>
+	<key>keychain-access-groups</key>
+	<array>
+		<string>PDSIMULATR.studio.pocketdev</string>
+	</array>
+</dict>
+</plist>

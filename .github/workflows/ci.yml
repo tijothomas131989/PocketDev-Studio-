@@ -230,8 +230,10 @@ jobs:
         run: |
           brew install xcodegen
           xcodegen generate
-          # Ad-hoc signed ("-"), as Xcode does for simulator runs: the Keychain
-          # refuses apps without a signature (errSecMissingEntitlement).
+          # Ad-hoc signed ("-"), as Xcode does for simulator runs. The Keychain
+          # also needs entitlements (errSecMissingEntitlement, -34018 without
+          # them): apps/mobile/build.rs embeds platforms/ios/Simulator.entitlements
+          # in simulator builds, as Xcode's linker step would.
           xcodebuild build -project PocketDevStudio.xcodeproj -scheme PocketDevStudio \
             -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
             -derivedDataPath build CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=NO
