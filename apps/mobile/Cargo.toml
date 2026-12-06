@@ -36,6 +36,7 @@ tracing.workspace = true
 slint.workspace = true
 
 [target.'cfg(target_os = "android")'.dependencies]
+pd-pty.workspace = true
 slint = { workspace = true, features = ["backend-android-activity-06"] }
 
 [lints]

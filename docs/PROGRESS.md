@@ -669,9 +669,9 @@ Plan (each step: build, tests, CI, a record here):
 | Step | What | Status |
 |---|---|---|
 | 1.1 | Terminal model: `pd-terminal` (domain) | **Done** (CI run 47681495667 green) |
-| 1.2 | Renderer C in `pd-ui-slint`: `TerminalSurface`, theme palette, scale factor, cursor, selection, faster blending, frame-time probe | **Done** |
-| 1.3 | Local sessions: `pd-pty` (infrastructure) and a terminal screen on desktop; Android `/system/bin/sh` | Next |
-| 1.4 | Web: bind the terminal to the remote session (gateway protocol from S1.3) | — |
+| 1.2 | Renderer C in `pd-ui-slint`: `TerminalSurface`, theme palette, scale factor, cursor, selection, faster blending, frame-time probe | **Done** (full CI run 47683484959 green) |
+| 1.3 | Local sessions: `pd-pty` (infrastructure) and a terminal screen on desktop; Android `/system/bin/sh` | **Done** (CI pending) |
+| 1.4 | Web: bind the terminal to the remote session (gateway protocol from S1.3) | Next |
 | 1.5 | Input on every platform: keyboard, touch selection, paste, extra-keys row on phones | — |
 
 ### 1.1 Terminal model (2026-12-06)
@@ -754,4 +754,53 @@ Plan (each step: build, tests, CI, a record here):
   upright.
 
 **Local gate:** `cargo xtask ci` passes.
+
+### 1.3 Local sessions (2026-12-06)
+- **Port** (`pd-ports`): `PtyLauncher` starts a program in a pseudo-terminal; `PtySession`
+  writes, resizes and kills it; `PtyOutput` receives its output and its exit.
+- **Adapter** (`crates/infrastructure/pd-pty`, on `portable-pty`):
+  - `openpty` on Linux, macOS and Android, `ConPTY` on Windows; on the web it returns
+    `Unsupported`;
+  - the shell is `$SHELL` (else `/bin/sh`), `%COMSPEC%` on Windows, `/system/bin/sh` on Android;
+  - sets `TERM=xterm-256color`, `COLORTERM=truecolor` and `TERM_PROGRAM`;
+  - one reader thread per session; the program is killed when the session is dropped.
+- **Console** (`pd_ui_slint::terminal::console`): joins a session to a `pd_terminal::Terminal`.
+  - The reader thread leaves output in an inbox **bounded at 1 MiB**. When it is full the
+    reader waits, so a program that floods the terminal slows down instead of filling memory.
+  - The UI thread is woken once per batch (`invoke_from_event_loop`), not once per read.
+  - When the program ends, the screen says so, and Enter starts a new shell.
+- **Input:** keys go through `terminal::keys::map_key` and `pd_terminal`'s xterm encoding.
+  - Ctrl+Shift+C / ⌘C copies the selection.
+  - Ctrl+Shift+V / ⌘V pastes, as bracketed paste when the program asked for it.
+  - Shift+PageUp/PageDown scrolls the history; the mouse wheel scrolls it too.
+  - Ctrl+Tab leaves the terminal.
+  - Pressing and dragging selects; a double click selects a word.
+  - Focus changes are reported to programs that ask for them.
+- **Apps:** the desktop app attaches the local shell. Android attaches `/system/bin/sh` with
+  `HOME` in the app's data directory. The web and iOS keep the demo transcript until 1.4.
+- **Checks:**
+  - `pd-pty`: 6 tests against real programs (a shell evaluates input; the program sees
+    `TERM` and the size; exit codes; dropping a session ends the program; a missing program
+    is an error; the default shell exists);
+  - console: 8 tests (backpressure, batching, exit, restart);
+  - key mapping: 5 tests;
+  - `tests/terminal_input.rs`: end to end through the window with a fake shell. It clicks
+    into the terminal, types `ls`, Enter and Up, and checks the shell received
+    `ls\r\x1b[A`. It also checks the shell's output reaches the screen and that Enter
+    restarts it after exit.
+  - **The real desktop app** under Xvfb with a real `bash` (`docs/evidence/stage1.3-desktop-bash.png`):
+    - `echo pd-$((6*7))` printed `pd-42`;
+    - colours and `ls --color` show, and a long command wraps;
+    - `vi` opened full screen, and after `:q` the shell's screen came back;
+    - `exit` showed the message, and Enter started a new shell.
+  - `pd-pty` was added to the cross-target CI checks (Android, iOS, macOS, Windows, wasm32).
+- **Found on the way:**
+  - Clicks never reached the terminal. The pane's layout used `alignment: start`, so the
+    grid stayed at its minimum height; the bottom half of the pane was not part of it, and
+    the test clicked there. The grid now fills the pane.
+  - The workspace used Slint's deprecated `viewport-width/height`; it now uses
+    `content-width/height`.
+- **Still to do** (1.5): mouse reporting to programs, touch selection, the extra-keys row.
+
+**Local gate:** `cargo xtask ci` passes (25 crates).
 

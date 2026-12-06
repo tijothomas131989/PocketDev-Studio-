@@ -3854,6 +3854,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "pd-pty"
+version = "0.1.0"
+dependencies = [
+ "pd-ports",
+ "portable-pty",
+ "tracing",
+]
+
+[[package]]
 name = "pd-runtime-exec"
 version = "0.1.0"
 dependencies = [
@@ -4100,6 +4109,7 @@ dependencies = [
  "pd-crypto",
  "pd-observability",
  "pd-ports",
+ "pd-pty",
  "pd-runtime-exec",
  "pd-storage",
  "pd-ui-slint",
@@ -4119,6 +4129,7 @@ dependencies = [
  "pd-observability",
  "pd-platform-android",
  "pd-ports",
+ "pd-pty",
  "pd-runtime-exec",
  "pd-storage",
  "pd-ui-slint",

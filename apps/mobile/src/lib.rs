@@ -42,6 +42,8 @@ pub fn run(data_dir: PathBuf) -> Result<(), Box<dyn std::error::Error>> {
     // The app's private folder: "Copy report" is how a report leaves a
     // phone today; a share sheet comes with a later stage.
     let exporter = Arc::new(FolderExporter::new(data_dir.join("reports")));
+    #[cfg(target_os = "android")]
+    let home = data_dir.join("home");
     let store = Arc::new(pd_storage::open_app_store(data_dir, vault));
 
     let (window, _controller) = pd_ui_slint::launch(|ui| {
@@ -68,6 +70,19 @@ pub fn run(data_dir: PathBuf) -> Result<(), Box<dyn std::error::Error>> {
             ],
         })
     })?;
+    // Android: the system shell, running from the app's own folder (Stage
+    // 1.3). The Ubuntu rootfs through proot comes with Stage 4. iOS has no
+    // local terminal; the workspace keeps its demo there.
+    #[cfg(target_os = "android")]
+    {
+        if let Err(e) = std::fs::create_dir_all(&home) {
+            tracing::warn!(target: "pd::terminal", "home folder: {e}");
+        }
+        pd_ui_slint::attach_terminal(Arc::new(pd_pty::NativePty {
+            shell: Some("/system/bin/sh".into()),
+            home: Some(home.to_string_lossy().into_owned()),
+        }));
+    }
     window.run()?;
     executor.shutdown(Duration::from_secs(2));
     Ok(())

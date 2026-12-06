@@ -11,6 +11,7 @@ members = [
     "crates/infrastructure/pd-crypto",
     "crates/infrastructure/pd-storage",
     "crates/infrastructure/pd-vault",
+    "crates/infrastructure/pd-pty",
     "crates/platform/pd-platform-sqlite",
     "crates/platform/pd-platform-windows",
     "crates/platform/pd-platform-apple",
@@ -37,6 +38,7 @@ default-members = [
     "crates/infrastructure/pd-crypto",
     "crates/infrastructure/pd-storage",
     "crates/infrastructure/pd-vault",
+    "crates/infrastructure/pd-pty",
     "crates/platform/pd-platform-sqlite",
     "crates/platform/pd-platform-windows",
     "crates/platform/pd-platform-apple",
@@ -68,6 +70,7 @@ pd-observability = { path = "crates/infrastructure/pd-observability" }
 pd-crypto = { path = "crates/infrastructure/pd-crypto" }
 pd-storage = { path = "crates/infrastructure/pd-storage" }
 pd-vault = { path = "crates/infrastructure/pd-vault" }
+pd-pty = { path = "crates/infrastructure/pd-pty" }
 pd-platform-sqlite = { path = "crates/platform/pd-platform-sqlite" }
 pd-platform-windows = { path = "crates/platform/pd-platform-windows" }
 pd-platform-apple = { path = "crates/platform/pd-platform-apple" }
@@ -85,6 +88,8 @@ vte = "0.15"
 unicode-width = "0.2"
 # Terminal glyph rasterisation (presentation).
 ab_glyph = "0.2"
+# Native pseudo-terminals (openpty / ConPTY), infrastructure only.
+portable-pty = "0.9"
 # Logging facade (no I/O). Allowed in the application layer; subscribers live in infrastructure.
 tracing = { version = "0.1", default-features = false, features = ["std", "attributes"] }
 tracing-subscriber = { version = "0.3", default-features = false, features = ["std", "registry"] }

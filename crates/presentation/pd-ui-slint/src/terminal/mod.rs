@@ -5,12 +5,14 @@
 //! (a local PTY, the web gateway, a demo transcript) feeds it and then calls
 //! [`TerminalRenderer::update`] on the UI thread.
 
+pub mod console;
+pub mod keys;
 mod raster;
 #[cfg(test)]
 mod tests;
 pub(crate) mod workspace;
 
-pub use workspace::{DEMO, frame_summary};
+pub use workspace::{DEMO, attach, frame_summary};
 
 use std::rc::Rc;
 use std::time::Duration;

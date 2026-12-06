@@ -14,6 +14,10 @@ export component WorkspaceScreen inherits ScrollView {
     in property <length> terminal-cell-height;
     in property <string> terminal-text;
     callback terminal-grid-resized(length, length);
+    callback terminal-key(string, bool, bool, bool, bool) -> bool;
+    callback terminal-pointer(int, length, length);
+    callback terminal-scroll(float);
+    callback terminal-focus-changed(bool);
 
     property <int> n: PdLayout.panes;
     property <length> gap: PdMetrics.gap;
@@ -26,8 +30,8 @@ export component WorkspaceScreen inherits ScrollView {
         self.n == 3 ? inspector.preferred-height : 0px,
         self.visible-height - 2 * self.pad - (self.n == 2 ? inspector.preferred-height + self.gap : 0px));
 
-    viewport-width: self.visible-width;
-    viewport-height: self.n == 1
+    content-width: self.visible-width;
+    content-height: self.n == 1
         ? code.preferred-height + terminal.preferred-height + inspector.preferred-height + 2 * self.gap + 2 * self.pad
         : self.n == 2
         ? self.row-h + self.gap + inspector.preferred-height + 2 * self.pad
@@ -61,6 +65,10 @@ export component WorkspaceScreen inherits ScrollView {
         text: root.terminal-text;
         preferred-lines: 9;
         grid-resized(w, h) => { root.terminal-grid-resized(w, h); }
+        key(text, ctrl, alt, shift, meta) => { root.terminal-key(text, ctrl, alt, shift, meta) }
+        pointer(kind, x, y) => { root.terminal-pointer(kind, x, y); }
+        scroll(rows) => { root.terminal-scroll(rows); }
+        focus-changed(on) => { root.terminal-focus-changed(on); }
     }
     inspector := CardA {
         x: root.n == 3 ? root.pad + 2 * (root.pane-w + root.gap) : root.pad;

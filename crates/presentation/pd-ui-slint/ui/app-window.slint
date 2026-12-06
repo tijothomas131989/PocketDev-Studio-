@@ -30,6 +30,10 @@ export component AppWindow inherits Window {
     in property <length> terminal-cell-height: 19px;
     in property <string> terminal-text;
     callback terminal-grid-resized(length, length);
+    callback terminal-key(string, bool, bool, bool, bool) -> bool;
+    callback terminal-pointer(int, length, length);
+    callback terminal-scroll(float);
+    callback terminal-focus-changed(bool);
     in property <[CapabilityRow]> capabilities;
 
     // Self-check (0.3).
@@ -53,6 +57,17 @@ export component AppWindow inherits Window {
         clipboard-buffer.copy();
         clipboard-buffer.clear-selection();
         clipboard-buffer.text = "";
+    }
+
+    // Reads the clipboard's text through a hidden text field (the same path
+    // as Ctrl+V in a text field). Call clear-paste-buffer() afterwards.
+    public function paste-from-clipboard() -> string {
+        paste-buffer.text = "";
+        paste-buffer.paste();
+        return paste-buffer.text;
+    }
+    public function clear-paste-buffer() {
+        paste-buffer.text = "";
     }
 
     // Appearance (0.4).
@@ -122,6 +137,13 @@ export component AppWindow inherits Window {
         enabled: false;
         accessible-role: none;
     }
+    // Receives text only while the terminal pastes; never visible.
+    paste-buffer := TextInput {
+        x: 0; y: 0; width: 1px; height: 1px;
+        opacity: 0;
+        single-line: false;
+        accessible-role: none;
+    }
 
     VerticalLayout {
         PocketDevTopBar {
@@ -166,6 +188,10 @@ export component AppWindow inherits Window {
                     terminal-cell-height: root.terminal-cell-height;
                     terminal-text: root.terminal-text;
                     terminal-grid-resized(w, h) => { root.terminal-grid-resized(w, h); }
+                    terminal-key(text, ctrl, alt, shift, meta) => { root.terminal-key(text, ctrl, alt, shift, meta) }
+                    terminal-pointer(kind, x, y) => { root.terminal-pointer(kind, x, y); }
+                    terminal-scroll(rows) => { root.terminal-scroll(rows); }
+                    terminal-focus-changed(on) => { root.terminal-focus-changed(on); }
                 }
                 if root.route == 2: AppearanceScreen {
                     appearance-title: root.appearance-title;

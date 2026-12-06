@@ -1,0 +1,18 @@
+[package]
+name = "pd-pty"
+description = "PocketDev Studio infrastructure: PtyLauncher on a native pseudo-terminal (portable-pty: openpty on Unix and Android, ConPTY on Windows)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+authors.workspace = true
+
+[dependencies]
+pd-ports.workspace = true
+tracing.workspace = true
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+portable-pty.workspace = true
+
+[lints]
+workspace = true
