@@ -638,7 +638,7 @@ enables.
 
 | Spike | Result | Evidence |
 |---|---|---|
-| S1.1 Android W^X | **Answered.** On Android 14: a packaged program runs from `nativeLibraryDir`; the same file in writable storage is refused (EACCES); proot runs from `nativeLibraryDir` as fake root; **the refused file runs through proot**. proot start-up: median 204 ms (emulator). | full CI run 47676037911 (15/15 jobs) |
+| S1.1 Android W^X | **Answered.** On Android 14: a packaged program runs from `nativeLibraryDir`; the same file in writable storage is refused (EACCES); proot runs from `nativeLibraryDir` as fake root; **the refused file runs through proot**. proot start-up: median 204 ms (emulator). | full CI runs 47676037911 and 47677980386 (15/15 jobs each) |
 | S1.2 Terminal renderer | **Answered: one raster image per row (renderer C).** Exact grid. Typing frame p95 0.16–0.25 ms; streaming close to the best. Slint `Text` drifts off the grid unless corrected and always draws ligatures (`-->`). | `docs/evidence/s1.2-benchmark.md`, `s1.2-renderer-*.png` |
 | S1.3 Web gateway | **Answered.** A real `bash` runs in the browser through the Slint/wasm client. Keystroke echo median 0.9–1.0 ms on loopback. Wrong token, input before auth and a foreign `Origin` (HTTP 403) are refused. | `spikes/gateway/tests/session.rs`; `spikes/web-terminal/scripts/run-e2e.sh`; `s1.3-web-terminal.png` |
 | S1.4 iOS on device | **Waiting on you**: needs a Mac, an iPhone and an Apple ID. Steps and checklist are in the report. The simulator passes in CI. | — |
@@ -655,6 +655,10 @@ enables.
 - The disk allowance filled up (57 GB of build output). Cross-target build caches were cleared.
 
 **Local gate:** `cargo xtask ci` passes (23 crates; layer and colour checks now cover `spikes/`).
+
+**CI:** full run 47677980386 on commit ff9effe: all 15 jobs green. The spike
+crates build and pass on the Linux, Windows and macOS gates, and the Android experiments repeat
+with the same results (proot start-up median 264 ms this run, 204 ms before: the emulator varies).
 
 **Still open:** phone measurements (proot start-up on ARM64, terminal frame times), S1.4 on an
 iPhone, and the Stage 0 device checks listed above.

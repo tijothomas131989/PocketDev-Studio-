@@ -8,7 +8,7 @@ a spike.
 
 | Spike | Question | Answer | Evidence |
 |---|---|---|---|
-| S1.1 | Can the Android app run programs on Android 10+ (W^X)? | **Yes**: run from `nativeLibraryDir`; rootfs programs in writable storage run through proot. | CI run 47676037911, Android 14 emulator |
+| S1.1 | Can the Android app run programs on Android 10+ (W^X)? | **Yes**: run from `nativeLibraryDir`; rootfs programs in writable storage run through proot. | CI runs 47676037911 and 47677980386, Android 14 emulator |
 | S1.2 | How should Slint draw a terminal? | **Renderer C**: one raster image per row. | benchmark below; `docs/evidence/s1.2-*` |
 | S1.3 | Can the web client drive a shell through a gateway? | **Yes**: a real shell in the browser; keystroke echo median 0.9–1.0 ms on loopback. | e2e script; `docs/evidence/s1.3-web-terminal.png` |
 | S1.4 | Does Slint run on a real iPhone? | **Not yet answered**: it needs your iPhone and Apple account. The simulator passes. | checklist below |
@@ -43,7 +43,7 @@ storage. The plan (`FOUNDATION_PLAN` §1.2 #5) is to:
 | E2 | Copy it to `files/`, `chmod 700`, run it | refused | ✅ `Permission denied (os error 13)`: W^X confirmed |
 | E3 | `libproot.so -0 -r / sh -c 'echo …; id -u'` | runs as fake root | ✅ `pd-proot-ok`, uid `0` |
 | E4 | Run the E2 copy **through proot** | runs | ✅ the refused file ran via proot's loader |
-| E5 | proot start-up, 5 runs | — | median **204 ms** (125–385 ms) |
+| E5 | proot start-up, 5 runs | — | median **204 ms** and **264 ms** in two runs (125–385 ms) |
 
 E4 is the key result. Programs inside an Ubuntu rootfs live in writable storage and cannot be
 run directly; through proot they can. This is the mechanism Stages 4–6 depend on.
