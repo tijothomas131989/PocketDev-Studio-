@@ -171,6 +171,7 @@ pub fn controller(sink: Arc<dyn SnapshotSink<AppSnapshot>>) -> AppController {
         clock: Arc::new(FixedClock),
         logs: Arc::new(NoLogs),
         sink,
+        probes: Vec::new(),
     })
 }
 

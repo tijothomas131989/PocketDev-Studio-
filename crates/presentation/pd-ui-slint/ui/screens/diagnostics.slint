@@ -25,7 +25,7 @@ export component DiagnosticsScreen inherits Page {
         VerticalLayout {
             padding: 12px;
             spacing: 4px;
-            SectionTitle { text: "Startup self-check"; }
+            SectionTitle { text: "Self-check"; }
             HorizontalLayout {
                 alignment: center;
                 spacing: 12px;
@@ -50,7 +50,9 @@ export component DiagnosticsScreen inherits Page {
                 spacing: 12px;
                 Text {
                     text: check.passed ? "PASS" : "FAIL";
+                    // Fixed status column so every name starts at the same x.
                     min-width: PdType.body * 3;
+                    horizontal-stretch: 0;
                     font-size: PdType.body;
                     font-weight: 700;
                     vertical-alignment: center;
@@ -60,6 +62,7 @@ export component DiagnosticsScreen inherits Page {
                 }
                 VerticalLayout {
                     alignment: center;
+                    horizontal-stretch: 1;
                     Text {
                         text: check.name;
                         font-size: PdType.body;

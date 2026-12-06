@@ -43,25 +43,28 @@ jobs:
       - uses: actions/checkout@v5
       - uses: EmbarkStudios/cargo-deny-action@v2
 
-  # The pure core must build for every target platform from the first day.
+  # The pure core and the crypto crate must build for every target platform.
+  # armv7 is the 32-bit check (usize is 32 bits there and on wasm32). The web
+  # job covers pd-crypto on wasm32, where getrandom needs the app's `wasm_js`.
   core-cross-targets:
     name: core (${{ matrix.target }})
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { target: aarch64-linux-android, os: ubuntu-latest }
+          - { target: aarch64-linux-android, os: ubuntu-latest, crypto: "-p pd-crypto" }
+          - { target: armv7-linux-androideabi, os: ubuntu-latest, crypto: "-p pd-crypto" }
           - { target: wasm32-unknown-unknown, os: ubuntu-latest }
-          - { target: aarch64-apple-ios, os: macos-latest }
-          - { target: aarch64-apple-darwin, os: macos-latest }
-          - { target: aarch64-pc-windows-msvc, os: windows-latest }
+          - { target: aarch64-apple-ios, os: macos-latest, crypto: "-p pd-crypto" }
+          - { target: aarch64-apple-darwin, os: macos-latest, crypto: "-p pd-crypto" }
+          - { target: aarch64-pc-windows-msvc, os: windows-latest, crypto: "-p pd-crypto" }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v5
       - run: rustup target add ${{ matrix.target }}
       - uses: Swatinem/rust-cache@v2
-      - run: cargo check -p pd-core -p pd-theme-model -p pd-ports --target ${{ matrix.target }}
+      - run: cargo check -p pd-core -p pd-theme-model -p pd-ports ${{ matrix.crypto }} --target ${{ matrix.target }}
 
   # Renders for the human-eye reviews: 20 appearances (0.4) and every window
   # size class, 200% text and the overlay (0.5). Runs with the runner's

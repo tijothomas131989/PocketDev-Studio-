@@ -5,16 +5,20 @@ use std::fmt;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use pd_core::Route;
-use pd_ports::{Clock, Executor, LogReader, Outcome, SnapshotSink, boxed, with_cancellation};
+use pd_ports::{
+    Clock, Executor, HealthProbe, LogReader, Outcome, SnapshotSink, boxed, with_cancellation,
+};
 use pd_theme_model::{ThemeFamily, ThemeMode};
 
-use crate::self_check;
+use crate::self_check::{self, SelfCheckDepth};
 use crate::snapshot::{AppSnapshot, SelfCheckState};
 
 /// Everything the UI can ask the application to do.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AppCommand {
-    /// Run (or re-run) the startup self-check.
+    /// The launch-time self-check: built-in checks and light probes.
+    RunStartupSelfCheck,
+    /// A full self-check, asked for by the user: also runs heavy probes.
     RunSelfCheck,
     /// Switch to another theme family, keeping the Light/Dark mode.
     SetThemeFamily(ThemeFamily),
@@ -32,6 +36,8 @@ pub struct AppPorts {
     pub clock: Arc<dyn Clock>,
     pub logs: Arc<dyn LogReader>,
     pub sink: Arc<dyn SnapshotSink<AppSnapshot>>,
+    /// Extra self-check probes chosen by the composition root.
+    pub probes: Vec<Arc<dyn HealthProbe>>,
 }
 
 impl fmt::Debug for AppPorts {
@@ -98,7 +104,8 @@ impl AppController {
     /// and results arrive later through the snapshot sink.
     pub fn dispatch(&self, command: AppCommand) {
         match command {
-            AppCommand::RunSelfCheck => self.start_self_check(),
+            AppCommand::RunStartupSelfCheck => self.start_self_check(SelfCheckDepth::Startup),
+            AppCommand::RunSelfCheck => self.start_self_check(SelfCheckDepth::Full),
             AppCommand::SetThemeFamily(family) => {
                 self.change(
                     |s| s.appearance.family != family,
@@ -144,7 +151,7 @@ impl AppController {
         self.shared.ports.sink.publish(snapshot);
     }
 
-    fn start_self_check(&self) {
+    fn start_self_check(&self, depth: SelfCheckDepth) {
         let requested_at = self.shared.ports.clock.now();
         {
             let mut state = self.shared.lock();
@@ -162,7 +169,13 @@ impl AppController {
             "self-check",
             boxed(async move {
                 let work = async {
-                    self_check::run(&*shared.ports.clock, &*shared.ports.logs, requested_at)
+                    self_check::run(
+                        &*shared.ports.clock,
+                        &*shared.ports.logs,
+                        &shared.ports.probes,
+                        depth,
+                        requested_at,
+                    )
                 };
                 match with_cancellation(work, &shutdown).await {
                     Outcome::Completed(report) => {
@@ -189,7 +202,7 @@ mod tests {
     use std::task::{Context, Poll, Waker};
 
     use pd_core::Timestamp;
-    use pd_ports::{BoxTask, CancellationToken, LogRecord};
+    use pd_ports::{BoxTask, CancellationToken, LogRecord, ProbeCost, ProbeReport};
 
     use super::*;
 
@@ -243,6 +256,36 @@ mod tests {
         }
     }
 
+    struct FakeProbe(ProbeCost);
+    impl HealthProbe for FakeProbe {
+        fn name(&self) -> &'static str {
+            match self.0 {
+                ProbeCost::Light => "Light probe",
+                ProbeCost::Heavy => "Heavy probe",
+            }
+        }
+        fn cost(&self) -> ProbeCost {
+            self.0
+        }
+        fn run(&self) -> ProbeReport {
+            ProbeReport {
+                passed: true,
+                detail: "ok".to_owned(),
+            }
+        }
+    }
+
+    struct PanickingProbe;
+    impl HealthProbe for PanickingProbe {
+        fn name(&self) -> &'static str {
+            "Panicking probe"
+        }
+        #[allow(clippy::panic)]
+        fn run(&self) -> ProbeReport {
+            panic!("probe bug");
+        }
+    }
+
     #[derive(Default)]
     struct RecordingSink(Mutex<Vec<AppSnapshot>>);
     impl SnapshotSink<AppSnapshot> for RecordingSink {
@@ -262,6 +305,10 @@ mod tests {
             clock: Arc::new(FixedClock(AtomicI64::new(1_800_000_000_000))),
             logs: Arc::new(EmptyLogs),
             sink: sink.clone(),
+            probes: vec![
+                Arc::new(FakeProbe(ProbeCost::Light)),
+                Arc::new(FakeProbe(ProbeCost::Heavy)),
+            ],
         });
         (controller, executor, sink)
     }
@@ -338,6 +385,45 @@ mod tests {
         assert_eq!(s.revision, 3);
         // Settings are synchronous: nothing was queued on the executor.
         assert_eq!(executor.queue.lock().map_or(1, |q| q.len()), 0);
+    }
+
+    #[test]
+    fn startup_runs_light_probes_full_runs_all_and_panics_are_contained() {
+        let names = |controller: &AppController| -> Vec<&'static str> {
+            match controller.snapshot().self_check {
+                SelfCheckState::Finished(r) => r.checks.iter().map(|c| c.name).collect(),
+                _ => Vec::new(),
+            }
+        };
+        let (controller, executor, _sink) = setup();
+        controller.dispatch(AppCommand::RunStartupSelfCheck);
+        executor.run_all();
+        let startup = names(&controller);
+        assert!(startup.contains(&"Light probe"));
+        assert!(!startup.contains(&"Heavy probe"));
+        controller.dispatch(AppCommand::RunSelfCheck);
+        executor.run_all();
+        let full = names(&controller);
+        assert!(full.contains(&"Light probe") && full.contains(&"Heavy probe"));
+
+        let executor = Arc::new(QueueExecutor::default());
+        let controller = AppController::new(AppPorts {
+            executor: executor.clone(),
+            clock: Arc::new(FixedClock(AtomicI64::new(1_800_000_000_000))),
+            logs: Arc::new(EmptyLogs),
+            sink: Arc::new(RecordingSink::default()),
+            probes: vec![Arc::new(PanickingProbe)],
+        });
+        controller.dispatch(AppCommand::RunStartupSelfCheck);
+        executor.run_all();
+        let SelfCheckState::Finished(report) = controller.snapshot().self_check else {
+            panic!("a panicking probe stopped the self-check");
+        };
+        let crashed = report.checks.iter().find(|c| c.name == "Panicking probe");
+        assert_eq!(
+            crashed.map(|c| (c.passed, c.detail.as_str())),
+            Some((false, "the probe crashed"))
+        );
     }
 
     #[test]

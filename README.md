@@ -25,10 +25,11 @@ Linux also needs: `libfontconfig1-dev libxkbcommon-dev libxkbcommon-x11-0 libway
 - `crates/domain/pd-core`: also the platform capability matrix, the secret redactor, window size classes and routes
 - `crates/domain/pd-theme-model`: colour science, the 10 theme families, token derivation and the theme audit
 - `themes/*.toml`: the theme family seeds (the single source of truth for every colour)
-- `crates/application/pd-ports`: port traits (`Executor`, `SnapshotSink`, `LogReader`, `Clock`, `IdGenerator`) and `CancellationToken`
+- `crates/application/pd-ports`: port traits (`Executor`, `SnapshotSink`, `LogReader`, `Clock`, `IdGenerator`, `HealthProbe`) and `CancellationToken`
 - `crates/application/pd-app`: `AppController` (Command → Snapshot) and the startup self-check
 - `crates/infrastructure/pd-runtime-exec`: Tokio / WebAssembly executors, system clock
 - `crates/infrastructure/pd-observability`: redacting `tracing` subscriber and bounded log ring
+- `crates/infrastructure/pd-crypto`: AES-256-GCM envelopes, Argon2id, streaming SHA-256, Ed25519, the startup known-answer self-test and the crypto health probes
 - `crates/presentation/pd-ui-slint`: the single shared Slint UI, its presenters, the theme layer (`ui/theme/`), the adaptive shell (`ui/shell/`) and screens (`ui/screens/`)
 - `apps/desktop`, `apps/mobile`, `apps/web`: composition roots per platform family
 - `platforms/*`: native packaging shells (Android Gradle, iOS XcodeGen, macOS, Windows), each with a README

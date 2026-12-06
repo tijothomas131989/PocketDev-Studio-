@@ -8,6 +8,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use pd_app::{AppController, AppPorts};
+use pd_crypto::{KdfParams, KdfTimingProbe, KnownAnswerProbe};
 use pd_observability::ObservabilityConfig;
 use pd_ports::Clock;
 use pd_runtime_exec::{SystemClock, TokioExecutor};
@@ -25,6 +26,14 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             clock,
             logs,
             sink,
+            probes: vec![
+                Arc::new(KnownAnswerProbe),
+                // Tap "Run self-check again" on a real phone to measure it.
+                Arc::new(KdfTimingProbe {
+                    params: KdfParams::MOBILE,
+                    profile: "mobile",
+                }),
+            ],
         })
     })?;
     window.run()?;

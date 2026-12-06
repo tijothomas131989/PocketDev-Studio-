@@ -11,6 +11,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use pd_app::{AppController, AppPorts};
+use pd_crypto::{KdfParams, KdfTimingProbe, KnownAnswerProbe};
 use pd_observability::ObservabilityConfig;
 use pd_ports::Clock;
 use pd_runtime_exec::{SystemClock, TokioExecutor};
@@ -27,6 +28,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             clock,
             logs,
             sink,
+            probes: vec![
+                Arc::new(KnownAnswerProbe),
+                Arc::new(KdfTimingProbe {
+                    params: KdfParams::DESKTOP,
+                    profile: "desktop",
+                }),
+            ],
         })
     })?;
     window.run()?;

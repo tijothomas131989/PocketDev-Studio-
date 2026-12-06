@@ -39,7 +39,7 @@ impl ShellViewModel {
         Self {
             app_version: env!("CARGO_PKG_VERSION"),
             platform_name: platform.name(),
-            milestone: "Foundation milestone 0.5: adaptive layout, one navigation model, text up to 200%",
+            milestone: "Foundation milestone 0.6: verified cryptography core (AES-GCM, Argon2id, SHA-256, Ed25519)",
             touch_target_px: if platform.is_touch_first() { 48 } else { 32 },
             capabilities: Capability::ALL
                 .into_iter()
@@ -124,7 +124,7 @@ pub fn launch(
     });
     let c = controller.clone();
     window.on_set_reduced_motion(move |on| c.dispatch(AppCommand::SetReducedMotion(on)));
-    controller.dispatch(AppCommand::RunSelfCheck);
+    controller.dispatch(AppCommand::RunStartupSelfCheck);
     Ok((window, controller))
 }
 

@@ -1,0 +1,26 @@
+[package]
+name = "pd-crypto"
+description = "PocketDev Studio infrastructure: AES-256-GCM, Argon2id, streaming SHA-256 and Ed25519 with zeroized secret types and a startup known-answer self-test."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+authors.workspace = true
+
+[dependencies]
+pd-ports.workspace = true
+thiserror.workspace = true
+serde.workspace = true
+aes-gcm.workspace = true
+argon2.workspace = true
+sha2.workspace = true
+ed25519-dalek.workspace = true
+zeroize.workspace = true
+subtle.workspace = true
+getrandom.workspace = true
+
+[dev-dependencies]
+serde.workspace = true
+
+[lints]
+workspace = true

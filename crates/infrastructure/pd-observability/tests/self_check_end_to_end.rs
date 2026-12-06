@@ -37,6 +37,7 @@ fn every_self_check_passes_on_the_real_stack() -> Result<(), Box<dyn std::error:
         clock,
         logs: ring.clone(),
         sink: Arc::new(ChannelSink(Mutex::new(tx))),
+        probes: Vec::new(),
     });
 
     controller.dispatch(AppCommand::RunSelfCheck);

@@ -19,4 +19,5 @@ pub mod self_check;
 mod snapshot;
 
 pub use controller::{AppCommand, AppController, AppPorts};
+pub use self_check::SelfCheckDepth;
 pub use snapshot::{AppSnapshot, CheckResult, SelfCheckReport, SelfCheckState};

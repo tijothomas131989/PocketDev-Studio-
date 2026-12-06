@@ -7,6 +7,7 @@ members = [
     "crates/application/pd-app",
     "crates/infrastructure/pd-runtime-exec",
     "crates/infrastructure/pd-observability",
+    "crates/infrastructure/pd-crypto",
     "crates/presentation/pd-ui-slint",
     "apps/desktop",
     "apps/mobile",
@@ -20,6 +21,7 @@ default-members = [
     "crates/application/pd-app",
     "crates/infrastructure/pd-runtime-exec",
     "crates/infrastructure/pd-observability",
+    "crates/infrastructure/pd-crypto",
     "crates/presentation/pd-ui-slint",
     "apps/desktop",
 ]
@@ -39,6 +41,7 @@ pd-ports = { path = "crates/application/pd-ports" }
 pd-app = { path = "crates/application/pd-app" }
 pd-runtime-exec = { path = "crates/infrastructure/pd-runtime-exec" }
 pd-observability = { path = "crates/infrastructure/pd-observability" }
+pd-crypto = { path = "crates/infrastructure/pd-crypto" }
 pd-ui-slint = { path = "crates/presentation/pd-ui-slint" }
 
 # Third-party (versions pinned here only; members use `workspace = true`).
@@ -60,6 +63,17 @@ toml = "1"
 png = "0.18"
 # Element lookup for UI tests; must equal the resolved Slint version.
 i-slint-backend-testing = "=1.19.1"
+# Cryptography: RustCrypto / dalek, stable releases, default features off so
+# no second RNG stack is pulled in (randomness comes from getrandom directly).
+# ed25519-dalek 3 brings curve25519-dalek 5.1, which fixes RUSTSEC-2026-0620.
+aes-gcm = { version = "0.10.3", default-features = false, features = ["aes", "alloc", "zeroize"] }
+argon2 = { version = "0.5.3", default-features = false, features = ["alloc", "zeroize"] }
+sha2 = "0.11"
+ed25519-dalek = { version = "3.0.0", default-features = false, features = ["fast", "zeroize"] }
+zeroize = "1.8"
+subtle = "2.6"
+# OS randomness. Libraries never enable `wasm_js`; the web app does.
+getrandom = "0.4"
 # Exact pin: must equal the wasm-bindgen CLI version used by `cargo xtask web`.
 wasm-bindgen = "=0.2.130"
 

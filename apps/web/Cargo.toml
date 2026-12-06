@@ -15,12 +15,15 @@ pd-app.workspace = true
 pd-ports.workspace = true
 pd-observability.workspace = true
 pd-runtime-exec.workspace = true
+pd-crypto.workspace = true
 pd-ui-slint.workspace = true
 tracing.workspace = true
 slint.workspace = true
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wasm-bindgen.workspace = true
+# The app (not a library) picks the browser RNG: crypto.getRandomValues.
+getrandom = { workspace = true, features = ["wasm_js"] }
 
 [lints]
 workspace = true

@@ -311,7 +311,72 @@ tests), Android, the iOS simulator build, web, and the gallery job, which now al
   work). Showing the ring only for keyboard focus is a polish item.
 - TV focus traversal inside screens arrives with each screen; the chrome supports it now.
 
-## Next: 0.6: `pd-crypto`
-AES-256-GCM, Argon2id with mobile-tuned parameters, streaming SHA-256 and Ed25519, plus a
-known-answer self-test at startup. Gate: NIST/RFC test vectors pass, and no secret type implements
-`Debug` or `Display`.
+## 0.6: `pd-crypto` (complete except the on-phone timing, which needs a device)
+
+**Built** (ADR 0006)
+- `pd-crypto` (infrastructure, `#![forbid(unsafe_code)]`), on RustCrypto `aes-gcm` 0.10,
+  `argon2` 0.5, `sha2` 0.11 and `ed25519-dalek` 3, with OS randomness from `getrandom`:
+  - AES-256-GCM `encrypt`/`decrypt`: a versioned envelope (version, random 96-bit nonce,
+    ciphertext, tag) whose version byte is authenticated;
+  - Argon2id `derive_key` with `KdfParams::MOBILE` (19 MiB × 2) and `DESKTOP` (64 MiB × 3),
+    serialisable and validated against an OWASP floor;
+  - SHA-256: one-shot, incremental `Sha256Stream` and `sha256_reader` (64 KiB chunks);
+  - Ed25519 sign and strict verify;
+  - startup known-answer self-test (FIPS 180-2, NIST CAVP GCM, RFC 9106, RFC 8032), cached.
+    If it fails, every keyed operation is refused (fail closed);
+  - secret types `AeadKey`, `SecretBytes` and `SigningKey`: zeroised on drop, and none of
+    `Debug`, `Display`, `Clone`, `Copy` or `Serialize`.
+- `pd-ports::HealthProbe` (light or heavy). `pd-app` runs light probes at startup and every
+  probe on "Run self-check again"; a panicking probe is reported as failed.
+- Probes: "Cryptography self-test" everywhere; "Key derivation speed" (Argon2id with that
+  platform's profile) on desktop and mobile. There is no timing probe on web, where Argon2
+  would block the UI thread.
+- `cargo run --release -p pd-crypto --example kdf_timing [runs]` times both profiles.
+- CI: the core cross-target job also checks `pd-crypto`, and has a new 32-bit
+  `armv7-linux-androideabi` row.
+
+**Evidence (local)**
+- `cargo xtask ci`: all gates pass. 124 tests, 12 crates, `cargo deny` clean, layers OK.
+- Test vectors: every known answer matches. Each was first cross-checked against OpenSSL 3
+  (Python `cryptography` and `hashlib`), and a test proves each comparison detects a wrong
+  answer. AES-GCM rejects every single-bit change to an envelope, a wrong key and truncation.
+- No secret type implements `Debug` or `Display`: `tests/no_secret_leaks.rs` checks this at
+  compile time, with a positive control. Adding `#[derive(Debug)]` to `SecretBytes` made it
+  fail, as intended.
+- Cross-target `cargo check` of the core and crypto crates passes for armv7 and aarch64
+  Android, iOS, macOS and Windows. The wasm web build passes.
+- Web (Chromium, real wasm build): "Cryptography self-test" passes at startup
+  (`docs/evidence/m0.6-web-crypto-self-test-wasm.png`).
+- Desktop (Linux, Xvfb, release): "Run self-check again" adds "Key derivation speed: Argon2id
+  desktop profile (64 MiB × 3 passes): 158 ms", 6 of 6 checks pass
+  (`m0.6-desktop-full-self-check-kdf-timing.png`).
+- Argon2id timing (`kdf_timing`, release, 7 runs, Xeon 2.1 GHz container, one core per
+  derivation):
+
+  | Profile | Cost | Min | Median | Max |
+  |---|---|---|---|---|
+  | mobile | 19 MiB × 2 | 17 ms | 17 ms | 27 ms |
+  | desktop | 64 MiB × 3 | 138 ms | 148 ms | 171 ms |
+
+**Bugs found and fixed**
+- `cargo deny` flagged RUSTSEC-2026-0620 in `curve25519-dalek` 4.1.3 (from `ed25519-dalek` 2).
+  Upgraded to `ed25519-dalek` 3.0 (`curve25519-dalek` 5.1, patched) instead of waiving it;
+  every RFC 8032 vector still passes, and `sha2` moved to 0.11 so only one copy is built.
+- The wasm build caught a 64-bit assumption (`1 << 36` as `usize`); it is now a
+  `MessageTooLong` error, and CI checks a 32-bit Android target.
+- Diagnostics: the self-check names did not line up (the status label took a share of the
+  spare width). The status column is now fixed, and the card is titled "Self-check" because it
+  also shows on-request results.
+
+**Still open**
+- Argon2 timing on a low-end phone (the gate) needs a physical device; this environment has
+  no Android emulator. On the phone: Health › Run self-check again › "Key derivation speed".
+  A typical low-end phone is roughly 5–10× slower per core than this container, so an estimated
+  85–170 ms for the mobile profile (not measured); the probe fails above 2 s.
+
+## Next: 0.7: `pd-vault` and encrypted storage
+`VaultPort` key wrapping per platform (Android Keystore, Apple Keychain, Windows DPAPI,
+WebCrypto non-extractable keys), an SQLCipher WAL database with migrations, `sqlite-vec` and
+FTS5 compiled in, and a web storage adapter. Gate: the database opens on all targets, the file is
+unreadable without the key (test), the integrity check passes, and vector and FTS smoke queries
+pass.
