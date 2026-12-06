@@ -1,0 +1,46 @@
+// Milestone 0.1 placeholder window. It proves the Slint toolchain compiles in
+// the workspace. Real navigation and theming arrive in milestones 0.4 and 0.5.
+// Uses std-widgets palette only: no hard-coded colors (theme rule).
+import { Palette, VerticalBox } from "std-widgets.slint";
+
+export component AppWindow inherits Window {
+    in property <string> app-version;
+    in property <string> foundation-status;
+
+    title: "PocketDev Studio";
+    icon: @image-url("../../../assets/icon/web/icon-512.png");
+    min-width: 320px;
+    min-height: 480px;
+    preferred-width: 960px;
+    preferred-height: 640px;
+    background: Palette.background;
+
+    VerticalBox {
+        alignment: center;
+        Image {
+            source: @image-url("../../../assets/icon/web/icon-512.png");
+            height: 160px;
+            image-fit: contain;
+            accessible-role: image;
+            accessible-label: "PocketDev Studio icon";
+        }
+        Text {
+            text: "PocketDev Studio";
+            font-size: 28px;
+            font-weight: 700;
+            horizontal-alignment: center;
+            color: Palette.foreground;
+        }
+        Text {
+            text: "v" + root.app-version;
+            horizontal-alignment: center;
+            color: Palette.foreground;
+        }
+        Text {
+            text: root.foundation-status;
+            horizontal-alignment: center;
+            wrap: word-wrap;
+            color: Palette.foreground;
+        }
+    }
+}

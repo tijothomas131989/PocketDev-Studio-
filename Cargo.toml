@@ -1,0 +1,69 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/domain/pd-core",
+    "crates/application/pd-ports",
+    "apps/desktop",
+    "xtask",
+]
+default-members = [
+    "crates/domain/pd-core",
+    "crates/application/pd-ports",
+    "apps/desktop",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+publish = false
+authors = ["PocketDev Studio contributors"]
+
+[workspace.dependencies]
+# Internal crates (path deps). Layer rules are enforced by `cargo xtask check-layers`.
+pd-core = { path = "crates/domain/pd-core" }
+pd-ports = { path = "crates/application/pd-ports" }
+
+# Third-party (versions pinned here only; members use `workspace = true`).
+thiserror = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+slint = "1.19"
+slint-build = "1.19"
+
+# Single lint policy for the whole workspace (Constitution law 4).
+# `unsafe_code` is "deny" here because Slint-generated code carries an inner
+# `#[allow(unsafe_code)]`. `cargo xtask check-layers` additionally requires a
+# hard `#![forbid(unsafe_code)]` in every domain, application, infrastructure
+# and tooling crate. FFI is only possible in crates/platform/*.
+[workspace.lints.rust]
+unsafe_code = "deny"
+missing_debug_implementations = "warn"
+unused_must_use = "deny"
+rust_2018_idioms = { level = "warn", priority = -1 }
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+# No panicking shortcuts in production code (tests may opt out locally).
+unwrap_used = "warn"
+expect_used = "warn"
+panic = "warn"
+todo = "warn"
+unimplemented = "warn"
+dbg_macro = "warn"
+print_stdout = "warn"
+print_stderr = "warn"
+# Pedantic lints that fight readability more than they help.
+module_name_repetitions = "allow"
+must_use_candidate = "allow"
+missing_errors_doc = "allow"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = "symbols"
+panic = "unwind"
+
+[profile.dev.package."*"]
+opt-level = 2 # keep Slint/renderer deps fast in debug builds

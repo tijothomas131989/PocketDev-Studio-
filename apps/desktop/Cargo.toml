@@ -1,0 +1,22 @@
+[package]
+name = "pocketdev-desktop"
+description = "PocketDev Studio desktop composition root (Windows, macOS, Linux)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+authors.workspace = true
+
+[[bin]]
+name = "pocketdev-studio"
+path = "src/main.rs"
+
+[dependencies]
+pd-core.workspace = true
+slint.workspace = true
+
+[build-dependencies]
+slint-build.workspace = true
+
+[lints]
+workspace = true
