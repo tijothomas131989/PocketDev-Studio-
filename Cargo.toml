@@ -2,6 +2,7 @@
 resolver = "3"
 members = [
     "crates/domain/pd-core",
+    "crates/domain/pd-theme-model",
     "crates/application/pd-ports",
     "crates/application/pd-app",
     "crates/infrastructure/pd-runtime-exec",
@@ -14,6 +15,7 @@ members = [
 ]
 default-members = [
     "crates/domain/pd-core",
+    "crates/domain/pd-theme-model",
     "crates/application/pd-ports",
     "crates/application/pd-app",
     "crates/infrastructure/pd-runtime-exec",
@@ -32,6 +34,7 @@ authors = ["PocketDev Studio contributors"]
 [workspace.dependencies]
 # Internal crates (path deps). Layer rules are enforced by `cargo xtask check-layers`.
 pd-core = { path = "crates/domain/pd-core" }
+pd-theme-model = { path = "crates/domain/pd-theme-model" }
 pd-ports = { path = "crates/application/pd-ports" }
 pd-app = { path = "crates/application/pd-app" }
 pd-runtime-exec = { path = "crates/infrastructure/pd-runtime-exec" }
@@ -51,6 +54,12 @@ wasm-bindgen-futures = "0.4"
 js-sys = "0.3"
 web-sys = { version = "0.3", features = ["console"] }
 slint-build = "1.19"
+# Theme files are parsed at build time only (build.rs and tests).
+toml = "1"
+# PNG output for the headless theme gallery (dev only).
+png = "0.18"
+# Element lookup for UI tests; must equal the resolved Slint version.
+i-slint-backend-testing = "=1.19.1"
 # Exact pin: must equal the wasm-bindgen CLI version used by `cargo xtask web`.
 wasm-bindgen = "=0.2.130"
 

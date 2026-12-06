@@ -1,10 +1,6 @@
-//! Self-check presenter and the Slint snapshot sink.
-
-use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+//! Self-check presenter.
 
 use pd_app::{AppSnapshot, SelfCheckState};
-use pd_ports::SnapshotSink;
 use slint::{ModelRc, SharedString, VecModel};
 
 use crate::ui::{AppWindow, CheckRow};
@@ -81,46 +77,6 @@ impl SelfCheckViewModel {
     }
 }
 
-/// Delivers snapshots from worker threads to the Slint UI thread.
-///
-/// The view model is computed on the publishing thread, so the UI thread only
-/// copies values into properties. Out-of-order snapshots (lower revision than
-/// one already shown) are dropped.
-pub(crate) struct SlintSnapshotSink {
-    window: slint::Weak<AppWindow>,
-    shown_revision: Arc<AtomicU64>,
-}
-
-impl SlintSnapshotSink {
-    pub(crate) fn new(window: slint::Weak<AppWindow>) -> Self {
-        Self {
-            window,
-            shown_revision: Arc::new(AtomicU64::new(0)),
-        }
-    }
-}
-
-impl SnapshotSink<AppSnapshot> for SlintSnapshotSink {
-    fn publish(&self, snapshot: AppSnapshot) {
-        let vm = SelfCheckViewModel::present(&snapshot);
-        let revision = snapshot.revision;
-        let shown = Arc::clone(&self.shown_revision);
-        let window = self.window.clone();
-        let posted = slint::invoke_from_event_loop(move || {
-            // Accept only newer snapshots (UI thread is the single writer).
-            if shown.fetch_max(revision, Ordering::AcqRel) >= revision {
-                return;
-            }
-            if let Some(w) = window.upgrade() {
-                vm.apply(&w);
-            }
-        });
-        if posted.is_err() {
-            tracing::debug!(target: "pd::ui", "UI event loop gone; snapshot {revision} dropped");
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use pd_app::{CheckResult, SelfCheckReport};
@@ -132,6 +88,8 @@ mod tests {
         AppSnapshot {
             revision: 1,
             self_check: state,
+            appearance: pd_theme_model::Appearance::default(),
+            reduced_motion: false,
         }
     }
 

@@ -1,7 +1,14 @@
-// Milestone 0.2 platform shell. The same UI runs on desktop, Android, iOS and Web.
-// Uses std-widgets Palette only: no hard-coded colors (theme rule; the
-// PocketDevTheme engine replaces Palette in milestone 0.4).
-import { Button, Palette, ScrollView, Spinner } from "std-widgets.slint";
+// Foundation shell screen (milestones 0.2–0.4). The same UI runs on desktop,
+// Android, iOS and Web. All colour comes from the theme layer in ui/theme/.
+import { ScrollView } from "std-widgets.slint";
+import { PocketDevTheme, PdBrush, PdMetrics, PdMotion } from "theme/tokens.slint";
+import {
+    BodyText, BusyIndicator, CaptionText, CardA, CardB, CardC, ColorSchemeSync, FamilySwatch,
+    LabeledSwitch, PrimaryButton, SectionTitle, StatusPill, TextField, TopBar,
+} from "theme/components.slint";
+
+// Rust needs these globals to apply tokens and settings.
+export { PocketDevTheme, PdMetrics, PdMotion }
 
 export struct CapabilityRow {
     name: string,
@@ -15,176 +22,302 @@ export struct CheckRow {
     passed: bool,
 }
 
+export struct FamilyChip {
+    index: int,
+    name: string,
+    start: color,
+    end: color,
+    accent: color,
+    selected: bool,
+}
+
+component Gap inherits Rectangle {
+    height: 4px;
+}
+
 export component AppWindow inherits Window {
     in property <string> app-version;
     in property <string> platform-name;
     in property <string> milestone;
     in property <[CapabilityRow]> capabilities;
-    // Minimum touch target: 48px on touch-first platforms, 32px otherwise.
-    in property <length> touch-target: 32px;
 
-    // Self-check (milestone 0.3): state comes from AppSnapshot via the presenter.
+    // Self-check (0.3): state comes from AppSnapshot via the presenter.
     in property <string> self-check-status;
     in property <bool> self-check-running;
     in property <[CheckRow]> checks;
     callback run-self-check();
+
+    // Appearance (0.4): state comes from AppSnapshot via the presenter.
+    in property <string> appearance-title;
+    in property <bool> dark-mode;
+    in property <bool> reduced-motion;
+    in property <[FamilyChip]> families-top;
+    in property <[FamilyChip]> families-bottom;
+    callback select-family(int);
+    callback set-dark-mode(bool);
+    callback set-reduced-motion(bool);
+
+    // UI-local state that must survive theme switches (acceptance test).
+    in-out property <int> tap-count;
+    in-out property <string> draft-text;
 
     title: "PocketDev Studio";
     icon: @image-url("../../../../assets/icon/web/icon-512.png");
     min-width: 320px;
     min-height: 480px;
     preferred-width: 960px;
-    preferred-height: 720px;
-    background: Palette.background;
+    preferred-height: 760px;
+    background: PdBrush.background;
 
-    ScrollView {
-        HorizontalLayout {
-            alignment: center;
-            padding: 16px;
-            VerticalLayout {
+    ColorSchemeSync { dark: root.dark-mode; }
+
+    VerticalLayout {
+        TopBar {
+            title: "PocketDev Studio";
+            subtitle: root.appearance-title;
+        }
+        scroll := ScrollView {
+            // Content is exactly as wide as the visible area: text wraps
+            // instead of the page growing a horizontal scroll (phones, HiDPI).
+            HorizontalLayout {
+                width: scroll.visible-width;
                 alignment: center;
-                spacing: 8px;
-                max-width: 480px;
+                padding: 12px;
+                VerticalLayout {
+                    alignment: start;
+                    spacing: PdMetrics.gap;
+                    max-width: 560px;
 
-                Image {
-                    source: @image-url("../../../../assets/icon/web/icon-512.png");
-                    height: 144px;
-                    image-fit: contain;
-                    accessible-role: image;
-                    accessible-label: "PocketDev Studio icon";
-                }
-                Text {
-                    text: "PocketDev Studio";
-                    font-size: 28px;
-                    font-weight: 700;
-                    horizontal-alignment: center;
-                    color: Palette.foreground;
-                    accessible-role: text;
-                }
-                Text {
-                    text: "v" + root.app-version + " · " + root.platform-name;
-                    horizontal-alignment: center;
-                    color: Palette.foreground;
-                }
-                Text {
-                    text: root.milestone;
-                    horizontal-alignment: center;
-                    wrap: word-wrap;
-                    color: Palette.foreground;
-                }
-
-                Rectangle { height: 8px; }
-
-                Text {
-                    text: "What runs where on this device";
-                    font-size: 16px;
-                    font-weight: 600;
-                    horizontal-alignment: center;
-                    color: Palette.foreground;
-                }
-                Rectangle {
-                    border-radius: 12px;
-                    border-width: 1px;
-                    border-color: Palette.border;
-                    background: Palette.alternate-background;
-                    VerticalLayout {
-                        padding: 12px;
-                        spacing: 4px;
-                        for row in root.capabilities: HorizontalLayout {
-                            min-height: root.touch-target;
-                            spacing: 12px;
-                            Text {
-                                text: row.name;
-                                vertical-alignment: center;
-                                color: Palette.alternate-foreground;
-                            }
-                            Text {
-                                text: row.support;
-                                horizontal-alignment: right;
-                                vertical-alignment: center;
-                                font-weight: row.on-device ? 700 : 400;
-                                color: Palette.alternate-foreground;
-                            }
-                        }
+                    Image {
+                        source: @image-url("../../../../assets/icon/web/icon-512.png");
+                        height: 112px;
+                        image-fit: contain;
+                        accessible-role: image;
+                        accessible-label: "PocketDev Studio icon";
                     }
-                }
-
-                Rectangle { height: 8px; }
-
-                Text {
-                    text: "Startup self-check";
-                    font-size: 16px;
-                    font-weight: 600;
-                    horizontal-alignment: center;
-                    color: Palette.foreground;
-                }
-                HorizontalLayout {
-                    alignment: center;
-                    spacing: 12px;
-                    // Keeps animating while checks run: visible proof that the
-                    // UI thread is not blocked by background work.
-                    Spinner {
-                        indeterminate: true;
-                        visible: root.self-check-running;
-                        width: 24px;
-                        height: 24px;
+                    BodyText {
+                        text: "v" + root.app-version + " · " + root.platform-name;
+                        font-weight: 600;
                     }
-                    Text {
-                        text: root.self-check-status;
-                        vertical-alignment: center;
-                        color: Palette.foreground;
-                        accessible-role: text;
-                    }
-                }
-                Rectangle {
-                    border-radius: 12px;
-                    border-width: 1px;
-                    border-color: Palette.border;
-                    background: Palette.alternate-background;
-                    visible: root.checks.length > 0;
-                    VerticalLayout {
-                        padding: 12px;
-                        spacing: 4px;
-                        for check in root.checks: HorizontalLayout {
-                            min-height: root.touch-target;
-                            spacing: 12px;
-                            // Tabular data: start-aligned (documented exception
-                            // to the center-alignment rule).
-                            Text {
-                                text: check.passed ? "PASS" : "FAIL";
-                                width: 40px;
-                                font-weight: 700;
-                                vertical-alignment: center;
-                                color: Palette.alternate-foreground;
-                                accessible-role: text;
-                                accessible-label: check.name + (check.passed ? " passed" : " failed");
+                    CaptionText { text: root.milestone; }
+
+                    // ── Appearance: family + Light/Dark (Type B highlight card) ──
+                    CardB {
+                        accessible-role: groupbox;
+                        accessible-label: "Appearance settings";
+                        VerticalLayout {
+                            padding: 16px;
+                            spacing: PdMetrics.gap;
+                            SectionTitle { text: "Appearance"; }
+                            BodyText { text: root.appearance-title; font-size: 18px; font-weight: 700; color: PocketDevTheme.text-heading; }
+                            HorizontalLayout {
+                                alignment: center;
+                                spacing: 8px;
+                                for chip in root.families-top: FamilySwatch {
+                                    name: chip.name;
+                                    start: chip.start;
+                                    end: chip.end;
+                                    accent: chip.accent;
+                                    selected: chip.selected;
+                                    chosen => { root.select-family(chip.index); }
+                                }
                             }
+                            HorizontalLayout {
+                                alignment: center;
+                                spacing: 8px;
+                                for chip in root.families-bottom: FamilySwatch {
+                                    name: chip.name;
+                                    start: chip.start;
+                                    end: chip.end;
+                                    accent: chip.accent;
+                                    selected: chip.selected;
+                                    chosen => { root.select-family(chip.index); }
+                                }
+                            }
+                            // Stacked so the card fits 320px-wide phones.
                             VerticalLayout {
                                 alignment: center;
-                                Text {
-                                    text: check.name;
-                                    horizontal-alignment: left;
-                                    font-weight: 600;
-                                    color: Palette.alternate-foreground;
+                                spacing: 4px;
+                                LabeledSwitch {
+                                    label: "Dark";
+                                    checked: root.dark-mode;
+                                    toggled(on) => { root.set-dark-mode(on); }
                                 }
-                                Text {
-                                    text: check.detail;
-                                    horizontal-alignment: left;
-                                    wrap: word-wrap;
-                                    font-size: 12px;
-                                    color: Palette.alternate-foreground;
+                                LabeledSwitch {
+                                    label: "Reduced motion";
+                                    checked: root.reduced-motion;
+                                    toggled(on) => { root.set-reduced-motion(on); }
                                 }
                             }
                         }
                     }
-                }
-                HorizontalLayout {
-                    alignment: center;
-                    Button {
-                        text: "Run self-check again";
-                        enabled: !root.self-check-running;
-                        min-height: root.touch-target;
-                        clicked => { root.run-self-check(); }
+
+                    // ── State survives theme switches (Type A card) ──
+                    CardA {
+                        VerticalLayout {
+                            padding: 16px;
+                            spacing: PdMetrics.gap;
+                            SectionTitle { text: "Switch themes: this state stays"; }
+                            HorizontalLayout {
+                                alignment: center;
+                                PrimaryButton {
+                                    text: "Tapped " + root.tap-count + " times";
+                                    clicked => { root.tap-count += 1; }
+                                }
+                            }
+                            TextField {
+                                placeholder: "Type something, then change the theme";
+                                text <=> root.draft-text;
+                            }
+                            HorizontalLayout {
+                                alignment: center;
+                                spacing: 8px;
+                                StatusPill { text: "Success"; tone: PocketDevTheme.status-success; }
+                                StatusPill { text: "Warning"; tone: PocketDevTheme.status-warning; }
+                                StatusPill { text: "Error"; tone: PocketDevTheme.status-error; }
+                                StatusPill { text: "Info"; tone: PocketDevTheme.status-info; }
+                            }
+                        }
+                    }
+
+                    // ── Workstation materials (Type C) ──
+                    CardC {
+                        VerticalLayout {
+                            padding: 12px;
+                            spacing: 2px;
+                            // Code is start-aligned: documented exception to centring.
+                            HorizontalLayout {
+                                spacing: 8px;
+                                alignment: start;
+                                Text { text: "1"; font-family: "monospace"; color: PocketDevTheme.code-line-number; }
+                                Text { text: "// derived, audited, never hand-picked"; font-family: "monospace"; color: PocketDevTheme.code-comment; }
+                            }
+                            HorizontalLayout {
+                                spacing: 8px;
+                                alignment: start;
+                                Text { text: "2"; font-family: "monospace"; color: PocketDevTheme.code-line-number; }
+                                Text { text: "let"; font-family: "monospace"; color: PocketDevTheme.code-keyword; }
+                                Text { text: "families ="; font-family: "monospace"; color: PocketDevTheme.code-text; }
+                                Text { text: "10"; font-family: "monospace"; color: PocketDevTheme.code-number; }
+                                Text { text: "* \"modes\";"; font-family: "monospace"; color: PocketDevTheme.code-string; }
+                            }
+                        }
+                    }
+                    Rectangle {
+                        border-radius: PdMetrics.radius-control;
+                        background: PocketDevTheme.terminal-background;
+                        border-width: 1px;
+                        border-color: PocketDevTheme.card-c-border;
+                        VerticalLayout {
+                            padding: 12px;
+                            spacing: 2px;
+                            HorizontalLayout {
+                                spacing: 6px;
+                                alignment: start;
+                                Text { text: "~/pocketdev"; font-family: "monospace"; color: PocketDevTheme.ansi-blue; }
+                                Text { text: "$ cargo xtask ci"; font-family: "monospace"; color: PocketDevTheme.terminal-foreground; }
+                                Rectangle { width: 9px; background: PocketDevTheme.terminal-cursor; }
+                            }
+                            HorizontalLayout {
+                                spacing: 6px;
+                                alignment: start;
+                                Text { text: "ok"; font-family: "monospace"; color: PocketDevTheme.ansi-green; }
+                                Text { text: "warn"; font-family: "monospace"; color: PocketDevTheme.ansi-yellow; }
+                                Text { text: "err"; font-family: "monospace"; color: PocketDevTheme.ansi-red; }
+                                Text { text: "magenta"; font-family: "monospace"; color: PocketDevTheme.ansi-magenta; }
+                                Text { text: "cyan"; font-family: "monospace"; color: PocketDevTheme.ansi-cyan; }
+                                Text { text: "dim"; font-family: "monospace"; color: PocketDevTheme.ansi-bright-black; }
+                            }
+                        }
+                    }
+
+                    // ── Capabilities ──
+                    CardA {
+                        VerticalLayout {
+                            padding: 12px;
+                            spacing: 4px;
+                            SectionTitle { text: "What runs where on this device"; }
+                            for row in root.capabilities: HorizontalLayout {
+                                min-height: PdMetrics.touch-target;
+                                spacing: 12px;
+                                Text {
+                                    text: row.name;
+                                    vertical-alignment: center;
+                                    color: PocketDevTheme.text-primary;
+                                }
+                                Text {
+                                    text: row.support;
+                                    horizontal-alignment: right;
+                                    vertical-alignment: center;
+                                    font-weight: row.on-device ? 700 : 400;
+                                    color: row.on-device ? PocketDevTheme.accent-text : PocketDevTheme.text-secondary;
+                                }
+                            }
+                        }
+                    }
+
+                    // ── Startup self-check ──
+                    CardA {
+                        VerticalLayout {
+                            padding: 12px;
+                            spacing: 4px;
+                            SectionTitle { text: "Startup self-check"; }
+                            HorizontalLayout {
+                                alignment: center;
+                                spacing: 12px;
+                                // Keeps animating while checks run: proof that
+                                // background work never blocks the UI thread.
+                                BusyIndicator {
+                                    visible: root.self-check-running;
+                                    running: root.self-check-running;
+                                }
+                                Text {
+                                    text: root.self-check-status;
+                                    vertical-alignment: center;
+                                    color: PocketDevTheme.text-secondary;
+                                    accessible-role: text;
+                                }
+                            }
+                            for check in root.checks: HorizontalLayout {
+                                min-height: PdMetrics.touch-target;
+                                spacing: 12px;
+                                // Tabular rows are start-aligned (documented exception).
+                                Text {
+                                    text: check.passed ? "PASS" : "FAIL";
+                                    width: 40px;
+                                    font-weight: 700;
+                                    vertical-alignment: center;
+                                    color: check.passed ? PocketDevTheme.status-success : PocketDevTheme.status-error;
+                                    accessible-role: text;
+                                    accessible-label: check.name + (check.passed ? " passed" : " failed");
+                                }
+                                VerticalLayout {
+                                    alignment: center;
+                                    Text {
+                                        text: check.name;
+                                        horizontal-alignment: left;
+                                        font-weight: 600;
+                                        color: PocketDevTheme.text-primary;
+                                    }
+                                    Text {
+                                        text: check.detail;
+                                        horizontal-alignment: left;
+                                        wrap: word-wrap;
+                                        font-size: 12px;
+                                        color: PocketDevTheme.text-muted;
+                                    }
+                                }
+                            }
+                            Gap { }
+                            HorizontalLayout {
+                                alignment: center;
+                                PrimaryButton {
+                                    text: "Run self-check again";
+                                    enabled: !root.self-check-running;
+                                    clicked => { root.run-self-check(); }
+                                }
+                            }
+                        }
                     }
                 }
             }

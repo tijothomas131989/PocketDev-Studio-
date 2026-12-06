@@ -34,6 +34,7 @@ jobs:
       - run: cargo test --workspace --all-targets
       - run: cargo test --workspace --doc
       - run: cargo xtask check-layers
+      - run: cargo xtask check-colors
 
   supply-chain:
     runs-on: ubuntu-latest
@@ -60,7 +61,21 @@ jobs:
       - uses: actions/checkout@v5
       - run: rustup target add ${{ matrix.target }}
       - uses: Swatinem/rust-cache@v2
-      - run: cargo check -p pd-core -p pd-ports --target ${{ matrix.target }}
+      - run: cargo check -p pd-core -p pd-theme-model -p pd-ports --target ${{ matrix.target }}
+
+  # 20-appearance renders for the human-eye theme review (milestone 0.4).
+  theme-gallery:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+      - run: sudo apt-get update && sudo apt-get install -y libfontconfig1-dev libxkbcommon-dev
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo xtask theme-gallery target/theme-gallery
+      - uses: actions/upload-artifact@v5
+        with:
+          name: theme-gallery
+          path: target/theme-gallery
 
   # ── Platform shells (milestone 0.2) ───────────────────────────────────────
   web:
@@ -74,7 +89,7 @@ jobs:
         with:
           tool: wasm-bindgen-cli@0.2.130
       - run: cargo xtask web
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v5
         with:
           name: pocketdev-web
           path: target/web-dist
@@ -84,7 +99,7 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v5
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: "17"
@@ -111,7 +126,7 @@ jobs:
       - name: Package APK
         working-directory: platforms/android
         run: ./gradlew --no-daemon assembleDebug
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v5
         with:
           name: pocketdev-android-debug-apk
           path: platforms/android/app/build/outputs/apk/debug/*.apk

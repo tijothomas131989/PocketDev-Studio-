@@ -6,9 +6,12 @@
 
 mod self_check;
 mod shell;
+mod sink;
+pub mod theme;
 
 pub use self_check::{CheckItem, SelfCheckViewModel};
 pub use shell::{CapabilityItem, ShellViewModel, launch};
+pub use theme::{AppearanceViewModel, FamilyOption};
 
 /// Slint-generated UI types. Lint exemptions apply to generated code only.
 #[allow(

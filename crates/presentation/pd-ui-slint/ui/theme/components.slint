@@ -1,0 +1,372 @@
+// Themed building blocks. Screens compose these instead of styling raw
+// elements, so every colour, radius and animation comes from one place.
+
+import { PocketDevTheme, PdBrush, PdMetrics, PdMotion } from "tokens.slint";
+import { Palette } from "std-widgets.slint";
+
+// Keeps std-widgets (scroll bars, text selection) in the same light/dark
+// scheme as the active PocketDev appearance.
+export component ColorSchemeSync {
+    in property <bool> dark;
+    width: 0px;
+    height: 0px;
+    init => {
+        Palette.color-scheme = root.dark ? ColorScheme.dark : ColorScheme.light;
+    }
+    changed dark => {
+        Palette.color-scheme = root.dark ? ColorScheme.dark : ColorScheme.light;
+    }
+}
+
+// The single owner of the page title (Single Page Title Rule), centred.
+export component TopBar inherits Rectangle {
+    in property <string> title;
+    in property <string> subtitle;
+    background: PdBrush.top-bar;
+    min-height: 56px;
+    VerticalLayout {
+        alignment: center;
+        padding-left: 16px;
+        padding-right: 16px;
+        padding-top: 8px;
+        padding-bottom: 8px;
+        Text {
+            text: root.title;
+            font-size: 20px;
+            font-weight: 700;
+            horizontal-alignment: center;
+            color: PocketDevTheme.text-heading;
+            accessible-role: text;
+        }
+        if root.subtitle != "": Text {
+            text: root.subtitle;
+            font-size: 12px;
+            horizontal-alignment: center;
+            color: PocketDevTheme.text-secondary;
+        }
+    }
+    Rectangle {
+        y: parent.height - self.height;
+        height: 1px;
+        background: PocketDevTheme.divider;
+    }
+}
+
+// Type A: normal card.
+export component CardA inherits Rectangle {
+    in property <bool> selected;
+    background: PdBrush.card-a;
+    border-radius: PdMetrics.radius-card;
+    border-width: root.selected ? 2px : 1px;
+    border-color: root.selected ? PocketDevTheme.card-a-selected-border : PocketDevTheme.card-a-border;
+    drop-shadow-color: PocketDevTheme.card-a-shadow;
+    drop-shadow-blur: 12px;
+    drop-shadow-offset-y: 3px;
+}
+
+// Type B: highlight card (stronger gradient, glow, selected border).
+export component CardB inherits Rectangle {
+    background: PdBrush.card-b;
+    border-radius: PdMetrics.radius-card;
+    border-width: 2px;
+    border-color: PocketDevTheme.card-b-border;
+    drop-shadow-color: PocketDevTheme.card-b-glow;
+    drop-shadow-blur: 20px;
+}
+
+// Type C: workstation surface (code, terminal, inspector). Calm on purpose.
+export component CardC inherits Rectangle {
+    background: PdBrush.card-c;
+    border-radius: PdMetrics.radius-control;
+    border-width: 1px;
+    border-color: PocketDevTheme.card-c-border;
+    drop-shadow-color: PocketDevTheme.card-c-shadow;
+    drop-shadow-blur: 8px;
+    drop-shadow-offset-y: 2px;
+}
+
+export component SectionTitle inherits Text {
+    font-size: 16px;
+    font-weight: 600;
+    horizontal-alignment: center;
+    wrap: word-wrap;
+    color: PocketDevTheme.text-section-heading;
+    accessible-role: text;
+}
+
+export component BodyText inherits Text {
+    horizontal-alignment: center;
+    wrap: word-wrap;
+    color: PocketDevTheme.text-primary;
+}
+
+export component CaptionText inherits Text {
+    font-size: 12px;
+    horizontal-alignment: center;
+    wrap: word-wrap;
+    color: PocketDevTheme.text-caption;
+}
+
+// Primary action on the FAB gradient. Keyboard: Enter or Space.
+export component PrimaryButton inherits Rectangle {
+    in property <string> text;
+    in property <bool> enabled: true;
+    callback clicked();
+
+    min-height: max(PdMetrics.touch-target, 40px);
+    min-width: 120px;
+    border-radius: PdMetrics.radius-control;
+    background: PdBrush.fab;
+    opacity: root.enabled ? (touch.pressed ? 0.85 : 1.0) : 0.5;
+    drop-shadow-color: PocketDevTheme.fab-shadow;
+    drop-shadow-blur: touch.has-hover ? 14px : 8px;
+    drop-shadow-offset-y: 2px;
+    animate opacity, drop-shadow-blur { duration: PdMotion.quick; }
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-enabled: root.enabled;
+    accessible-action-default => { if root.enabled { root.clicked(); } }
+
+    // Keyboard only: taps are handled by the TouchArea, which sits above it
+    // (a FocusScope that focuses on click would swallow the tap).
+    focus := FocusScope {
+        enabled: root.enabled;
+        focus-on-click: false;
+        key-pressed(event) => {
+            if event.text == Key.Return || event.text == " " {
+                root.clicked();
+                return accept;
+            }
+            reject
+        }
+    }
+    touch := TouchArea {
+        enabled: root.enabled;
+        clicked => {
+            focus.focus();
+            root.clicked();
+        }
+    }
+    Text {
+        text: root.text;
+        font-weight: 600;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        color: PocketDevTheme.text-on-accent;
+    }
+    Rectangle {
+        visible: focus.has-focus;
+        x: -3px;
+        y: -3px;
+        width: parent.width + 6px;
+        height: parent.height + 6px;
+        border-radius: parent.border-radius + 3px;
+        border-width: 2px;
+        border-color: PocketDevTheme.focus-ring;
+    }
+}
+
+// On/off switch with a label. Keyboard: Space toggles.
+export component LabeledSwitch inherits Rectangle {
+    in property <string> label;
+    in property <bool> checked;
+    callback toggled(bool);
+
+    min-height: PdMetrics.touch-target;
+    accessible-role: switch;
+    accessible-label: root.label;
+    accessible-checkable: true;
+    accessible-checked: root.checked;
+    accessible-action-default => { root.toggled(!root.checked); }
+
+    focus := FocusScope {
+        focus-on-click: false; // keyboard only; see PrimaryButton
+        key-pressed(event) => {
+            if event.text == " " || event.text == Key.Return {
+                root.toggled(!root.checked);
+                return accept;
+            }
+            reject
+        }
+    }
+    TouchArea {
+        clicked => {
+            focus.focus();
+            root.toggled(!root.checked);
+        }
+    }
+    HorizontalLayout {
+        spacing: PdMetrics.gap;
+        alignment: center;
+        Text {
+            text: root.label;
+            vertical-alignment: center;
+            color: PocketDevTheme.text-primary;
+        }
+        track := Rectangle {
+            width: 52px;
+            height: 32px;
+            y: (parent.height - self.height) / 2;
+            border-radius: self.height / 2;
+            background: root.checked ? PocketDevTheme.control-track-on : PocketDevTheme.surface-elevated;
+            border-width: root.checked ? 0px : 2px;
+            border-color: PocketDevTheme.control-track;
+            animate background { duration: PdMotion.quick; }
+            Rectangle {
+                width: 24px;
+                height: 24px;
+                y: 4px;
+                x: root.checked ? parent.width - self.width - 4px : 4px;
+                border-radius: self.height / 2;
+                background: root.checked ? PocketDevTheme.control-thumb : PocketDevTheme.control-track;
+                animate x { duration: PdMotion.quick; easing: ease-out; }
+            }
+            Rectangle {
+                visible: focus.has-focus;
+                x: -3px;
+                y: -3px;
+                width: parent.width + 6px;
+                height: parent.height + 6px;
+                border-radius: parent.border-radius + 3px;
+                border-width: 2px;
+                border-color: PocketDevTheme.focus-ring;
+            }
+        }
+    }
+}
+
+// A family swatch: its own background gradient with its accent in the middle.
+export component FamilySwatch inherits Rectangle {
+    in property <string> name;
+    in property <color> start;
+    in property <color> end;
+    in property <color> accent;
+    in property <bool> selected;
+    callback chosen();
+
+    width: max(PdMetrics.touch-target, 44px);
+    height: self.width;
+    border-radius: self.width / 2;
+    accessible-role: button;
+    accessible-label: root.name + (root.selected ? ", selected" : "");
+    accessible-action-default => { root.chosen(); }
+
+    focus := FocusScope {
+        focus-on-click: false; // keyboard only; see PrimaryButton
+        key-pressed(event) => {
+            if event.text == " " || event.text == Key.Return {
+                root.chosen();
+                return accept;
+            }
+            reject
+        }
+    }
+    TouchArea {
+        clicked => {
+            focus.focus();
+            root.chosen();
+        }
+    }
+    // Selection ring.
+    Rectangle {
+        border-radius: parent.border-radius;
+        border-width: root.selected || focus.has-focus ? 3px : 1px;
+        border-color: root.selected || focus.has-focus ? PocketDevTheme.focus-ring : PocketDevTheme.card-a-border;
+        animate border-width { duration: PdMotion.quick; }
+    }
+    Rectangle {
+        x: 5px;
+        y: 5px;
+        width: parent.width - 10px;
+        height: parent.height - 10px;
+        border-radius: self.width / 2;
+        background: @linear-gradient(135deg, root.start 0%, root.end 100%);
+        Rectangle {
+            width: parent.width * 0.42;
+            height: self.width;
+            border-radius: self.width / 2;
+            background: root.accent;
+        }
+    }
+}
+
+// Single-line text input.
+export component TextField inherits Rectangle {
+    in property <string> placeholder;
+    in-out property <string> text <=> input.text;
+
+    min-height: max(PdMetrics.touch-target, 40px);
+    border-radius: PdMetrics.radius-control;
+    background: PocketDevTheme.input-background;
+    border-width: input.has-focus ? 2px : 1px;
+    border-color: input.has-focus ? PocketDevTheme.input-border-focused : PocketDevTheme.input-border;
+    animate border-color { duration: PdMotion.quick; }
+
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        input := TextInput {
+            vertical-alignment: center;
+            single-line: true;
+            color: PocketDevTheme.text-primary;
+            selection-background-color: PocketDevTheme.code-selection;
+            selection-foreground-color: PocketDevTheme.text-primary;
+            accessible-role: text-input;
+            accessible-placeholder-text: root.placeholder;
+        }
+    }
+    Text {
+        x: 12px;
+        visible: input.text == "";
+        text: root.placeholder;
+        vertical-alignment: center;
+        height: parent.height;
+        color: PocketDevTheme.text-muted;
+    }
+}
+
+// Small status label (success / warning / error / info).
+export component StatusPill inherits Rectangle {
+    in property <string> text;
+    in property <color> tone;
+    min-height: 28px;
+    border-radius: self.height / 2;
+    border-width: 1px;
+    border-color: root.tone;
+    background: PocketDevTheme.chip-background;
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        Text {
+            text: root.text;
+            font-size: 12px;
+            font-weight: 600;
+            vertical-alignment: center;
+            horizontal-alignment: center;
+            color: root.tone;
+        }
+    }
+}
+
+// Themed activity indicator (std-widgets' Spinner uses a non-theme colour).
+// Three pulsing dots; static when Reduced Motion is on.
+export component BusyIndicator inherits Rectangle {
+    in property <bool> running: true;
+    width: 40px;
+    height: 24px;
+    accessible-role: progress-indicator;
+    accessible-label: "Working";
+    HorizontalLayout {
+        alignment: center;
+        spacing: 5px;
+        for i in 3: Rectangle {
+            y: (parent.height - self.height) / 2;
+            width: 8px;
+            height: 8px;
+            border-radius: 4px;
+            background: PocketDevTheme.accent-text;
+            opacity: !root.running || PdMotion.reduced ? 1.0
+                : 0.3 + 0.7 * Math.abs(Math.sin((animation-tick() / 1ms * 0.004 - i * 0.8) * 1rad));
+        }
+    }
+}

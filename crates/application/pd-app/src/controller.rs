@@ -5,6 +5,7 @@ use std::fmt;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use pd_ports::{Clock, Executor, LogReader, Outcome, SnapshotSink, boxed, with_cancellation};
+use pd_theme_model::{ThemeFamily, ThemeMode};
 
 use crate::self_check;
 use crate::snapshot::{AppSnapshot, SelfCheckState};
@@ -14,6 +15,12 @@ use crate::snapshot::{AppSnapshot, SelfCheckState};
 pub enum AppCommand {
     /// Run (or re-run) the startup self-check.
     RunSelfCheck,
+    /// Switch to another theme family, keeping the Light/Dark mode.
+    SetThemeFamily(ThemeFamily),
+    /// Switch Light/Dark, keeping the family.
+    SetThemeMode(ThemeMode),
+    /// Turn the Reduced Motion setting on or off.
+    SetReducedMotion(bool),
 }
 
 /// The ports the controller depends on, supplied by the composition root.
@@ -89,7 +96,45 @@ impl AppController {
     pub fn dispatch(&self, command: AppCommand) {
         match command {
             AppCommand::RunSelfCheck => self.start_self_check(),
+            AppCommand::SetThemeFamily(family) => {
+                self.change(
+                    |s| s.appearance.family != family,
+                    |s| s.appearance.family = family,
+                );
+            }
+            AppCommand::SetThemeMode(mode) => {
+                self.change(|s| s.appearance.mode != mode, |s| s.appearance.mode = mode);
+            }
+            AppCommand::SetReducedMotion(on) => {
+                self.change(|s| s.reduced_motion != on, |s| s.reduced_motion = on);
+            }
         }
+    }
+
+    /// Synchronous settings change: publishes a snapshot only when `differs`
+    /// says the command changes something (no redundant re-renders).
+    /// Persistence of settings arrives with the storage port in 0.8.
+    fn change(
+        &self,
+        differs: impl FnOnce(&AppSnapshot) -> bool,
+        apply: impl FnOnce(&mut AppSnapshot),
+    ) {
+        let snapshot = {
+            let mut state = self.shared.lock();
+            if !differs(&state) {
+                return;
+            }
+            apply(&mut state);
+            state.revision += 1;
+            state.clone()
+        };
+        tracing::debug!(
+            target: "pd::app",
+            appearance = %snapshot.appearance,
+            reduced_motion = snapshot.reduced_motion,
+            "settings changed"
+        );
+        self.shared.ports.sink.publish(snapshot);
     }
 
     fn start_self_check(&self) {
@@ -261,6 +306,42 @@ mod tests {
         controller.dispatch(AppCommand::RunSelfCheck);
         assert_eq!(executor.queue.lock().map_or(0, |q| q.len()), 1);
         assert_eq!(sink.0.lock().map_or(0, |v| v.len()), 1);
+    }
+
+    #[test]
+    fn appearance_commands_publish_only_real_changes() {
+        let (controller, executor, sink) = setup();
+        let published = || sink.0.lock().map_or(0, |v| v.len());
+        let initial = controller.snapshot().appearance;
+        assert_eq!(initial.to_string(), "Pure Violet · Dark");
+
+        controller.dispatch(AppCommand::SetThemeFamily(ThemeFamily::ArcticCyan));
+        controller.dispatch(AppCommand::SetThemeMode(ThemeMode::Light));
+        controller.dispatch(AppCommand::SetReducedMotion(true));
+        assert_eq!(published(), 3);
+        // Repeating the same values changes nothing and publishes nothing.
+        controller.dispatch(AppCommand::SetThemeFamily(ThemeFamily::ArcticCyan));
+        controller.dispatch(AppCommand::SetThemeMode(ThemeMode::Light));
+        controller.dispatch(AppCommand::SetReducedMotion(true));
+        assert_eq!(published(), 3);
+
+        let s = controller.snapshot();
+        assert_eq!(s.appearance.to_string(), "Arctic Cyan · Light");
+        assert!(s.reduced_motion);
+        assert_eq!(s.revision, 3);
+        // Settings are synchronous: nothing was queued on the executor.
+        assert_eq!(executor.queue.lock().map_or(1, |q| q.len()), 0);
+    }
+
+    #[test]
+    fn theme_change_while_self_check_runs_keeps_both() {
+        let (controller, executor, _sink) = setup();
+        controller.dispatch(AppCommand::RunSelfCheck);
+        controller.dispatch(AppCommand::SetThemeFamily(ThemeFamily::CrimsonRuby));
+        executor.run_all();
+        let s = controller.snapshot();
+        assert!(matches!(s.self_check, SelfCheckState::Finished(_)));
+        assert_eq!(s.appearance.family, ThemeFamily::CrimsonRuby);
     }
 
     #[test]

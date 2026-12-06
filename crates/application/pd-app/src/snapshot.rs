@@ -2,6 +2,7 @@
 //! never reaches back into application state.
 
 use pd_core::Timestamp;
+use pd_theme_model::Appearance;
 
 /// Everything the UI needs to render, at one point in time.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -10,6 +11,10 @@ pub struct AppSnapshot {
     /// snapshots that arrive out of order.
     pub revision: u64,
     pub self_check: SelfCheckState,
+    /// The active theme family and Light/Dark mode.
+    pub appearance: Appearance,
+    /// Replace animations with instant changes (accessibility setting).
+    pub reduced_motion: bool,
 }
 
 impl AppSnapshot {
@@ -17,6 +22,8 @@ impl AppSnapshot {
         Self {
             revision: 0,
             self_check: SelfCheckState::NotRun,
+            appearance: Appearance::default(),
+            reduced_motion: false,
         }
     }
 }

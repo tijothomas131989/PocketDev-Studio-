@@ -7,8 +7,11 @@ use pd_core::{Capability, Platform, Support};
 use pd_ports::SnapshotSink;
 use slint::{ComponentHandle as _, ModelRc, SharedString, VecModel};
 
-use crate::self_check::{SelfCheckViewModel, SlintSnapshotSink};
-use crate::ui::{AppWindow, CapabilityRow};
+use pd_theme_model::{ThemeFamily, ThemeMode};
+
+use crate::sink::{ScreenUpdate, SlintSnapshotSink};
+use crate::theme::{self, ThemeAnimator};
+use crate::ui::{AppWindow, CapabilityRow, PdMetrics};
 
 /// One row of the capability list.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -35,7 +38,7 @@ impl ShellViewModel {
         Self {
             app_version: env!("CARGO_PKG_VERSION"),
             platform_name: platform.name(),
-            milestone: "Foundation milestone 0.3: background work and redacted logging",
+            milestone: "Foundation milestone 0.4: 10 theme families × Light/Dark, audited at build time",
             touch_target_px: if platform.is_touch_first() { 48 } else { 32 },
             capabilities: Capability::ALL
                 .into_iter()
@@ -55,7 +58,9 @@ impl ShellViewModel {
         window.set_app_version(self.app_version.into());
         window.set_platform_name(self.platform_name.into());
         window.set_milestone(self.milestone.into());
-        window.set_touch_target(f32::from(self.touch_target_px));
+        window
+            .global::<PdMetrics<'_>>()
+            .set_touch_target(f32::from(self.touch_target_px));
         let rows: Vec<CapabilityRow> = self
             .capabilities
             .iter()
@@ -69,8 +74,9 @@ impl ShellViewModel {
     }
 }
 
-/// Creates the main window, connects it to the application controller and
-/// starts the startup self-check. Must be called on the UI thread.
+/// Creates the main window, connects it to the application controller,
+/// applies the current appearance and starts the startup self-check. Must be
+/// called on the UI thread.
 ///
 /// `make_controller` receives the UI's snapshot sink and returns the
 /// controller wired to the platform's adapters; this keeps the composition
@@ -84,10 +90,32 @@ pub fn launch(
     let sink: Arc<dyn SnapshotSink<AppSnapshot>> =
         Arc::new(SlintSnapshotSink::new(window.as_weak()));
     let controller = make_controller(sink);
-    SelfCheckViewModel::present(&controller.snapshot()).apply(&window);
+    let initial = controller.snapshot();
+    theme::install_animator(ThemeAnimator::new(&window, initial.appearance));
+    ScreenUpdate::present(&initial).apply(&window);
 
-    let for_callback = controller.clone();
-    window.on_run_self_check(move || for_callback.dispatch(AppCommand::RunSelfCheck));
+    let c = controller.clone();
+    window.on_run_self_check(move || c.dispatch(AppCommand::RunSelfCheck));
+    let c = controller.clone();
+    window.on_select_family(move |index| {
+        let family = usize::try_from(index)
+            .ok()
+            .and_then(ThemeFamily::from_index);
+        if let Some(family) = family {
+            c.dispatch(AppCommand::SetThemeFamily(family));
+        }
+    });
+    let c = controller.clone();
+    window.on_set_dark_mode(move |dark| {
+        let mode = if dark {
+            ThemeMode::Dark
+        } else {
+            ThemeMode::Light
+        };
+        c.dispatch(AppCommand::SetThemeMode(mode));
+    });
+    let c = controller.clone();
+    window.on_set_reduced_motion(move |on| c.dispatch(AppCommand::SetReducedMotion(on)));
     controller.dispatch(AppCommand::RunSelfCheck);
     Ok((window, controller))
 }

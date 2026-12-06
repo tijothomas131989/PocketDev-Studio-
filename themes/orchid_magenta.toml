@@ -1,0 +1,17 @@
+# Orchid Magenta: one of the ten families of Constitution §6.2.
+# Seeds only. Every other token is derived and audited at build time
+# (crates/domain/pd-theme-model). Colours are OKLCH: lightness 0–1, chroma, hue°.
+family = "orchid_magenta"
+name = "Orchid Magenta"
+
+[light]
+# Pale Blossom Pink → Soft Orchid → Light Rose-Magenta (top-left → bottom-right)
+background = ["oklch(0.955 0.03 355)", "oklch(0.92 0.06 340)", "oklch(0.88 0.08 350)"]
+# Electric Orchid Magenta
+accent = "oklch(0.55 0.22 340)"
+
+[dark]
+# Deep Mulberry → Rich Berry Magenta → Luminous Fuchsia (top-left → bottom-right)
+background = ["oklch(0.25 0.08 340)", "oklch(0.32 0.12 345)", "oklch(0.38 0.15 330)"]
+# Electric Orchid Magenta
+accent = "oklch(0.74 0.18 335)"

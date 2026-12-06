@@ -1,0 +1,17 @@
+# Arctic Cyan: one of the ten families of Constitution §6.2.
+# Seeds only. Every other token is derived and audited at build time
+# (crates/domain/pd-theme-model). Colours are OKLCH: lightness 0–1, chroma, hue°.
+family = "arctic_cyan"
+name = "Arctic Cyan"
+
+[light]
+# Pale Ice Mist → Cool Aqua → Light Turquoise-Cyan (top-left → bottom-right)
+background = ["oklch(0.97 0.022 210)", "oklch(0.935 0.045 200)", "oklch(0.895 0.065 195)"]
+# Electric Arctic Cyan
+accent = "oklch(0.78 0.13 210)"
+
+[dark]
+# Deep Ocean Trench → Rich Teal-Cyan → Luminous Cerulean (top-left → bottom-right)
+background = ["oklch(0.24 0.05 225)", "oklch(0.32 0.07 200)", "oklch(0.38 0.09 230)"]
+# Electric Arctic Cyan
+accent = "oklch(0.8 0.13 205)"

@@ -136,6 +136,91 @@ nothing has run on Windows, macOS, Android or iOS (milestone 0.2).
 **Deferred:** the platform font-scale bridge moves to 0.5, where the adaptive layout uses it.
 Logcat and Apple unified-logging sinks wait for the `crates/platform/*` FFI crates.
 
-## Next: 0.4: Theme engine
-Ten theme families as TOML, generated into the `PocketDevTheme` Slint global, animated per-stop
-gradient colors, a Light/Dark toggle, automated WCAG/ΔE/dark-hue tests and `xtask theme-gallery`.
+## 0.4: Theme engine (complete; CI run pending for the commit)
+
+**Built**
+- `pd-theme-model` (domain, dependency-free math):
+  - sRGB/OKLab/OKLCH conversion with gamut mapping, and WCAG contrast;
+  - `ThemeFamily` (10), `ThemeMode` (Light/Dark only), `Appearance`;
+  - the `theme_tokens!` set of 93 semantic tokens: 3-stop backgrounds, surfaces, top bar,
+    navigation, cards A/B/C, typography, accent, FAB, controls, statuses, code, terminal with
+    16 ANSI colours, and glass;
+  - `ThemeTokens::derive`, with a contrast solver;
+  - the `audit` / `audit_all` rules (ADR 0004).
+- `themes/*.toml`: the ten families of Constitution §6.2, five OKLCH seeds per mode, each stop
+  named after the Constitution's wording.
+- `pd-ui-slint/build.rs`:
+  - reads and validates the theme files (unknown or duplicate family, wrong name, missing file,
+    translucent seed);
+  - derives all 20 appearances and **fails the build on any audit issue**;
+  - generates the `PocketDevTheme` Slint global and a static Rust token table with its setter.
+- `ui/theme/`: gradient brushes, `PdMotion` (reduced motion), `PdMetrics`, and themed
+  components:
+  - cards A/B/C, top bar (single centred title), primary button and switch with keyboard focus
+    rings;
+  - family swatch, text field, status pill;
+  - busy indicator replacing std `Spinner`, whose colour bypassed the theme.
+- `pd-app`:
+  - `SetThemeFamily`, `SetThemeMode` and `SetReducedMotion` commands; they are synchronous and
+    publish only on real change;
+  - `AppSnapshot.appearance` and `reduced_motion`.
+- `pd-ui-slint`:
+  - `AppearanceViewModel` presenter;
+  - `ThemeAnimator`, a 240 ms OKLab tween that is instant under reduced motion and retargets
+    mid-flight;
+  - `ScreenUpdate` sink;
+  - appearance card: 10 swatches, Dark switch, Reduced-motion switch;
+  - a state card (tap counter and text field) that must survive switches;
+  - code and terminal previews.
+- `xtask`: `check-colors` (in `ci` and the CI gate) and `theme-gallery [DIR]`, which renders
+  all 20 appearances headlessly with the software renderer, plus a contact sheet.
+- CI:
+  - new `theme-gallery` job (PNG artifact);
+  - `pd-theme-model` added to the cross-target check;
+  - setup-java and upload-artifact moved to v5 (Node 20 deprecation).
+
+**Evidence (local)**
+- `cargo xtask ci`: all gates pass. 101 tests, 11 crates, layers OK, check-colors OK. Clippy is
+  clean for `wasm32-unknown-unknown`, `aarch64-apple-ios` and `x86_64-pc-windows-gnu`.
+- Build-time audit: all 20 appearances pass every rule. A unit test re-audits the compiled
+  table, and another re-derives it from the TOML files to catch a stale build.
+- Headless end-to-end test on a real Slint window:
+  - switches through all 20 appearances; each frame's top-left pixel matches the token, ±2 per
+    channel;
+  - a tap count of 7 and the text "keep me" survive every switch;
+  - **real pointer taps**, located by accessible label, change family and mode;
+  - an animated switch shows in-between frames and lands exactly on the target;
+  - the appearance card and every swatch fit a 320 px window.
+- Human-eye review of the gallery: every light appearance is light and tinted, every dark one
+  keeps its family hue, and the 3-stop gradients are visible
+  (`docs/evidence/m0.4-theme-gallery-contact-sheet.png`,
+  `m0.4-gallery-imperial-gold-light.png`, `m0.4-gallery-pure-violet-dark.png`).
+- Web (Chromium):
+  - tap counter, text entry, Arctic Cyan, then Light: the 120 ms frame is caught mid-animation
+    (`m0.4-web-switch-mid-animation.png`), and the final frame keeps "Tapped 2 times" and the
+    typed text (`m0.4-web-arctic-cyan-light-state-kept.png`);
+  - a 320 px phone width fits (`m0.4-web-320px.png`).
+
+**Bugs found and fixed**
+- The first audit run reported 58 issues (ADR 0004). They were fixed by tinting light surfaces
+  with their own hue, mixing less accent into dark ones, and spreading close seeds.
+- **Taps were swallowed** by `FocusScope` (`focus-on-click` defaults to true) placed above the
+  `TouchArea`. The headless test had dispatched commands directly, so it missed this; the web
+  check caught it. The `TouchArea` now sits on top, and the test taps real pointer
+  coordinates. It was confirmed to fail with the old order.
+- The two switches side by side overflowed a 320 px window. They are now stacked, the content
+  width is pinned to the scroll view, and there is a regression test.
+- Code line 1 stretched across the card; it is now start-aligned.
+
+**Notes**
+- Headless Chromium's DPR emulation reports `devicePixelContentBoxSize` in CSS pixels
+  (480 at DPR 2), so winit sizes the canvas at half resolution and the page looks cut off.
+  This is an emulation artefact: a plain `ResizeObserver` shows the same 480. It needs
+  confirming on a real HiDPI browser or phone.
+- The default appearance is Pure Violet · Dark until settings persist (0.8).
+- Open decisions are unchanged: iOS icon alpha, Slint licence (ADR 0002), commit author.
+
+## Next: 0.5: Adaptive layout
+`WindowSizeClass` breakpoints, one navigation model across bottom bar, rail and drawer, the
+`PocketDevTopBar` single-title rule, platform font scale up to 2.0, no persisted overlays, and
+a resize-across-breakpoints test.

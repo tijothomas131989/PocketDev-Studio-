@@ -11,11 +11,19 @@ authors.workspace = true
 pd-core.workspace = true
 pd-ports.workspace = true
 pd-app.workspace = true
+pd-theme-model.workspace = true
 slint = { workspace = true }
 tracing.workspace = true
 
 [build-dependencies]
 slint-build.workspace = true
+pd-theme-model.workspace = true
+toml.workspace = true
+
+[dev-dependencies]
+toml.workspace = true
+png.workspace = true
+i-slint-backend-testing.workspace = true
 
 [lints]
 workspace = true

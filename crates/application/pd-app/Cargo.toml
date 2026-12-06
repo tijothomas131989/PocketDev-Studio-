@@ -9,6 +9,7 @@ authors.workspace = true
 
 [dependencies]
 pd-core.workspace = true
+pd-theme-model.workspace = true
 pd-ports.workspace = true
 tracing.workspace = true
 

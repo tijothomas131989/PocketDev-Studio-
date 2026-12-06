@@ -1,0 +1,17 @@
+# Botanical Citrus: one of the ten families of Constitution §6.2.
+# Seeds only. Every other token is derived and audited at build time
+# (crates/domain/pd-theme-model). Colours are OKLCH: lightness 0–1, chroma, hue°.
+family = "botanical_citrus"
+name = "Botanical Citrus"
+
+[light]
+# Pale Pistachio → Soft Spring Mist → Light Lime-Sage (top-left → bottom-right)
+background = ["oklch(0.97 0.035 125)", "oklch(0.93 0.065 140)", "oklch(0.885 0.095 130)"]
+# Crisp Botanical Lime
+accent = "oklch(0.75 0.18 135)"
+
+[dark]
+# Deep Moss Olive → Rich Botanical Chartreuse → Vibrant Forest Lime (top-left → bottom-right)
+background = ["oklch(0.27 0.06 115)", "oklch(0.33 0.08 122)", "oklch(0.37 0.095 135)"]
+# Crisp Botanical Lime
+accent = "oklch(0.82 0.18 128)"

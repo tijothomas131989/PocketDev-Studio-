@@ -1,0 +1,45 @@
+// Theme layer: the only place in the UI that knows about colour.
+//
+// `PocketDevTheme` (generated into OUT_DIR from themes/*.toml) holds one colour
+// per semantic token. This file adds the derived 3-stop gradient brushes and
+// the motion settings. Screens use these globals and never colour literals:
+// `cargo xtask check-colors` enforces that.
+
+import { PocketDevTheme } from "pd-theme.slint";
+
+export { PocketDevTheme }
+
+// Motion durations. Rust sets `reduced` from the user's Reduced Motion setting;
+// every animation in the UI uses these, so reduced motion is one switch.
+export global PdMotion {
+    in property <bool> reduced;
+    out property <duration> quick: reduced ? 0ms : 120ms;
+    out property <duration> standard: reduced ? 0ms : 220ms;
+}
+
+// 3-stop Top-Left → Bottom-Right gradients (Constitution §6.3). Each stop is
+// its own colour property, so theme switches animate stop by stop.
+export global PdBrush {
+    out property <brush> background: @linear-gradient(135deg,
+        PocketDevTheme.bg-start 0%, PocketDevTheme.bg-middle 50%, PocketDevTheme.bg-end 100%);
+    out property <brush> top-bar: @linear-gradient(135deg,
+        PocketDevTheme.top-bar-start 0%, PocketDevTheme.top-bar-middle 50%, PocketDevTheme.top-bar-end 100%);
+    out property <brush> nav: @linear-gradient(135deg,
+        PocketDevTheme.nav-start 0%, PocketDevTheme.nav-middle 50%, PocketDevTheme.nav-end 100%);
+    out property <brush> card-a: @linear-gradient(135deg,
+        PocketDevTheme.card-a-start 0%, PocketDevTheme.card-a-middle 50%, PocketDevTheme.card-a-end 100%);
+    out property <brush> card-b: @linear-gradient(135deg,
+        PocketDevTheme.card-b-start 0%, PocketDevTheme.card-b-middle 50%, PocketDevTheme.card-b-end 100%);
+    out property <brush> card-c: @linear-gradient(135deg,
+        PocketDevTheme.card-c-start 0%, PocketDevTheme.card-c-middle 50%, PocketDevTheme.card-c-end 100%);
+    out property <brush> fab: @linear-gradient(135deg,
+        PocketDevTheme.fab-start 0%, PocketDevTheme.fab-middle 50%, PocketDevTheme.fab-end 100%);
+}
+
+// Shared metrics (not colours, but kept with the theme so screens stay consistent).
+export global PdMetrics {
+    in property <length> touch-target: 32px;
+    out property <length> radius-card: 16px;
+    out property <length> radius-control: 12px;
+    out property <length> gap: 12px;
+}

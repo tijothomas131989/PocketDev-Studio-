@@ -3,11 +3,14 @@
 //!
 //! Commands:
 //! - `check-layers`: enforce the Clean Architecture dependency rule.
-//! - `ci`: the full local quality gate (fmt, clippy, tests, layers, deny).
+//! - `check-colors`: no colour literals in `.slint` files outside the theme layer.
+//! - `ci`: the full local quality gate (fmt, clippy, tests, deny, layers, colours).
+//! - `theme-gallery [DIR]`: render all 20 appearances to PNG for human review.
 //! - `web`: build the WebAssembly app into `target/web-dist/`.
 #![forbid(unsafe_code)]
 #![allow(clippy::print_stdout, clippy::print_stderr)] // a CLI reports to the terminal
 
+mod colors;
 mod layers;
 mod web;
 
@@ -18,10 +21,12 @@ fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let result = match args.first().map(String::as_str) {
         Some("check-layers") => check_layers(),
+        Some("check-colors") => check_colors(),
         Some("ci") => ci(),
+        Some("theme-gallery") => theme_gallery(args.get(1).map(String::as_str)),
         Some("web") => web::build(&workspace_root(), &cargo()),
         _ => {
-            eprintln!("usage: cargo xtask <check-layers|ci|web>");
+            eprintln!("usage: cargo xtask <check-layers|check-colors|ci|theme-gallery [DIR]|web>");
             return ExitCode::from(2);
         }
     };
@@ -110,8 +115,55 @@ fn ci() -> Result<(), String> {
     }
     println!("── architecture layers");
     check_layers()?;
+    println!("── theme colours");
+    check_colors()?;
     println!("ci: all gates passed");
     Ok(())
+}
+
+fn check_colors() -> Result<(), String> {
+    match colors::check(&workspace_root()) {
+        Ok(n) => {
+            println!(
+                "check-colors: OK ({n} .slint file(s) outside {} use theme tokens only)",
+                colors::THEME_DIR
+            );
+            Ok(())
+        }
+        Err(problems) => {
+            for p in &problems {
+                eprintln!("  ✗ {p}");
+            }
+            Err(format!(
+                "{} hard-coded colour(s); use PocketDevTheme tokens",
+                problems.len()
+            ))
+        }
+    }
+}
+
+fn theme_gallery(out: Option<&str>) -> Result<(), String> {
+    let root = workspace_root();
+    let out = out.map_or_else(|| root.join("target/theme-gallery"), PathBuf::from);
+    let status = Command::new(cargo())
+        .args([
+            "run",
+            "--release",
+            "-p",
+            "pd-ui-slint",
+            "--example",
+            "theme_gallery",
+            "--",
+        ])
+        .arg(&out)
+        .current_dir(&root)
+        .status()
+        .map_err(|e| format!("could not start cargo: {e}"))?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err("theme gallery failed".into())
+    }
 }
 
 fn cargo() -> String {
