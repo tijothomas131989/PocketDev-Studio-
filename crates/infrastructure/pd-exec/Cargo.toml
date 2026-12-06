@@ -1,0 +1,17 @@
+[package]
+name = "pd-exec"
+description = "PocketDev Studio infrastructure: the local ExecutionEnvironment. Interactive terminals through pd-pty, and commands run to completion with bounded output, a timeout and cancellation."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+authors.workspace = true
+
+[dependencies]
+pd-ports.workspace = true
+pd-session.workspace = true
+pd-pty.workspace = true
+tracing.workspace = true
+
+[lints]
+workspace = true

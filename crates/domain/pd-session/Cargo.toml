@@ -1,0 +1,19 @@
+[package]
+name = "pd-session"
+description = "PocketDev Studio domain layer: terminal sessions. Identity, the environment a session runs in, the session lifecycle and the set of open sessions. Pure: no I/O."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+authors.workspace = true
+
+[dependencies]
+pd-core.workspace = true
+thiserror.workspace = true
+serde.workspace = true
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true

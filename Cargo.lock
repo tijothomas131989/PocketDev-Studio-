@@ -3780,6 +3780,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "pd-exec"
+version = "0.1.0"
+dependencies = [
+ "pd-ports",
+ "pd-pty",
+ "pd-session",
+ "tracing",
+]
+
+[[package]]
 name = "pd-exec-probe"
 version = "0.1.0"
 
@@ -3849,6 +3859,7 @@ name = "pd-ports"
 version = "0.1.0"
 dependencies = [
  "pd-core",
+ "pd-session",
  "thiserror 2.0.21",
  "zeroize",
 ]
@@ -3872,6 +3883,16 @@ dependencies = [
  "tokio",
  "tracing",
  "wasm-bindgen-futures",
+]
+
+[[package]]
+name = "pd-session"
+version = "0.1.0"
+dependencies = [
+ "pd-core",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
 ]
 
 [[package]]

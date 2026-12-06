@@ -4,6 +4,7 @@ members = [
     "crates/domain/pd-core",
     "crates/domain/pd-theme-model",
     "crates/domain/pd-terminal",
+    "crates/domain/pd-session",
     "crates/application/pd-ports",
     "crates/application/pd-app",
     "crates/infrastructure/pd-runtime-exec",
@@ -12,6 +13,7 @@ members = [
     "crates/infrastructure/pd-storage",
     "crates/infrastructure/pd-vault",
     "crates/infrastructure/pd-pty",
+    "crates/infrastructure/pd-exec",
     "crates/platform/pd-platform-sqlite",
     "crates/platform/pd-platform-windows",
     "crates/platform/pd-platform-apple",
@@ -31,6 +33,7 @@ default-members = [
     "crates/domain/pd-core",
     "crates/domain/pd-theme-model",
     "crates/domain/pd-terminal",
+    "crates/domain/pd-session",
     "crates/application/pd-ports",
     "crates/application/pd-app",
     "crates/infrastructure/pd-runtime-exec",
@@ -39,6 +42,7 @@ default-members = [
     "crates/infrastructure/pd-storage",
     "crates/infrastructure/pd-vault",
     "crates/infrastructure/pd-pty",
+    "crates/infrastructure/pd-exec",
     "crates/platform/pd-platform-sqlite",
     "crates/platform/pd-platform-windows",
     "crates/platform/pd-platform-apple",
@@ -63,6 +67,8 @@ authors = ["PocketDev Studio contributors"]
 pd-core = { path = "crates/domain/pd-core" }
 pd-theme-model = { path = "crates/domain/pd-theme-model" }
 pd-terminal = { path = "crates/domain/pd-terminal" }
+pd-session = { path = "crates/domain/pd-session" }
+pd-exec = { path = "crates/infrastructure/pd-exec" }
 pd-ports = { path = "crates/application/pd-ports" }
 pd-app = { path = "crates/application/pd-app" }
 pd-runtime-exec = { path = "crates/infrastructure/pd-runtime-exec" }

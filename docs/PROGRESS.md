@@ -675,7 +675,7 @@ Plan (each step: build, tests, CI, a record here):
 | 1.2 | Renderer C in `pd-ui-slint`: `TerminalSurface`, theme palette, scale factor, cursor, selection, faster blending, frame-time probe | **Done** (full CI run 47683484959: every job green; the gallery job was cancelled by the 1.3 push and passed in 1.3's run) |
 | 1.3 | Local sessions: `pd-pty` (infrastructure) and a terminal screen on desktop; Android `/system/bin/sh` | **Done** (full CI run 47685562497: 14/14 jobs green, including the gallery, the Android APK and emulator run with `pd-pty`, and the iOS, macOS and Windows checks) |
 | 1.4 | Web: bind the terminal to the remote session (gateway protocol from S1.3) | **Done** (full CI run 47704554707: 14/14 green, including the web e2e; Android passed on a re-run after a Maven Central 429) |
-| 1.5 | Input on every platform: keyboard, touch selection, paste, extra-keys row on phones | **Done** (CI pending; touch needs a phone check) |
+| 1.5 | Input on every platform: keyboard, touch selection, paste, extra-keys row on phones | **Done** (full CI run 47706440921: 14/14 green; touch still needs a phone check) |
 
 ### 1.1 Terminal model (2026-12-06)
 `crates/domain/pd-terminal`, decided in ADR 0010.
@@ -908,4 +908,74 @@ controls, reached through the S1.3 gateway.
   physical-device list under "Stage 0 is not signed off yet".
 
 **Local gate:** `cargo xtask ci` passes; the web target passes clippy.
+
+**Stage 1 is complete** (full CI runs 47681495667, 47685562497, 47704554707, 47706440921).
+Still open on devices: the terminal on an Android phone (frame times, touch, extra keys) and
+on an iPhone (no local programs there; the web-style remote terminal comes with 2.4).
+
+## Stage 2: Sessions and execution environments
+The plan says: Session + `ExecutionEnvironment` trait, the trait in `pd-ports`, and a
+`RemoteGateway` implementation for the web. In steps:
+
+| Step | What | Status |
+|---|---|---|
+| 2.1 | Session domain model (`pd-session`) and the `ExecutionEnvironment` port | **Done** (CI pending) |
+| 2.2 | This device as an environment (`pd-exec`): terminals through `pd-pty`, and commands run to completion with bounded output, a timeout and cancellation | **Done** (CI pending) |
+| 2.3 | Several sessions in the workspace: tabs to open, switch and close; the workspace talks to environments, not launchers | Next |
+| 2.4 | A real gateway in place of the S1.3 spike: a shared protocol crate, flow control, command runs, optional TLS; the web's `RemoteGateway` environment | — |
+| 2.5 | Session events in the log (redacted) and open sessions in Diagnostics | — |
+
+### 2.1 Sessions and the environment port (2026-12-06)
+- **`crates/domain/pd-session`** (pure):
+  - `SessionId` (a typed `Id`);
+  - `EnvironmentRef`: a stable key, a kind (`Local`, `RemoteGateway`, `Proot`, `Ssh`) and a
+    name;
+  - `SessionState`: Starting → Running → Exited/Failed → Starting again, and Closed (final).
+    All allowed changes are decided in one function, `can_transition_to`.
+  - `Sessions`: the open sessions in tab order and the one in front.
+    - At most 8 open.
+    - Default titles are numbered ("bash 1", "bash 2") and numbers are not reused while
+      sessions are open.
+    - When a session closes, the one to its right comes to the front (or the one to its left
+      when it was last).
+    - Titles, including ones a program sets, lose control characters and are cut at 64
+      characters.
+  - 7 tests.
+- **Port** `pd_ports::ExecutionEnvironment`:
+  - `describe()` and `capabilities()` (terminals, commands);
+  - `open_terminal()`, the interactive part, as before;
+  - `run(CommandSpec, CancellationToken)`, a command run to completion with its own
+    standard input, folder, variables, timeout (default 2 minutes) and output limit
+    (default 1 MiB per stream);
+  - `CommandOutput`: exit code, output, whether it was cut, and the elapsed time;
+  - `ExecError`: unsupported, could not start, cancelled, timed out, environment failure.
+
+### 2.2 This device as an environment (2026-12-06)
+`crates/infrastructure/pd-exec`, `LocalEnvironment`:
+- Terminals go through `pd-pty`.
+- Commands run on their own worker thread with `std::process`, so no executor is ever
+  blocked.
+  - Each output stream keeps at most the limit; the rest is counted as cut.
+  - Standard input is written on its own thread, so a command that ignores it cannot stall
+    the run.
+  - The command is killed at its timeout or when cancelled.
+  - If a process the command started keeps the output open after the command exits, the
+    result comes back within 0.5 s, marked as possibly incomplete. It is not left hanging.
+  - Windows commands open no console window.
+- iOS reports both capabilities off: iOS apps cannot start programs.
+- **Checks:** 9 tests against real programs:
+  - output and exit code;
+  - standard input, folder and variables;
+  - output capped at the limit;
+  - timeout;
+  - cancel, and an already-cancelled token;
+  - a missing program;
+  - a background process holding the output;
+  - a terminal through the PTY.
+- **Known limit:** killing stops the command, not the processes it started. That needs
+  signals to a process group, which `std` cannot send without `unsafe`. It comes with the
+  Runtime Manager (Stage 3), in a platform crate.
+- `pd-session` and `pd-exec` were added to the cross-target CI checks.
+- The disk allowance filled up again (41 GB of old builds in `target/debug/deps`);
+  `target/debug` was rebuilt from scratch.
 
