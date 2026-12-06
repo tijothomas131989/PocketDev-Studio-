@@ -669,8 +669,8 @@ Plan (each step: build, tests, CI, a record here):
 | Step | What | Status |
 |---|---|---|
 | 1.1 | Terminal model: `pd-terminal` (domain) | **Done** (CI run 47681495667 green) |
-| 1.2 | Renderer C in `pd-ui-slint`: `TerminalSurface`, theme palette, scale factor, cursor, selection, faster blending, frame-time probe | **Done** (full CI run 47683484959: every job green; the gallery job was cancelled by the 1.3 push and runs again in 1.3's run) |
-| 1.3 | Local sessions: `pd-pty` (infrastructure) and a terminal screen on desktop; Android `/system/bin/sh` | **Done** (CI pending) |
+| 1.2 | Renderer C in `pd-ui-slint`: `TerminalSurface`, theme palette, scale factor, cursor, selection, faster blending, frame-time probe | **Done** (full CI run 47683484959: every job green; the gallery job was cancelled by the 1.3 push and passed in 1.3's run) |
+| 1.3 | Local sessions: `pd-pty` (infrastructure) and a terminal screen on desktop; Android `/system/bin/sh` | **Done** (full CI run 47685562497: 14/14 jobs green, including the gallery, the Android APK and emulator run with `pd-pty`, and the iOS, macOS and Windows checks) |
 | 1.4 | Web: bind the terminal to the remote session (gateway protocol from S1.3) | **Done** (CI pending) |
 | 1.5 | Input on every platform: keyboard, touch selection, paste, extra-keys row on phones | Next |
 
