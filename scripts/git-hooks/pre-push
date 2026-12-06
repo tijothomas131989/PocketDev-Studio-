@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# Runs the local CI gate before every push (docs/PROJECT_SAFETY_PLAN.md).
+# Turn on once per clone:   git config core.hooksPath scripts/git-hooks
+# Skip once (docs-only push, emergency):   git push --no-verify
+set -euo pipefail
+
+# Pushes that change only docs/ or Markdown need no build.
+changed="$(git diff --name-only '@{push}..HEAD' 2>/dev/null || git diff --name-only HEAD~1..HEAD)"
+if [ -n "$changed" ] && ! grep -qvE '^docs/|\.md$' <<<"$changed"; then
+  echo "pre-push: docs-only change, local gate skipped"
+  exit 0
+fi
+
+echo "pre-push: running cargo xtask ci (fmt, clippy, tests, deny, layers, colours)"
+cargo xtask ci

@@ -590,6 +590,18 @@ waiting.
 3. Open decisions (yours): the iOS icon alpha, the Slint licence (ADR 0002), and the commit
    author identity.
 
+## Project safety and CI budget (2026-12-06)
+GitHub Actions stopped starting jobs: this private repository used about 2,125 billed minutes
+from 1 to 6 December (14 full 14-job runs; macOS bills at 10×). `docs/PROJECT_SAFETY_PLAN.md`
+records the plan:
+- CI now has two tiers: Linux-only on every push, and a full run (Windows, macOS, iOS
+  simulator, Android emulator) started by hand once per milestone;
+- docs-only pushes no longer trigger CI;
+- an opt-in pre-push hook runs `cargo xtask ci`;
+- annotated milestone tags `m0.1`–`m0.8` mark restore points.
+
+Still needed from you: a mirror clone on your own computer, and protecting `main`.
+
 ## Next: Stage 0 sign-off, then spike S1
 Once CI and the device checks above pass, Stage 0 is signed off. Next is the S1 spikes from
 FOUNDATION_PLAN Part 4: terminal renderer performance, Android W^X `libproot.so` exec, iOS

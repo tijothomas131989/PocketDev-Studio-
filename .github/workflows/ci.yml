@@ -1,9 +1,26 @@
 name: CI
 
+# Two tiers, to stay inside the monthly Actions allowance of a private repo
+# (docs/PROJECT_SAFETY_PLAN.md). macOS minutes bill at 10x and Windows at 2x.
+#
+# - Every push and pull request: the Linux-only tier (fmt, clippy, tests,
+#   layers, colours, cargo-deny, Android/armv7/wasm cross-checks, web build).
+#   About 10-30 minutes, all billed at 1x.
+# - Full verification: started by hand (Actions > CI > Run workflow, or
+#   `gh workflow run CI`) at each milestone. It adds the Windows and macOS
+#   gates, Apple and Windows cross-checks, the iOS simulator and Android
+#   emulator runs, and the galleries.
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - "docs/**"
+      - "**/*.md"
   pull_request:
+    paths-ignore:
+      - "docs/**"
+      - "**/*.md"
+  workflow_dispatch:
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -20,7 +37,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        # Windows and macOS only in the full (manual) run.
+        os: ${{ github.event_name == 'workflow_dispatch' && fromJSON('["ubuntu-latest","windows-latest","macos-latest"]') || fromJSON('["ubuntu-latest"]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     steps:
@@ -56,6 +74,22 @@ jobs:
           - { target: aarch64-linux-android, os: ubuntu-latest, crypto: "-p pd-crypto -p pd-vault" }
           - { target: armv7-linux-androideabi, os: ubuntu-latest, crypto: "-p pd-crypto -p pd-vault" }
           - { target: wasm32-unknown-unknown, os: ubuntu-latest, crypto: "-p pd-platform-web" }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+      - run: rustup target add ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo check -p pd-core -p pd-theme-model -p pd-ports ${{ matrix.crypto }} --target ${{ matrix.target }}
+
+  # Full run only: the same check on Apple and Windows runners.
+  core-cross-targets-full:
+    name: core (${{ matrix.target }})
+    if: github.event_name == 'workflow_dispatch'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
           - { target: aarch64-apple-ios, os: macos-latest, crypto: "-p pd-crypto -p pd-vault" }
           - { target: aarch64-apple-darwin, os: macos-latest, crypto: "-p pd-crypto -p pd-vault" }
           - { target: aarch64-pc-windows-msvc, os: windows-latest, crypto: "-p pd-crypto -p pd-vault" }
@@ -71,6 +105,7 @@ jobs:
   # size class, 200% text and the overlay (0.5). Runs with the runner's
   # default font (DejaVu Sans), wider than most, which stresses the layout.
   theme-gallery:
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -105,7 +140,9 @@ jobs:
           name: pocketdev-web
           path: target/web-dist
 
+  # Full run only: APK build plus the emulator run (about 15 minutes).
   android:
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -177,7 +214,9 @@ jobs:
           path: ${{ runner.temp }}/android-*
           if-no-files-found: ignore
 
+  # Full run only: Xcode build plus the iOS simulator run (macOS bills 10x).
   apple:
+    if: github.event_name == 'workflow_dispatch'
     runs-on: macos-latest
     timeout-minutes: 60
     steps:
