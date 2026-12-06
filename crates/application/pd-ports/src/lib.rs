@@ -13,6 +13,8 @@ pub mod id_generator;
 pub mod logs;
 pub mod probe;
 pub mod sink;
+pub mod storage;
+pub mod vault;
 
 pub use cancel::{CancellationToken, Outcome, with_cancellation};
 pub use clock::Clock;
@@ -21,3 +23,5 @@ pub use id_generator::{IdGenerator, IdGeneratorExt};
 pub use logs::{LogLevel, LogReader, LogRecord};
 pub use probe::{HealthProbe, ProbeCost, ProbeReport};
 pub use sink::SnapshotSink;
+pub use storage::{BoxFuture, KeyValueStore, StorageError};
+pub use vault::{VaultError, VaultInfo, VaultPort, VaultProtection};

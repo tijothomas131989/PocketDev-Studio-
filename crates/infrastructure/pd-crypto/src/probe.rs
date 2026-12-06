@@ -2,7 +2,7 @@
 
 use std::time::Instant;
 
-use pd_ports::{HealthProbe, ProbeCost, ProbeReport};
+use pd_ports::{BoxFuture, HealthProbe, ProbeCost, ProbeReport};
 
 use crate::kdf::{self, KdfParams, Salt};
 use crate::secret::SecretBytes;
@@ -18,22 +18,26 @@ impl HealthProbe for KnownAnswerProbe {
         "Cryptography self-test"
     }
 
-    fn run(&self) -> ProbeReport {
-        // Also primes the cached startup verdict used by keyed operations.
-        let startup = selftest::startup_self_test();
-        match selftest::run_known_answer_tests().and(startup) {
-            Ok(()) => ProbeReport {
-                passed: true,
-                detail: format!(
-                    "{} match their published test vectors",
-                    selftest::ALGORITHMS.join(", ")
-                ),
-            },
-            Err(f) => ProbeReport {
-                passed: false,
-                detail: format!("{f}; encryption and signing are disabled"),
-            },
-        }
+    fn run(&self) -> BoxFuture<'_, ProbeReport> {
+        Box::pin(async { known_answer_report() })
+    }
+}
+
+fn known_answer_report() -> ProbeReport {
+    // Also primes the cached startup verdict used by keyed operations.
+    let startup = selftest::startup_self_test();
+    match selftest::run_known_answer_tests().and(startup) {
+        Ok(()) => ProbeReport {
+            passed: true,
+            detail: format!(
+                "{} match their published test vectors",
+                selftest::ALGORITHMS.join(", ")
+            ),
+        },
+        Err(f) => ProbeReport {
+            passed: false,
+            detail: format!("{f}; encryption and signing are disabled"),
+        },
     }
 }
 
@@ -59,7 +63,13 @@ impl HealthProbe for KdfTimingProbe {
         ProbeCost::Heavy
     }
 
-    fn run(&self) -> ProbeReport {
+    fn run(&self) -> BoxFuture<'_, ProbeReport> {
+        Box::pin(async move { self.measure() })
+    }
+}
+
+impl KdfTimingProbe {
+    fn measure(&self) -> ProbeReport {
         let password = SecretBytes::from_slice(b"pocketdev-kdf-timing-probe");
         let salt = Salt::from_bytes([0x5a; kdf::SALT_LEN]);
         let started = Instant::now();

@@ -1,5 +1,5 @@
 # Product names are not code identifiers; ".." keeps clippy's default list.
-doc-valid-idents = ["PocketDev", "PRoot", "WebAssembly", "SQLCipher", "NativeActivity", "iPadOS", "OKLab", "OKLCH", ".."]
+doc-valid-idents = ["PocketDev", "PRoot", "WebAssembly", "SQLCipher", "SQLite", "IndexedDB", "WebCrypto", "DPAPI", "FTS5", "RustCrypto", "NativeActivity", "iPadOS", "OKLab", "OKLCH", ".."]
 # Tests may assert with panic/unwrap/expect; production code may not.
 allow-panic-in-tests = true
 allow-unwrap-in-tests = true

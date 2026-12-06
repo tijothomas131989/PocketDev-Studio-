@@ -1,0 +1,17 @@
+[package]
+name = "pd-platform-apple"
+description = "PocketDev Studio platform shim: Apple Keychain secret storage (macOS, iOS, iPadOS)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+authors.workspace = true
+
+[dependencies]
+zeroize.workspace = true
+
+[target.'cfg(target_vendor = "apple")'.dependencies]
+security-framework.workspace = true
+
+[lints]
+workspace = true

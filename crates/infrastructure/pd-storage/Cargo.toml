@@ -1,0 +1,19 @@
+[package]
+name = "pd-storage"
+description = "PocketDev Studio infrastructure: encrypted SQLite (SQLCipher, WAL) with migrations, FTS5 and sqlite-vec, behind the KeyValueStore port."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+authors.workspace = true
+
+[dependencies]
+pd-ports.workspace = true
+pd-crypto.workspace = true
+pd-platform-sqlite.workspace = true
+rusqlite.workspace = true
+zeroize.workspace = true
+pd-vault.workspace = true
+
+[lints]
+workspace = true

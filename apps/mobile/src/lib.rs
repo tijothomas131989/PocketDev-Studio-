@@ -4,6 +4,7 @@
 //!   [`android_main`].
 //! - **iOS/iPadOS:** the `pocketdev-ios` binary calls [`run`].
 
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -12,13 +13,28 @@ use pd_crypto::{KdfParams, KdfTimingProbe, KnownAnswerProbe};
 use pd_observability::ObservabilityConfig;
 use pd_ports::Clock;
 use pd_runtime_exec::{SystemClock, TokioExecutor};
+use pd_storage::StorageProbe;
 use slint::ComponentHandle as _;
 
+/// The app's private data folder on iOS/iPadOS (inside the app sandbox),
+/// and on other targets the CI checks build for.
+pub fn default_data_dir() -> PathBuf {
+    std::env::var_os("HOME")
+        .map_or_else(|| PathBuf::from("."), PathBuf::from)
+        .join("Library")
+        .join("Application Support")
+        .join("PocketDev Studio")
+}
+
 /// Wires adapters, shows the window and runs the event loop until exit.
-pub fn run() -> Result<(), Box<dyn std::error::Error>> {
+/// `data_dir` holds the encrypted database and its wrapped key.
+pub fn run(data_dir: PathBuf) -> Result<(), Box<dyn std::error::Error>> {
     let clock: Arc<dyn Clock> = Arc::new(SystemClock);
     let logs = pd_observability::init(ObservabilityConfig::default(), Arc::clone(&clock))?;
     let executor = Arc::new(TokioExecutor::new()?);
+    // Opened on first use, on a worker (the startup self-check opens it).
+    let vault = pd_vault::platform_vault(&data_dir);
+    let store = Arc::new(pd_storage::open_app_store(data_dir, vault));
 
     let (window, _controller) = pd_ui_slint::launch(|sink| {
         AppController::new(AppPorts {
@@ -33,6 +49,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                     params: KdfParams::MOBILE,
                     profile: "mobile",
                 }),
+                Arc::new(StorageProbe { store }),
             ],
         })
     })?;
@@ -49,8 +66,13 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
 fn android_main(app: slint::android::AndroidApp) {
+    // The app's internal storage (/data/data/<package>/files): private to
+    // the app and removed on uninstall.
+    // Always set on real devices; if not, storage reports the failure in
+    // Diagnostics instead of guessing a shared location.
+    let data_dir = app.internal_data_path().unwrap_or_else(default_data_dir);
     if slint::android::init(app).is_ok() {
-        if let Err(e) = run() {
+        if let Err(e) = run(data_dir) {
             // Logged through the redacting ring; logcat output arrives with
             // the Android platform crate.
             tracing::error!(target: "pd::app", "startup failed: {e}");

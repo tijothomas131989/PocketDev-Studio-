@@ -7,6 +7,7 @@
     windows_subsystem = "windows"
 )]
 
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -15,12 +16,40 @@ use pd_crypto::{KdfParams, KdfTimingProbe, KnownAnswerProbe};
 use pd_observability::ObservabilityConfig;
 use pd_ports::Clock;
 use pd_runtime_exec::{SystemClock, TokioExecutor};
+use pd_storage::StorageProbe;
 use slint::ComponentHandle as _;
+
+/// Where the database and its wrapped key live. `POCKETDEV_DATA_DIR`
+/// overrides it (tests, portable installs); otherwise the per-user,
+/// non-roaming application data folder of the OS.
+fn data_dir() -> PathBuf {
+    let env = |name: &str| {
+        std::env::var_os(name)
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+    };
+    if let Some(dir) = env("POCKETDEV_DATA_DIR") {
+        return dir;
+    }
+    let base = if cfg!(windows) {
+        env("LOCALAPPDATA")
+    } else if cfg!(target_os = "macos") {
+        env("HOME").map(|h| h.join("Library").join("Application Support"))
+    } else {
+        env("XDG_DATA_HOME").or_else(|| env("HOME").map(|h| h.join(".local").join("share")))
+    };
+    base.unwrap_or_else(|| PathBuf::from("."))
+        .join("PocketDev Studio")
+}
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let clock: Arc<dyn Clock> = Arc::new(SystemClock);
     let logs = pd_observability::init(ObservabilityConfig::default(), Arc::clone(&clock))?;
     let executor = Arc::new(TokioExecutor::new()?);
+    // Opened on first use, on a worker (the startup self-check opens it).
+    let dir = data_dir();
+    let vault = pd_vault::platform_vault(&dir);
+    let store = Arc::new(pd_storage::open_app_store(dir, vault));
 
     let (window, _controller) = pd_ui_slint::launch(|sink| {
         AppController::new(AppPorts {
@@ -34,6 +63,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     params: KdfParams::DESKTOP,
                     profile: "desktop",
                 }),
+                Arc::new(StorageProbe { store }),
             ],
         })
     })?;

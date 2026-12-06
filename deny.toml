@@ -33,6 +33,14 @@ allow = [
 ]
 confidence-threshold = 0.9
 
+# Narrow exceptions: these licences are accepted for the named crate only.
+[[licenses.exceptions]]
+# SQLCipher's amalgamation: SQLCipher (BSD-3-Clause), SQLite ("blessing",
+# public domain) and the bundled libtomcrypt (WTFPL / public domain). All
+# permissive; reviewed for milestone 0.7.
+crate = "sqlcipher-src"
+allow = ["blessing", "WTFPL"]
+
 [licenses.private]
 ignore = true # our own unpublished workspace crates
 

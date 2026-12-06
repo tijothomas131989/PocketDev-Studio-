@@ -27,8 +27,12 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             logs,
             sink,
             // Known answers only: a timed Argon2id run would block the
-            // browser's single (UI) thread. Web secrets use WebCrypto (0.7).
-            probes: vec![Arc::new(pd_crypto::KnownAnswerProbe)],
+            // browser's single (UI) thread. Storage is IndexedDB encrypted
+            // under a non-extractable WebCrypto key.
+            probes: vec![
+                Arc::new(pd_crypto::KnownAnswerProbe),
+                Arc::new(pd_platform_web::WebStorageProbe),
+            ],
         })
     })?;
     window.run()?;

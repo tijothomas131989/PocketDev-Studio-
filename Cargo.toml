@@ -8,6 +8,13 @@ members = [
     "crates/infrastructure/pd-runtime-exec",
     "crates/infrastructure/pd-observability",
     "crates/infrastructure/pd-crypto",
+    "crates/infrastructure/pd-storage",
+    "crates/infrastructure/pd-vault",
+    "crates/platform/pd-platform-sqlite",
+    "crates/platform/pd-platform-windows",
+    "crates/platform/pd-platform-apple",
+    "crates/platform/pd-platform-android",
+    "crates/platform/pd-platform-web",
     "crates/presentation/pd-ui-slint",
     "apps/desktop",
     "apps/mobile",
@@ -22,6 +29,12 @@ default-members = [
     "crates/infrastructure/pd-runtime-exec",
     "crates/infrastructure/pd-observability",
     "crates/infrastructure/pd-crypto",
+    "crates/infrastructure/pd-storage",
+    "crates/infrastructure/pd-vault",
+    "crates/platform/pd-platform-sqlite",
+    "crates/platform/pd-platform-windows",
+    "crates/platform/pd-platform-apple",
+    "crates/platform/pd-platform-android",
     "crates/presentation/pd-ui-slint",
     "apps/desktop",
 ]
@@ -42,6 +55,13 @@ pd-app = { path = "crates/application/pd-app" }
 pd-runtime-exec = { path = "crates/infrastructure/pd-runtime-exec" }
 pd-observability = { path = "crates/infrastructure/pd-observability" }
 pd-crypto = { path = "crates/infrastructure/pd-crypto" }
+pd-storage = { path = "crates/infrastructure/pd-storage" }
+pd-vault = { path = "crates/infrastructure/pd-vault" }
+pd-platform-sqlite = { path = "crates/platform/pd-platform-sqlite" }
+pd-platform-windows = { path = "crates/platform/pd-platform-windows" }
+pd-platform-apple = { path = "crates/platform/pd-platform-apple" }
+pd-platform-android = { path = "crates/platform/pd-platform-android" }
+pd-platform-web = { path = "crates/platform/pd-platform-web" }
 pd-ui-slint = { path = "crates/presentation/pd-ui-slint" }
 
 # Third-party (versions pinned here only; members use `workspace = true`).
@@ -74,6 +94,17 @@ zeroize = "1.8"
 subtle = "2.6"
 # OS randomness. Libraries never enable `wasm_js`; the web app does.
 getrandom = "0.4"
+# Encrypted storage (native): SQLCipher with OpenSSL built from source, so
+# Android, iOS and Windows need no system OpenSSL. FTS5 is enabled by the
+# bundled build. sqlite-vec is linked statically (mobile forbids loadable
+# extensions) and registered by pd-platform-sqlite.
+rusqlite = { version = "0.43", features = ["bundled-sqlcipher-vendored-openssl"] }
+sqlite-vec = "=0.1.9"
+# OS key stores (platform shims). Versions match what Slint already pulls in.
+windows-sys = "0.61"
+security-framework = "3"
+jni = "0.21"
+ndk-context = "0.1"
 # Exact pin: must equal the wasm-bindgen CLI version used by `cargo xtask web`.
 wasm-bindgen = "=0.2.130"
 

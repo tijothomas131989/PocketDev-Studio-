@@ -1,0 +1,19 @@
+[package]
+name = "pd-platform-android"
+description = "PocketDev Studio platform shim: Android Keystore key wrapping through JNI (VaultPort)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+authors.workspace = true
+
+[dependencies]
+pd-ports.workspace = true
+zeroize.workspace = true
+
+[target.'cfg(target_os = "android")'.dependencies]
+jni.workspace = true
+ndk-context.workspace = true
+
+[lints]
+workspace = true

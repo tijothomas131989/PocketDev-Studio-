@@ -176,6 +176,7 @@ impl AppController {
                         depth,
                         requested_at,
                     )
+                    .await
                 };
                 match with_cancellation(work, &shutdown).await {
                     Outcome::Completed(report) => {
@@ -202,7 +203,7 @@ mod tests {
     use std::task::{Context, Poll, Waker};
 
     use pd_core::Timestamp;
-    use pd_ports::{BoxTask, CancellationToken, LogRecord, ProbeCost, ProbeReport};
+    use pd_ports::{BoxFuture, BoxTask, CancellationToken, LogRecord, ProbeCost, ProbeReport};
 
     use super::*;
 
@@ -267,22 +268,33 @@ mod tests {
         fn cost(&self) -> ProbeCost {
             self.0
         }
-        fn run(&self) -> ProbeReport {
-            ProbeReport {
-                passed: true,
-                detail: "ok".to_owned(),
-            }
+        fn run(&self) -> BoxFuture<'_, ProbeReport> {
+            Box::pin(async {
+                ProbeReport {
+                    passed: true,
+                    detail: "ok".to_owned(),
+                }
+            })
         }
     }
 
-    struct PanickingProbe;
+    /// Panics either when asked for its future or while that future runs:
+    /// both must be contained.
+    struct PanickingProbe {
+        in_future: bool,
+    }
     impl HealthProbe for PanickingProbe {
         fn name(&self) -> &'static str {
-            "Panicking probe"
+            if self.in_future {
+                "Panicking future"
+            } else {
+                "Panicking probe"
+            }
         }
         #[allow(clippy::panic)]
-        fn run(&self) -> ProbeReport {
-            panic!("probe bug");
+        fn run(&self) -> BoxFuture<'_, ProbeReport> {
+            assert!(self.in_future, "probe bug while creating the future");
+            Box::pin(async { panic!("probe bug while running") })
         }
     }
 
@@ -412,17 +424,31 @@ mod tests {
             clock: Arc::new(FixedClock(AtomicI64::new(1_800_000_000_000))),
             logs: Arc::new(EmptyLogs),
             sink: Arc::new(RecordingSink::default()),
-            probes: vec![Arc::new(PanickingProbe)],
+            probes: vec![
+                Arc::new(PanickingProbe { in_future: false }),
+                Arc::new(PanickingProbe { in_future: true }),
+                Arc::new(FakeProbe(ProbeCost::Light)),
+            ],
         });
         controller.dispatch(AppCommand::RunStartupSelfCheck);
         executor.run_all();
         let SelfCheckState::Finished(report) = controller.snapshot().self_check else {
             panic!("a panicking probe stopped the self-check");
         };
-        let crashed = report.checks.iter().find(|c| c.name == "Panicking probe");
-        assert_eq!(
-            crashed.map(|c| (c.passed, c.detail.as_str())),
-            Some((false, "the probe crashed"))
+        for name in ["Panicking probe", "Panicking future"] {
+            let crashed = report.checks.iter().find(|c| c.name == name);
+            assert_eq!(
+                crashed.map(|c| (c.passed, c.detail.as_str())),
+                Some((false, "the probe crashed")),
+                "{name}"
+            );
+        }
+        // Probes after the crashed ones still ran.
+        assert!(
+            report
+                .checks
+                .iter()
+                .any(|c| c.name == "Light probe" && c.passed)
         );
     }
 

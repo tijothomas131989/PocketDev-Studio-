@@ -1,0 +1,21 @@
+[package]
+name = "pd-vault"
+description = "PocketDev Studio infrastructure: database key wrapping over the OS key store (VaultPort), and the wrapped-key file."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+authors.workspace = true
+
+[dependencies]
+pd-ports.workspace = true
+pd-crypto.workspace = true
+zeroize.workspace = true
+thiserror.workspace = true
+# Platform shims compile to nothing on other operating systems.
+pd-platform-windows.workspace = true
+pd-platform-apple.workspace = true
+pd-platform-android.workspace = true
+
+[lints]
+workspace = true

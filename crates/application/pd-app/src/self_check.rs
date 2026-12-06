@@ -10,12 +10,15 @@
 //! - **Health probes** supplied by the composition root (for example the
 //!   cryptography known-answer tests). Heavy probes run only in a full check.
 
+use std::future::Future;
 use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::pin::Pin;
 use std::sync::Arc;
+use std::task::{Context, Poll};
 
 use pd_core::Timestamp;
 use pd_core::redact;
-use pd_ports::{Clock, HealthProbe, LogReader, ProbeCost};
+use pd_ports::{BoxFuture, Clock, HealthProbe, LogReader, ProbeCost, ProbeReport};
 
 use crate::snapshot::{CheckResult, SelfCheckReport};
 
@@ -35,7 +38,7 @@ pub enum SelfCheckDepth {
 }
 
 /// Runs every check. Called on a worker, never on the UI thread.
-pub fn run(
+pub async fn run(
     clock: &dyn Clock,
     logs: &dyn LogReader,
     probes: &[Arc<dyn HealthProbe>],
@@ -49,12 +52,14 @@ pub fn run(
         log_pipeline(logs, started),
         system_clock(started),
     ];
-    checks.extend(
-        probes
-            .iter()
-            .filter(|p| depth == SelfCheckDepth::Full || p.cost() == ProbeCost::Light)
-            .map(|p| probe(p.as_ref())),
-    );
+    // One after another: probes may be heavy, and their order is the
+    // order shown in Diagnostics.
+    for p in probes
+        .iter()
+        .filter(|p| depth == SelfCheckDepth::Full || p.cost() == ProbeCost::Light)
+    {
+        checks.push(probe(p.as_ref()).await);
+    }
     SelfCheckReport {
         checks,
         finished_at: clock.now(),
@@ -125,18 +130,39 @@ fn system_clock(now: Timestamp) -> CheckResult {
     }
 }
 
-/// Runs one probe. A panicking probe is a failed check, not a crashed worker.
-fn probe(probe: &dyn HealthProbe) -> CheckResult {
-    match catch_unwind(AssertUnwindSafe(|| probe.run())) {
+/// Runs one probe. A panicking probe is a failed check, not a crashed worker,
+/// whether it panics while creating its future or while it runs.
+async fn probe(probe: &dyn HealthProbe) -> CheckResult {
+    let outcome = match catch_unwind(AssertUnwindSafe(|| probe.run())) {
+        Ok(future) => CatchUnwind(future).await,
+        Err(_) => Err(()),
+    };
+    match outcome {
         Ok(report) => CheckResult {
             name: probe.name(),
             passed: report.passed,
             detail: report.detail,
         },
-        Err(_) => CheckResult {
+        Err(()) => CheckResult {
             name: probe.name(),
             passed: false,
             detail: "the probe crashed".to_owned(),
         },
+    }
+}
+
+/// Polls a probe's future, turning a panic during any poll into `Err`.
+struct CatchUnwind<'a>(BoxFuture<'a, ProbeReport>);
+
+impl Future for CatchUnwind<'_> {
+    type Output = Result<ProbeReport, ()>;
+
+    fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
+        let inner = &mut self.get_mut().0;
+        match catch_unwind(AssertUnwindSafe(|| inner.as_mut().poll(cx))) {
+            Ok(Poll::Ready(report)) => Poll::Ready(Ok(report)),
+            Ok(Poll::Pending) => Poll::Pending,
+            Err(_) => Poll::Ready(Err(())),
+        }
     }
 }

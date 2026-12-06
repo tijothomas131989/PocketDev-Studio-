@@ -19,7 +19,12 @@ pub struct ProbeReport {
     pub detail: String,
 }
 
+use crate::storage::BoxFuture;
+
 /// A check run on a background worker, never on the UI thread.
+///
+/// `run` is asynchronous so that probes of asynchronous backends (IndexedDB
+/// on the web) can do real work; native probes simply finish in one poll.
 pub trait HealthProbe: Send + Sync {
     /// Short display name, for example "Cryptography self-test".
     fn name(&self) -> &'static str;
@@ -28,5 +33,5 @@ pub trait HealthProbe: Send + Sync {
         ProbeCost::Light
     }
 
-    fn run(&self) -> ProbeReport;
+    fn run(&self) -> BoxFuture<'_, ProbeReport>;
 }

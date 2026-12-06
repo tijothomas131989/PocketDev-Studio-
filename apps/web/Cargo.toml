@@ -16,6 +16,7 @@ pd-ports.workspace = true
 pd-observability.workspace = true
 pd-runtime-exec.workspace = true
 pd-crypto.workspace = true
+pd-platform-web.workspace = true
 pd-ui-slint.workspace = true
 tracing.workspace = true
 slint.workspace = true

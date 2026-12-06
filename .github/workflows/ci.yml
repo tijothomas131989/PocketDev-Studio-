@@ -43,7 +43,8 @@ jobs:
       - uses: actions/checkout@v5
       - uses: EmbarkStudios/cargo-deny-action@v2
 
-  # The pure core and the crypto crate must build for every target platform.
+  # The pure core, the crypto crate and the vaults (Keystore JNI, Keychain,
+  # DPAPI: pure Rust, so no SDK is needed to check them) build everywhere.
   # armv7 is the 32-bit check (usize is 32 bits there and on wasm32). The web
   # job covers pd-crypto on wasm32, where getrandom needs the app's `wasm_js`.
   core-cross-targets:
@@ -52,12 +53,12 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { target: aarch64-linux-android, os: ubuntu-latest, crypto: "-p pd-crypto" }
-          - { target: armv7-linux-androideabi, os: ubuntu-latest, crypto: "-p pd-crypto" }
-          - { target: wasm32-unknown-unknown, os: ubuntu-latest }
-          - { target: aarch64-apple-ios, os: macos-latest, crypto: "-p pd-crypto" }
-          - { target: aarch64-apple-darwin, os: macos-latest, crypto: "-p pd-crypto" }
-          - { target: aarch64-pc-windows-msvc, os: windows-latest, crypto: "-p pd-crypto" }
+          - { target: aarch64-linux-android, os: ubuntu-latest, crypto: "-p pd-crypto -p pd-vault" }
+          - { target: armv7-linux-androideabi, os: ubuntu-latest, crypto: "-p pd-crypto -p pd-vault" }
+          - { target: wasm32-unknown-unknown, os: ubuntu-latest, crypto: "-p pd-platform-web" }
+          - { target: aarch64-apple-ios, os: macos-latest, crypto: "-p pd-crypto -p pd-vault" }
+          - { target: aarch64-apple-darwin, os: macos-latest, crypto: "-p pd-crypto -p pd-vault" }
+          - { target: aarch64-pc-windows-msvc, os: windows-latest, crypto: "-p pd-crypto -p pd-vault" }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     steps:
