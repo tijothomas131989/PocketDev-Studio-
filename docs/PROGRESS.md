@@ -379,9 +379,108 @@ Android, iOS, macOS and Windows on ARM.
   A typical low-end phone is roughly 5–10× slower per core than this container, so an estimated
   85–170 ms for the mobile profile (not measured); the probe fails above 2 s.
 
-## Next: 0.7: `pd-vault` and encrypted storage
-`VaultPort` key wrapping per platform (Android Keystore, Apple Keychain, Windows DPAPI,
-WebCrypto non-extractable keys), an SQLCipher WAL database with migrations, `sqlite-vec` and
-FTS5 compiled in, and a web storage adapter. Gate: the database opens on all targets, the file is
-unreadable without the key (test), the integrity check passes, and vector and FTS smoke queries
-pass.
+## 0.7: Vault and encrypted storage (complete except the iOS run, which is waiting on CI)
+
+**Built** (ADR 0007)
+- `pd-ports`: `VaultPort` (`wrap`, `unwrap`, `info`) and an async `KeyValueStore`.
+  `HealthProbe::run` now returns a future, and `pd-app` reports a probe that panics, whether
+  while creating its future or while running it, as failed.
+- `pd-storage`: `EncryptedDb` on SQLCipher 4.20.0 (SQLite 3.54.1, OpenSSL built from source)
+  with FTS5, and `sqlite-vec` 0.1.9 compiled in.
+  - Opening checks the cipher, then the key. A wrong key reports "does not match"; the file is
+    never recreated.
+  - WAL, `synchronous = FULL`, foreign keys on.
+  - Migrations through `user_version`; a file with a newer schema is refused.
+  - `status()` runs `cipher_integrity_check`, `quick_check`, and FTS5 and vec0 smoke queries.
+  - `LazyStore` opens the database on first use, off the UI thread. The "Encrypted storage"
+    probe reports all of the above.
+- `pd-vault`:
+  - the wrapped key file (`pocketdev.key`, versioned, names its backend), written atomically
+    and unwrapped again before use;
+  - never creates a new key when data exists;
+  - data folder 0700.
+- Vault per platform:
+
+  | Platform | Vault | Crate |
+  |---|---|---|
+  | Android | non-exportable Keystore AES-GCM key (JNI) | `pd-platform-android` |
+  | iOS, macOS | Keychain KEK (not synced) + AES-GCM | `pd-platform-apple` |
+  | Windows | DPAPI | `pd-platform-windows` |
+  | Linux | KEK file (0600) | `pd-vault` |
+
+- `pd-platform-sqlite`: registers `sqlite-vec` as a static auto-extension. It is the stack's
+  only new `unsafe` block, with the real C signature and a written safety argument.
+- Web (`pd-platform-web`): IndexedDB records sealed with AES-256-GCM under a non-extractable
+  WebCrypto key; namespace and key are authenticated; a write counts only once its
+  transaction commits. The web probe does a real put, raw-record inspection, get and delete.
+- Android logs now go to logcat (tag `PocketDev`), with one line per self-check result.
+- CI:
+  - the Android job boots an x86_64 API 34 emulator and runs the app twice
+    (`platforms/android/ci-smoke.sh`);
+  - the Apple job now builds the simulator app ad-hoc signed and runs it twice on a simulator
+    (`platforms/ios/ci-smoke.sh`).
+
+**Evidence (local)**
+- `cargo xtask ci`: all gates pass. 137 tests, 19 crates, `cargo deny` clean, layers OK.
+- Gate tests (`pd-storage/tests/encrypted_db.rs`, real files):
+  - **Unreadable without the key:** no plaintext marker and no namespace in the database or
+    WAL file, and no SQLite header. Plain SQLite gets `NotADatabase`; a wrong key gets
+    "does not match"; the right key still reads the value.
+  - **Integrity:** passes on a clean file. A byte flipped inside page 2 is caught
+    (SQLCipher: "hmac check failed for pgno=2").
+  - **Status:** WAL, schema 1, FTS5 match and vec0 nearest-neighbour queries pass, and leave
+    no tables behind.
+  - **Newer schema:** refused, not downgraded.
+  - **Full stack:** across a restart the value comes back. With the key file deleted, the
+    store reports "missing" instead of making a new database.
+- Vault tests: purpose binding, tampering, a foreign KEK and truncated files are all
+  rejected, and the KEK file is 0600.
+- Desktop (Linux, Xvfb, release), two launches on the same data folder:
+  - "Encrypted storage: PASS: SQLCipher 4.20.0 (openssl), WAL, schema 1, integrity OK,
+    FTS5 + vector search OK; key: Software key file (key file protected by file permissions
+    only)";
+  - screenshots `m0.7-desktop-storage-first-run.png`, `m0.7-desktop-storage-restart.png`.
+- Web (Chromium, real wasm build):
+  - The data key is an AES-GCM 256 `CryptoKey`, `extractable: false`. `exportKey` is refused
+    (`InvalidAccessError`), and the same key survives a reload.
+  - The probe passes: "IndexedDB, AES-256-GCM (WebCrypto, non-extractable key): encrypted
+    write, read and delete OK" (`m0.7-web-storage-health.png`).
+
+**CI**
+- Commit 11539c7: all 14 jobs green.
+  - Windows: `dpapi::tests::round_trip_and_purpose_binding`.
+  - macOS: `keychain::tests::create_reload_and_delete`.
+  - The storage gate tests pass on Linux, Windows and macOS.
+- Commit ebd79ce: all 14 jobs green, including the **Android emulator** run. Both launches log:
+  - "Cryptography self-test: PASS";
+  - "Encrypted storage: PASS (SQLCipher 4.20.0 (openssl), WAL, schema 1, integrity OK,
+    FTS5 + vector search OK; key: Android Keystore (key held by the OS key store))".
+
+  The second launch reopened the existing database. In the app's private folder,
+  `pocketdev.db`, its WAL files and the 84-byte `pocketdev.key` are all `-rw-------`.
+- Commit 0d8b20c (iOS simulator run): **not run**. GitHub did not start any job: "recent
+  account payments have failed or your spending limit needs to be increased".
+
+**Bugs found and fixed**
+- `sqlite-vec` was registered after the connection opened (auto-extensions only reach later
+  connections). Registration now happens before every open.
+- The Keychain create closure could have stored an empty secret if key generation failed. The
+  key is now generated before the Keychain is touched.
+- The data folder was 0755 and the database files 0644. The folder is now 0700, and a test
+  checks it.
+- The Android emulator could not boot: the runner had 4.4 GB free and the emulator needs
+  7.4 GB. The job now frees disk first.
+- `cargo deny` rejected `sqlcipher-src`'s licences ("blessing", WTFPL). An exception now
+  covers that crate only.
+
+**Still open**
+- iOS: the app has not yet run on a simulator or device. The Keychain code is tested on
+  macOS. To run the check, fix GitHub Actions billing and re-run CI for commit 0d8b20c.
+- Physical devices: not tested yet. Hardware backing (StrongBox, Secure Enclave) is not
+  claimed.
+- Settings are not stored yet; that is 0.8.
+
+## Next: 0.8: Settings persistence and Stage 0 sign-off
+Theme family and mode persisted through use case → port → database, and restored on a cold
+start. Gate: every item of the roadmap's "Every-Build Checklist" that applies to Stage 0
+passes, with recorded evidence.
