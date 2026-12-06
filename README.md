@@ -5,7 +5,7 @@
 A cross-platform, AI-assisted development workstation built with a **Rust core** and
 **Slint UI**. It has no garbage collector. Targets: Android, iOS/iPadOS, Windows, macOS and Web.
 
-> Status: **Foundation milestone 0.5** (adaptive layout: size classes, bottom bar / rail / drawer, text up to 200%). See `docs/PROGRESS.md` for evidence.
+> Status: **Foundation milestone 0.8** (encrypted settings, incident history, sanitised health reports). Stage 0 sign-off waits on the full CI run and device checks; see `docs/PROGRESS.md`.
 > See `docs/FOUNDATION_PLAN.md` for the full plan.
 > `docs/PROJECT_SAFETY_PLAN.md`: backups, milestone tags, and the two-tier CI that keeps us inside the Actions budget.
 
