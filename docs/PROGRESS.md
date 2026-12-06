@@ -368,6 +368,11 @@ tests), Android, the iOS simulator build, web, and the gallery job, which now al
   spare width). The status column is now fixed, and the card is titled "Self-check" because it
   also shows on-request results.
 
+**CI (commit c1b61e2)**: all 14 jobs green. This includes the Linux, Windows and macOS gates
+(which run the KATs and the no-leak test), `cargo-deny`, Android, iOS, web (wasm with
+`getrandom`'s `wasm_js` backend), and `pd-crypto` cross-checks on aarch64 and 32-bit armv7
+Android, iOS, macOS and Windows on ARM.
+
 **Still open**
 - Argon2 timing on a low-end phone (the gate) needs a physical device; this environment has
   no Android emulator. On the phone: Health › Run self-check again › "Key derivation speed".
