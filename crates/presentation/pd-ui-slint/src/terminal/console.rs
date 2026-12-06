@@ -94,6 +94,11 @@ impl Inbox {
 impl PtyOutput for Inbox {
     fn output(&self, bytes: Vec<u8>) {
         let mut s = self.lock();
+        // On the web, output arrives on the UI thread itself: waiting there
+        // would stop the page. A browser cannot pause a WebSocket either, so
+        // the gateway's message cap is the bound there (flow control is
+        // Stage 2's).
+        #[cfg(not(target_arch = "wasm32"))]
         while s.bytes >= MAX_QUEUED && !s.closed {
             s = self.space.wait(s).unwrap_or_else(PoisonError::into_inner);
         }
@@ -229,12 +234,14 @@ impl Console {
             inbox.close();
         }
         self.session = None;
+        // No code: killed by a signal, or (on the web) the gateway's
+        // connection closed.
         let how = code.map_or_else(
-            || "was stopped".to_owned(),
-            |c| format!("ended with code {c}"),
+            || "The session ended".to_owned(),
+            |c| format!("The program ended with code {c}"),
         );
         self.terminal.feed(&dim_line(&format!(
-            "[The program {how}. Press Enter to start a new shell.]"
+            "[{how}. Press Enter to start a new shell.]"
         )));
         self.status = Status::Ended(code);
     }

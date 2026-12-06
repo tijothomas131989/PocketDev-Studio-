@@ -669,10 +669,10 @@ Plan (each step: build, tests, CI, a record here):
 | Step | What | Status |
 |---|---|---|
 | 1.1 | Terminal model: `pd-terminal` (domain) | **Done** (CI run 47681495667 green) |
-| 1.2 | Renderer C in `pd-ui-slint`: `TerminalSurface`, theme palette, scale factor, cursor, selection, faster blending, frame-time probe | **Done** (full CI run 47683484959 green) |
+| 1.2 | Renderer C in `pd-ui-slint`: `TerminalSurface`, theme palette, scale factor, cursor, selection, faster blending, frame-time probe | **Done** (full CI run 47683484959: every job green; the gallery job was cancelled by the 1.3 push and runs again in 1.3's run) |
 | 1.3 | Local sessions: `pd-pty` (infrastructure) and a terminal screen on desktop; Android `/system/bin/sh` | **Done** (CI pending) |
-| 1.4 | Web: bind the terminal to the remote session (gateway protocol from S1.3) | Next |
-| 1.5 | Input on every platform: keyboard, touch selection, paste, extra-keys row on phones | — |
+| 1.4 | Web: bind the terminal to the remote session (gateway protocol from S1.3) | **Done** (CI pending) |
+| 1.5 | Input on every platform: keyboard, touch selection, paste, extra-keys row on phones | Next |
 
 ### 1.1 Terminal model (2026-12-06)
 `crates/domain/pd-terminal`, decided in ADR 0010.
@@ -777,7 +777,7 @@ Plan (each step: build, tests, CI, a record here):
   - Pressing and dragging selects; a double click selects a word.
   - Focus changes are reported to programs that ask for them.
 - **Apps:** the desktop app attaches the local shell. Android attaches `/system/bin/sh` with
-  `HOME` in the app's data directory. The web and iOS keep the demo transcript until 1.4.
+  `HOME` in the app's data directory. iOS keeps the demo transcript (no local programs there); the web connects in 1.4.
 - **Checks:**
   - `pd-pty`: 6 tests against real programs (a shell evaluates input; the program sees
     `TERM` and the size; exit codes; dropping a session ends the program; a missing program
@@ -803,4 +803,55 @@ Plan (each step: build, tests, CI, a record here):
 - **Still to do** (1.5): mouse reporting to programs, touch selection, the extra-keys row.
 
 **Local gate:** `cargo xtask ci` passes (25 crates).
+
+### 1.4 Web terminal through the gateway (2026-12-06)
+Browsers cannot start programs, so the web app's terminal is a shell on a machine the user
+controls, reached through the S1.3 gateway.
+- **Adapter** (`pd_platform_web::gateway`):
+  - `GatewayPty` implements the same `PtyLauncher` port as `pd-pty`. The console, renderer
+    and input code are shared unchanged with desktop and Android.
+  - Sessions follow the S1.3 protocol:
+    - auth first;
+    - then the size, and again on every resize;
+    - terminal bytes in binary frames.
+  - Keys typed while the socket is still connecting are queued (at most 64 KiB) and sent
+    after auth.
+  - Browser objects are not `Send`, so sessions hold an id into a per-thread table, with
+    no `unsafe`.
+- **Settings and the token:**
+  - The page is opened as `…/#token=<token>&gw=wss://host:port`. A fragment is never sent
+    with HTTP requests.
+  - The app removes the fragment from the address bar and history as soon as it is read.
+  - The token must be letters, digits or `-_.~` (at most 256), so it cannot change the JSON
+    auth message.
+  - A gateway that is not `ws://` or `wss://` is refused, not silently replaced by the
+    default.
+  - The token never appears in `Debug` output.
+  - Without a fragment, the workspace keeps the demo transcript.
+- **On the web the inbox does not wait.** Output arrives on the browser's only thread, so
+  waiting would freeze the page, and a browser cannot pause a WebSocket. The gateway's
+  1 MiB message cap is the bound for now; real flow control is part of Stage 2's gateway
+  work.
+- **Exit:** when the gateway closes the socket, the terminal says "The session ended", and
+  Enter reconnects. The reason (`shell exited`, `authentication required (1008)`) goes to
+  the browser console. The message for programs ending without a code was "The program
+  was stopped", which was wrong for a normal exit over the gateway.
+- **Checks:**
+  - 4 unit tests: the fragment, refused tokens and gateways, the token hidden from `Debug`,
+    and the resize message.
+  - `apps/web/scripts/terminal-e2e.sh`: the built web app in headless Chromium, its
+    terminal connected through the gateway to a real `bash`. Five checks pass:
+    - the token is gone from the address bar;
+    - output appears, and the shell sees the pane's size (`tput`: 38×26);
+    - `exit` ends the session and Enter opens a second one;
+    - no page errors;
+    - a wrong token is refused (`authentication required`).
+  - Screenshot: `docs/evidence/stage1.4-web-terminal.png`.
+  - The e2e is now a step of the CI `web` job, with its log uploaded.
+- **Known gaps:**
+  - The gateway is still the S1.3 spike: loopback, no TLS, a single token. Stage 2 makes a
+    real one.
+  - The terminal shows why a session ended only in the console.
+
+**Local gate:** `cargo xtask ci` passes.
 

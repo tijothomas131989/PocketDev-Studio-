@@ -145,6 +145,15 @@ jobs:
         with:
           name: pocketdev-web
           path: target/web-dist
+      # Stage 1.4: the built app in headless Chromium, its terminal driving a
+      # real bash through the gateway.
+      - run: npm install -g playwright@1.63.0 && playwright install --with-deps chromium
+      - run: apps/web/scripts/terminal-e2e.sh target/web-terminal-e2e
+      - if: always()
+        uses: actions/upload-artifact@v5
+        with:
+          name: web-terminal-e2e
+          path: target/web-terminal-e2e
 
   # Full run only: APK build plus the emulator run (about 15 minutes).
   android:

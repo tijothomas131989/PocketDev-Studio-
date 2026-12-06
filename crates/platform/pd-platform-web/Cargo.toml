@@ -1,6 +1,6 @@
 [package]
 name = "pd-platform-web"
-description = "PocketDev Studio platform shim: encrypted key-value storage in the browser (IndexedDB + WebCrypto non-extractable AES-GCM key)."
+description = "PocketDev Studio platform shim: encrypted key-value storage in the browser (IndexedDB + WebCrypto non-extractable AES-GCM key) and the gateway terminal."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -40,6 +40,13 @@ web-sys = { workspace = true, features = [
     "Window",
     "Navigator",
     "Clipboard",
+    "WebSocket",
+    "BinaryType",
+    "MessageEvent",
+    "CloseEvent",
+    "Location",
+    "History",
+    "console",
 ] }
 
 [lints]

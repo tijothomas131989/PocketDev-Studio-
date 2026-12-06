@@ -43,6 +43,12 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             ],
         })
     })?;
+    // The terminal is a shell on the user's own machine, through the
+    // gateway named in the page's `#token=…&gw=…` fragment. Without one the
+    // workspace keeps its demo transcript.
+    if let Some(gateway) = pd_platform_web::gateway::take_from_location() {
+        pd_ui_slint::attach_terminal(Arc::new(pd_platform_web::GatewayPty::new(gateway)));
+    }
     window.run()?;
     Ok(())
 }
