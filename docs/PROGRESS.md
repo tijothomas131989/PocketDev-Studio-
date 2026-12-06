@@ -379,7 +379,7 @@ Android, iOS, macOS and Windows on ARM.
   A typical low-end phone is roughly 5–10× slower per core than this container, so an estimated
   85–170 ms for the mobile profile (not measured); the probe fails above 2 s.
 
-## 0.7: Vault and encrypted storage (complete except the iOS run, which is waiting on CI)
+## 0.7: Vault and encrypted storage (complete; iOS verified on the simulator in run 47671922587)
 
 **Built** (ADR 0007)
 - `pd-ports`: `VaultPort` (`wrap`, `unwrap`, `info`) and an async `KeyValueStore`.
@@ -458,8 +458,8 @@ Android, iOS, macOS and Windows on ARM.
 
   The second launch reopened the existing database. In the app's private folder,
   `pocketdev.db`, its WAL files and the 84-byte `pocketdev.key` are all `-rw-------`.
-- Commit 0d8b20c (iOS simulator run): **not run**. GitHub did not start any job: "recent
-  account payments have failed or your spending limit needs to be increased".
+- Commit 0d8b20c (iOS simulator run): **not run** at the time (GitHub billing). It ran later,
+  with the 0.8 code: see "CI: the first full run after billing" in the 0.8 section.
 
 **Bugs found and fixed**
 - `sqlite-vec` was registered after the connection opened (auto-extensions only reach later
@@ -474,8 +474,7 @@ Android, iOS, macOS and Windows on ARM.
   covers that crate only.
 
 **Still open**
-- iOS: the app has not yet run on a simulator or device. The Keychain code is tested on
-  macOS. To run the check, fix GitHub Actions billing and re-run CI for commit 0d8b20c.
+- iOS: verified on the simulator (run 47671922587, with the 0.8 code). Not yet on a device.
 - Physical devices: not tested yet. Hardware backing (StrongBox, Secure Enclave) is not
   claimed.
 - Settings are not stored yet; that is 0.8.
@@ -564,15 +563,40 @@ Android, iOS, macOS and Windows on ARM.
   is now on the status column.
 - **The Home screen still said "milestone 0.6".**
 
-**CI (commit 181c52f): not run.** GitHub started no job: "recent account payments have failed
-or your spending limit needs to be increased". Commit 0d8b20c (the iOS simulator run) is also
-waiting.
+**CI (commit 181c52f): not run** at first (GitHub billing).
+
+### CI: the first full run after billing (2026-12-06)
+The repository was made public, so GitHub-hosted runners are free. Full runs (Tier 2, started
+by hand):
+
+| Run | Commit | Result |
+|---|---|---|
+| 47668580297 | 5ea8e98 | 14 of 15 jobs passed: the Windows and macOS gates, Android emulator, all cross-targets, the theme gallery, web and supply chain. **`apple` failed**: the app's output never reached the log, so the cause was invisible. |
+| 47669969509 | 8bf87e6 | Same 14 passed. The smoke script now writes the app's output to files, and the diagnostics showed the real failure: the app started and rendered, but the **Keychain refused it: errSecMissingEntitlement (-34018)**. Storage reported "Encrypted storage: FAIL … settings will not be saved" and did not fall back to plaintext. |
+| **47671922587** | **0ed85c0** | **All 15 jobs passed.** |
+
+**The iOS fix (0ed85c0).** Xcode embeds simulated entitlements (an application identifier and a
+Keychain access group) when it links a simulator app. Cargo links our executable, so nothing
+added them. `apps/mobile/build.rs` now embeds `platforms/ios/Simulator.entitlements` in
+simulator builds only. Device builds get their entitlements from real code signing and are
+unchanged.
+
+**iOS simulator result (iPhone 16e), both launches:**
+- "Cryptography self-test: PASS";
+- "Encrypted storage: PASS (SQLCipher 4.20.0 (openssl), WAL, schema 1, integrity OK, FTS5 +
+  vector search OK; key: Apple Keychain (key held by the OS key store))";
+- "self-check passed".
+
+Launch 2 reopened the existing database with the Keychain-held key. The data container holds
+`pocketdev.db`, its WAL files and the 81-byte `pocketdev.key`. Both launches log "settings
+restored (first run: defaults)": nothing changes the theme in this test, so nothing was saved.
+Restoring a saved choice is verified on desktop, web and the Android emulator.
 
 ### Stage 0 sign-off: the roadmap's Every-Build Checklist
 
 | Checklist item | Stage 0 status | Evidence |
 |---|---|---|
-| Build, clippy (`-D warnings`), tests, Slint compilation across targets | **Linux, web and cross-checks pass locally; full matrix waits on CI.** The last green matrix was ebd79ce (0.7, 14 jobs, including the Android emulator); 0.8 has not run (billing). | `cargo xtask ci` (161 tests); wasm clippy |
+| Build, clippy (`-D warnings`), tests, Slint compilation across targets | **Pass.** The full 15-job matrix is green on 0ed85c0: the Linux, Windows and macOS gates, all cross-targets, the Android emulator and the iOS simulator. | run 47671922587; `cargo xtask ci` (161 tests); wasm clippy |
 | Adaptive UI, centre alignment: phone, tablet multi-pane, desktop, TV focus, 200% text, one title, no stuck overlays | **Pass in the headless test and on desktop and web.** Not yet on a physical phone, tablet or TV. Arrow keys move between destinations (D-pad); Tab and Return traverse and activate controls inside screens. D-pad traversal inside screens on a real TV is not tested. | `adaptive_layout` test; 0.5 evidence; 0.8 keyboard run |
 | 20-appearance theme audit | **Pass.** WCAG, ΔE and dark-hue tests for all 20; the gallery reviewed by eye again in 0.8; `check-colors` finds no hard-coded colours. | `theme_engine` test; `m0.8-theme-gallery-20-appearances.png` |
 | Diagnostics and truthfulness: worker threads, no UI freeze, current health separate from incident history, sanitised `.txt`/`.json` copy and export | **Pass** on desktop and web. Phones export to the app's private folder; "Copy report" is the way out until a share sheet exists. | controller and end-to-end tests; 0.3 executor timing; 0.8 desktop and web runs |
@@ -580,8 +604,7 @@ waiting.
 | Honest verification | **Pass.** Every claim above has a test, log or screenshot; what is not verified is listed below. | this log |
 
 **Stage 0 is not signed off yet.** Still needed:
-1. Fix GitHub Actions billing, then get a green matrix on 181c52f, including the iOS
-   simulator run (first iOS runtime proof).
+1. ~~A green full matrix including the iOS simulator~~: done (run 47671922587).
 2. Physical devices (FOUNDATION_PLAN: needs your hardware):
    - an Android phone: Argon2 timing, Keystore, a cold-start restore after changing the theme;
    - an iPhone or iPad;
@@ -601,10 +624,13 @@ records the plan:
 - milestone tags `m0.1`–`m0.8` are planned as restore points. The cloud session cannot
   push tags (refused, HTTP 403); the plan lists the commands.
 
+Update: the repository is now **public**, so Actions minutes are free. The first full run
+then passed in all 15 jobs (run 47671922587, after two iOS fixes).
+
 Still needed from you: a mirror clone on your own computer, pushing the tags, and protecting
 `main`.
 
 ## Next: Stage 0 sign-off, then spike S1
-Once CI and the device checks above pass, Stage 0 is signed off. Next is the S1 spikes from
+Once the device checks above pass (CI is green), Stage 0 is signed off. Next is the S1 spikes from
 FOUNDATION_PLAN Part 4: terminal renderer performance, Android W^X `libproot.so` exec, iOS
 Slint on device, and the web WS gateway shell.
