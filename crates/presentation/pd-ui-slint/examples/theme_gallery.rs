@@ -3,6 +3,9 @@
 //!
 //! Run through `cargo xtask theme-gallery [OUT_DIR]`. Writes one PNG per
 //! appearance plus `contact-sheet.png` (Light row-pair on top, Dark below).
+//! Each image shows three Compact screens side by side: Home (cards A/B,
+//! primary button, text field, status pills, bottom navigation), Workspace
+//! (code and terminal surfaces) and Themes (swatches and switches).
 #![allow(clippy::print_stdout)] // command-line tool output
 
 #[path = "../tests/support/mod.rs"]
@@ -13,15 +16,19 @@ use std::io::BufWriter;
 use std::path::{Path, PathBuf};
 
 use pd_app::AppCommand;
+use pd_core::Route;
 use pd_theme_model::{Appearance, ThemeFamily, ThemeMode};
 use pd_ui_slint::launch;
 use slint::ComponentHandle as _;
 use support::{Frame, Screen};
 
-const W: u32 = 440;
-const H: u32 = 1440;
-/// Contact-sheet thumbnails are W/2 × H/2.
-const SCALE: usize = 2;
+/// One screen; three screens make one gallery image.
+const SCREEN_W: u32 = 440;
+const W: u32 = 3 * SCREEN_W;
+const H: u32 = 960;
+const SCREENS: [Route; 3] = [Route::Home, Route::Workspace, Route::Appearance];
+/// Contact-sheet thumbnails are W/3 × H/3.
+const SCALE: usize = 3;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let out = std::env::args_os()
@@ -44,7 +51,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         controller.dispatch(AppCommand::SetThemeFamily(appearance.family));
         controller.dispatch(AppCommand::SetThemeMode(appearance.mode));
         screen.pump();
-        let frame = screen.render(W, H);
+        let frame = triptych(&screen, &controller);
         let name = format!(
             "{}-{}.png",
             appearance.family.slug(),
@@ -70,6 +77,27 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("contact sheet: {}", sheet_path.display());
     app.hide()?;
     Ok(())
+}
+
+/// Renders the three screens and places them side by side.
+fn triptych(screen: &Screen, controller: &pd_app::AppController) -> Frame {
+    let mut pixels = vec![slint::Rgb8Pixel::default(); (W * H) as usize];
+    for (i, route) in SCREENS.into_iter().enumerate() {
+        controller.dispatch(AppCommand::Navigate(route));
+        screen.pump();
+        screen.render(SCREEN_W, H); // lay out the new screen first
+        let part = screen.render(SCREEN_W, H);
+        for y in 0..H as usize {
+            let src = &part.pixels[y * SCREEN_W as usize..(y + 1) * SCREEN_W as usize];
+            let at = y * W as usize + i * SCREEN_W as usize;
+            pixels[at..at + SCREEN_W as usize].copy_from_slice(src);
+        }
+    }
+    Frame {
+        width: W as usize,
+        height: H as usize,
+        pixels,
+    }
 }
 
 /// Light families 1–10 (two rows), then Dark families 1–10.

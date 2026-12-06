@@ -43,3 +43,44 @@ export global PdMetrics {
     out property <length> radius-control: 12px;
     out property <length> gap: 12px;
 }
+
+// Type scale. `platform-body` is the platform's default font size (`1rem`):
+// Slint fills it from Android `fontScale`, iOS Dynamic Type, the Windows
+// message font and the Linux desktop text-scaling setting, and updates it
+// live. The window copies it here. It is clamped between the 14px design body
+// size (where a platform reports nothing, Slint falls back to 12px) and 2× it
+// (Constitution §5.2: font scaling up to 200% without clipping).
+export global PdType {
+    in property <length> platform-body: 14px;
+    out property <length> body: clamp(platform-body, 14px, 28px);
+    out property <float> scale: body / 14px;
+    out property <length> caption: body * 0.86;
+    out property <length> label: body * 0.86;
+    // Headings grow by the same pixels as body text, not the same ratio
+    // (like Android 14's non-linear font scaling): at 200% body is 28px and
+    // the title 34px, so large text stays readable without giant titles.
+    out property <length> section: 16px + (body - 14px);
+    out property <length> heading: 18px + (body - 14px);
+    out property <length> title: 20px + (body - 14px);
+}
+
+// Window width classes (Constitution §5.2). The window classifies its own
+// width and copies the result here so any screen can adapt. Breakpoints are
+// checked against `pd_core::WindowSizeClass::from_width` by a test.
+export enum WindowSizeClass { compact, medium, expanded, large, extra-large }
+
+export global PdLayout {
+    in property <WindowSizeClass> size-class: WindowSizeClass.compact;
+    // Workspace panes side by side: 1, 2 (Expanded, Large) or 3 (Extra large).
+    out property <int> panes: size-class == WindowSizeClass.extra-large ? 3
+        : size-class == WindowSizeClass.expanded || size-class == WindowSizeClass.large ? 2 : 1;
+    out property <string> class-name: size-class == WindowSizeClass.compact ? "Compact"
+        : size-class == WindowSizeClass.medium ? "Medium"
+        : size-class == WindowSizeClass.expanded ? "Expanded"
+        : size-class == WindowSizeClass.large ? "Large" : "Extra large";
+    out property <bool> uses-bottom-bar: size-class == WindowSizeClass.compact;
+    out property <bool> uses-rail: size-class == WindowSizeClass.medium;
+    out property <bool> uses-drawer: !uses-bottom-bar && !uses-rail;
+    // Page padding grows with the window; content never exceeds a readable width.
+    out property <length> page-padding: size-class == WindowSizeClass.compact ? 12px : 24px;
+}

@@ -1,0 +1,21 @@
+// Scrolling page scaffold: content is centred, never wider than a readable
+// column, and exactly as wide as the visible area (text wraps instead of the
+// page growing a horizontal scroll bar).
+
+import { ScrollView } from "std-widgets.slint";
+import { PdLayout, PdMetrics, PdType } from "../theme/tokens.slint";
+
+export component Page inherits ScrollView {
+    in property <length> max-content-width: 640px;
+    HorizontalLayout {
+        width: root.visible-width;
+        alignment: center;
+        padding: PdLayout.page-padding;
+        VerticalLayout {
+            alignment: start;
+            spacing: PdMetrics.gap;
+            max-width: root.max-content-width;
+            @children
+        }
+    }
+}

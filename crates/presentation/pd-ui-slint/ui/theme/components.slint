@@ -1,7 +1,7 @@
 // Themed building blocks. Screens compose these instead of styling raw
 // elements, so every colour, radius and animation comes from one place.
 
-import { PocketDevTheme, PdBrush, PdMetrics, PdMotion } from "tokens.slint";
+import { PocketDevTheme, PdBrush, PdLayout, PdMetrics, PdMotion, PdType } from "tokens.slint";
 import { Palette } from "std-widgets.slint";
 
 // Keeps std-widgets (scroll bars, text selection) in the same light/dark
@@ -18,32 +18,122 @@ export component ColorSchemeSync {
     }
 }
 
-// The single owner of the page title (Single Page Title Rule), centred.
-export component TopBar inherits Rectangle {
+// Line icons on a 24×24 grid, drawn with the theme's icon colour. Shapes are
+// presentation, so they live here rather than in Rust.
+export enum PdIconName { home, workspace, themes, health, about, menu, more, close, sun, moon, play }
+
+export component PdIcon inherits Path {
+    in property <PdIconName> name;
+    in property <color> tint: PocketDevTheme.icon;
+    width: 24px;
+    height: 24px;
+    viewbox-width: 24;
+    viewbox-height: 24;
+    stroke: root.tint;
+    stroke-width: 2px;
+    commands: root.name == PdIconName.home ? "M 3 11 L 12 3.5 L 21 11 M 5.5 9 L 5.5 20.5 L 18.5 20.5 L 18.5 9 M 10 20.5 L 10 14.5 L 14 14.5 L 14 20.5"
+        : root.name == PdIconName.workspace ? "M 8 6.5 L 2.5 12 L 8 17.5 M 16 6.5 L 21.5 12 L 16 17.5 M 13.5 4.5 L 10.5 19.5"
+        : root.name == PdIconName.themes ? "M 12 3 A 9 9 0 1 0 12 21 A 9 9 0 1 0 12 3 Z M 12 3 L 12 21 M 12 7.5 L 18.5 7.5 M 12 12 L 21 12 M 12 16.5 L 18.5 16.5"
+        : root.name == PdIconName.health ? "M 2 12.5 L 6.5 12.5 L 9.5 5 L 14.5 19 L 17.5 12.5 L 22 12.5"
+        : root.name == PdIconName.about ? "M 12 3 A 9 9 0 1 0 12 21 A 9 9 0 1 0 12 3 Z M 12 10.5 L 12 17 M 12 6.5 L 12 8"
+        : root.name == PdIconName.menu ? "M 3.5 6 L 20.5 6 M 3.5 12 L 20.5 12 M 3.5 18 L 20.5 18"
+        : root.name == PdIconName.more ? "M 12 4 L 12 6 M 12 11 L 12 13 M 12 18 L 12 20"
+        : root.name == PdIconName.close ? "M 6 6 L 18 18 M 18 6 L 6 18"
+        : root.name == PdIconName.sun ? "M 12 8 A 4 4 0 1 0 12 16 A 4 4 0 1 0 12 8 Z M 12 2 L 12 4.5 M 12 19.5 L 12 22 M 2 12 L 4.5 12 M 19.5 12 L 22 12 M 4.9 4.9 L 6.7 6.7 M 17.3 17.3 L 19.1 19.1 M 4.9 19.1 L 6.7 17.3 M 17.3 6.7 L 19.1 4.9"
+        : root.name == PdIconName.moon ? "M 20 14.5 A 8.5 8.5 0 1 1 9.5 4 A 6.5 6.5 0 0 0 20 14.5 Z"
+        : "M 7 4.5 L 19 12 L 7 19.5 Z";
+}
+
+// Square icon-only button (top bar actions). Its label is for screen readers.
+export component IconButton inherits Rectangle {
+    in property <PdIconName> icon;
+    in property <string> label;
+    callback clicked();
+
+    width: max(PdMetrics.touch-target, 44px);
+    height: self.width;
+    border-radius: self.width / 2;
+    background: touch.pressed ? PocketDevTheme.chip-selected-background
+        : touch.has-hover ? PocketDevTheme.chip-background : transparent;
+    animate background { duration: PdMotion.quick; }
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-action-default => { root.clicked(); }
+
+    focus := FocusScope {
+        focus-on-click: false; // keyboard only; see PrimaryButton
+        key-pressed(event) => {
+            if event.text == " " || event.text == Key.Return {
+                root.clicked();
+                return accept;
+            }
+            reject
+        }
+    }
+    touch := TouchArea {
+        clicked => {
+            focus.focus();
+            root.clicked();
+        }
+    }
+    PdIcon { name: root.icon; }
+    Rectangle {
+        visible: focus.has-focus;
+        border-radius: parent.border-radius;
+        border-width: 2px;
+        border-color: PocketDevTheme.focus-ring;
+    }
+}
+
+// PocketDevTopBar: the single owner of the page title (Single Page Title
+// Rule). The title stays centred on the bar whether or not the optional
+// leading and trailing actions are shown.
+export component PocketDevTopBar inherits Rectangle {
     in property <string> title;
-    in property <string> subtitle;
+    in property <bool> has-leading;
+    in property <PdIconName> leading-icon: PdIconName.menu;
+    in property <string> leading-label;
+    in property <bool> has-trailing;
+    in property <PdIconName> trailing-icon: PdIconName.more;
+    in property <string> trailing-label;
+    callback leading-clicked();
+    callback trailing-clicked();
+
+    property <length> side: max(PdMetrics.touch-target, 44px) + 8px;
     background: PdBrush.top-bar;
-    min-height: 56px;
-    VerticalLayout {
-        alignment: center;
-        padding-left: 16px;
-        padding-right: 16px;
-        padding-top: 8px;
-        padding-bottom: 8px;
-        Text {
-            text: root.title;
-            font-size: 20px;
-            font-weight: 700;
-            horizontal-alignment: center;
-            color: PocketDevTheme.text-heading;
-            accessible-role: text;
-        }
-        if root.subtitle != "": Text {
-            text: root.subtitle;
-            font-size: 12px;
-            horizontal-alignment: center;
-            color: PocketDevTheme.text-secondary;
-        }
+    // Grows for a title that wraps to two lines at large text sizes.
+    height: max(56px, title-text.preferred-height + 16px);
+    accessible-role: groupbox;
+    accessible-label: "Top bar";
+
+    title-text := Text {
+        x: root.side;
+        width: root.width - 2 * root.side;
+        height: root.height;
+        text: root.title;
+        font-size: PdType.title;
+        font-weight: 700;
+        wrap: word-wrap;
+        overflow: elide;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        color: PocketDevTheme.text-heading;
+        accessible-role: text;
+        accessible-label: "Page title: " + root.title;
+    }
+    if root.has-leading: IconButton {
+        x: 6px;
+        y: (root.height - self.height) / 2;
+        icon: root.leading-icon;
+        label: root.leading-label;
+        clicked => { root.leading-clicked(); }
+    }
+    if root.has-trailing: IconButton {
+        x: root.width - self.width - 6px;
+        y: (root.height - self.height) / 2;
+        icon: root.trailing-icon;
+        label: root.trailing-label;
+        clicked => { root.trailing-clicked(); }
     }
     Rectangle {
         y: parent.height - self.height;
@@ -86,7 +176,7 @@ export component CardC inherits Rectangle {
 }
 
 export component SectionTitle inherits Text {
-    font-size: 16px;
+    font-size: PdType.section;
     font-weight: 600;
     horizontal-alignment: center;
     wrap: word-wrap;
@@ -95,13 +185,14 @@ export component SectionTitle inherits Text {
 }
 
 export component BodyText inherits Text {
+    font-size: PdType.body;
     horizontal-alignment: center;
     wrap: word-wrap;
     color: PocketDevTheme.text-primary;
 }
 
 export component CaptionText inherits Text {
-    font-size: 12px;
+    font-size: PdType.caption;
     horizontal-alignment: center;
     wrap: word-wrap;
     color: PocketDevTheme.text-caption;
@@ -147,12 +238,18 @@ export component PrimaryButton inherits Rectangle {
             root.clicked();
         }
     }
-    Text {
-        text: root.text;
-        font-weight: 600;
-        horizontal-alignment: center;
-        vertical-alignment: center;
-        color: PocketDevTheme.text-on-accent;
+    HorizontalLayout {
+        padding-left: 16px;
+        padding-right: 16px;
+        Text {
+            text: root.text;
+            font-size: PdType.body;
+            font-weight: 600;
+            wrap: word-wrap;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            color: PocketDevTheme.text-on-accent;
+        }
     }
     Rectangle {
         visible: focus.has-focus;
@@ -200,6 +297,8 @@ export component LabeledSwitch inherits Rectangle {
         alignment: center;
         Text {
             text: root.label;
+            font-size: PdType.body;
+            wrap: word-wrap;
             vertical-alignment: center;
             color: PocketDevTheme.text-primary;
         }
@@ -306,6 +405,7 @@ export component TextField inherits Rectangle {
         padding-left: 12px;
         padding-right: 12px;
         input := TextInput {
+            font-size: PdType.body;
             vertical-alignment: center;
             single-line: true;
             color: PocketDevTheme.text-primary;
@@ -318,7 +418,10 @@ export component TextField inherits Rectangle {
     Text {
         x: 12px;
         visible: input.text == "";
+        width: parent.width - 24px;
         text: root.placeholder;
+        font-size: PdType.body;
+        overflow: elide;
         vertical-alignment: center;
         height: parent.height;
         color: PocketDevTheme.text-muted;
@@ -329,7 +432,7 @@ export component TextField inherits Rectangle {
 export component StatusPill inherits Rectangle {
     in property <string> text;
     in property <color> tone;
-    min-height: 28px;
+    min-height: max(28px, PdType.caption * 2);
     border-radius: self.height / 2;
     border-width: 1px;
     border-color: root.tone;
@@ -339,7 +442,7 @@ export component StatusPill inherits Rectangle {
         padding-right: 10px;
         Text {
             text: root.text;
-            font-size: 12px;
+            font-size: PdType.caption;
             font-weight: 600;
             vertical-alignment: center;
             horizontal-alignment: center;
@@ -367,6 +470,123 @@ export component BusyIndicator inherits Rectangle {
             background: PocketDevTheme.accent-text;
             opacity: !root.running || PdMotion.reduced ? 1.0
                 : 0.3 + 0.7 * Math.abs(Math.sin((animation-tick() / 1ms * 0.004 - i * 0.8) * 1rad));
+        }
+    }
+}
+
+// ── Start-aligned exception components (Constitution §5.3) ──
+// Code, terminal output and logs read left to right; the exception is part of
+// the component type, so screens never override alignment themselves.
+
+export struct CodeToken {
+    text: string,
+    // 0 text, 1 keyword, 2 string, 3 number, 4 comment
+    kind: int,
+}
+
+export struct CodeLine {
+    tokens: [CodeToken],
+}
+
+export component CodeSurface inherits Rectangle {
+    in property <string> caption;
+    in property <[CodeLine]> lines;
+    background: PdBrush.card-c;
+    border-radius: PdMetrics.radius-control;
+    border-width: 1px;
+    border-color: PocketDevTheme.card-c-border;
+    drop-shadow-color: PocketDevTheme.card-c-shadow;
+    drop-shadow-blur: 8px;
+    drop-shadow-offset-y: 2px;
+    clip: true;
+    accessible-role: groupbox;
+    accessible-label: root.caption;
+    VerticalLayout {
+        padding: 12px;
+        spacing: 2px;
+        alignment: start;
+        Text {
+            text: root.caption;
+            font-size: PdType.caption;
+            font-weight: 600;
+            color: PocketDevTheme.text-caption;
+        }
+        for line[i] in root.lines: HorizontalLayout {
+            spacing: 8px;
+            alignment: start;
+            Text {
+                text: i + 1;
+                min-width: PdType.body * 1.4;
+                horizontal-alignment: right;
+                font-family: "monospace";
+                font-size: PdType.body;
+                color: PocketDevTheme.code-line-number;
+            }
+            for token in line.tokens: Text {
+                text: token.text;
+                font-family: "monospace";
+                font-size: PdType.body;
+                color: token.kind == 1 ? PocketDevTheme.code-keyword
+                    : token.kind == 2 ? PocketDevTheme.code-string
+                    : token.kind == 3 ? PocketDevTheme.code-number
+                    : token.kind == 4 ? PocketDevTheme.code-comment
+                    : PocketDevTheme.code-text;
+            }
+        }
+    }
+}
+
+export struct TerminalSpan {
+    text: string,
+    // 0 foreground, 1 blue, 2 green, 3 yellow, 4 red, 5 magenta, 6 cyan, 7 dim
+    ansi: int,
+}
+
+export struct TerminalLine {
+    spans: [TerminalSpan],
+}
+
+export component TerminalSurface inherits Rectangle {
+    in property <string> caption;
+    in property <[TerminalLine]> lines;
+    in property <bool> cursor: true;
+    background: PocketDevTheme.terminal-background;
+    border-radius: PdMetrics.radius-control;
+    border-width: 1px;
+    border-color: PocketDevTheme.card-c-border;
+    clip: true;
+    accessible-role: groupbox;
+    accessible-label: root.caption;
+    VerticalLayout {
+        padding: 12px;
+        spacing: 2px;
+        alignment: start;
+        Text {
+            text: root.caption;
+            font-size: PdType.caption;
+            font-weight: 600;
+            color: PocketDevTheme.terminal-foreground;
+        }
+        for line[i] in root.lines: HorizontalLayout {
+            spacing: 6px;
+            alignment: start;
+            for span in line.spans: Text {
+                text: span.text;
+                font-family: "monospace";
+                font-size: PdType.body;
+                color: span.ansi == 1 ? PocketDevTheme.ansi-blue
+                    : span.ansi == 2 ? PocketDevTheme.ansi-green
+                    : span.ansi == 3 ? PocketDevTheme.ansi-yellow
+                    : span.ansi == 4 ? PocketDevTheme.ansi-red
+                    : span.ansi == 5 ? PocketDevTheme.ansi-magenta
+                    : span.ansi == 6 ? PocketDevTheme.ansi-cyan
+                    : span.ansi == 7 ? PocketDevTheme.ansi-bright-black
+                    : PocketDevTheme.terminal-foreground;
+            }
+            if root.cursor && i == root.lines.length - 1: Rectangle {
+                width: PdType.body * 0.6;
+                background: PocketDevTheme.terminal-cursor;
+            }
         }
     }
 }

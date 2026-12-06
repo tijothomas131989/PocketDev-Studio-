@@ -136,7 +136,7 @@ nothing has run on Windows, macOS, Android or iOS (milestone 0.2).
 **Deferred:** the platform font-scale bridge moves to 0.5, where the adaptive layout uses it.
 Logcat and Apple unified-logging sinks wait for the `crates/platform/*` FFI crates.
 
-## 0.4: Theme engine (complete; CI run pending for the commit)
+## 0.4: Theme engine (complete)
 
 **Built**
 - `pd-theme-model` (domain, dependency-free math):
@@ -220,7 +220,93 @@ Logcat and Apple unified-logging sinks wait for the `crates/platform/*` FFI crat
 - The default appearance is Pure Violet · Dark until settings persist (0.8).
 - Open decisions are unchanged: iOS icon alpha, Slint licence (ADR 0002), commit author.
 
-## Next: 0.5: Adaptive layout
-`WindowSizeClass` breakpoints, one navigation model across bottom bar, rail and drawer, the
-`PocketDevTopBar` single-title rule, platform font scale up to 2.0, no persisted overlays, and
-a resize-across-breakpoints test.
+**CI (commit 6e71a22)**
+- 12 of 13 jobs passed, including the new `theme-gallery` job, the Windows and macOS gates (the
+  headless theme test ran on both), Android, the iOS simulator build and the web bundle.
+- The **Linux gate failed** in `theme_engine_end_to_end`: at 320 px the Appearance card was
+  309 px wide at x=18.5, overflowing the window. This was a real layout bug, not a flaky test. The
+  runner's default font is DejaVu Sans, wider than the Inter font found locally, and a row that
+  cannot wrap made the page column wider than the window. It was reproduced locally by pointing
+  `FONTCONFIG_FILE` at a config that prefers DejaVu Sans (same numbers: x=18.5, w=309). A probe
+  on the 0.4 commit showed the whole column at 309 px; the four-pill status row is the only fixed
+  row of that width, so it is the likely trigger. Fixed in 0.5 (see below) and covered by a
+  stricter test.
+
+## 0.5: Adaptive layout and navigation (complete; CI run pending for the commit)
+
+**Built**
+- `pd-core::layout` (domain): `WindowSizeClass` (Compact < 600 ≤ Medium < 840 ≤ Expanded <
+  1200 ≤ Large < 1600 ≤ Extra large), the chrome each class uses, workspace pane counts,
+  `Route` (Home, Workspace, Appearance, Diagnostics, About) and `MAX_FONT_SCALE = 2.0`.
+- `pd-app`: `AppCommand::Navigate` and `AppSnapshot.route`, the single navigation model. It is
+  synchronous and publishes only on a real change.
+- Slint shell (`ui/shell/`, `ui/screens/`; ADR 0005):
+  - `PocketDevBottomNavigation` (Compact, fixed slots, measured icon-only fallback),
+    `PocketDevNavigationRail` (Medium) and `PocketDevNavigationDrawer` (Expanded and wider,
+    collapsible from the top bar), all built from one `NavItem` with line icons;
+  - `PocketDevTopBar`: the only page title, centred, wraps then elides; leading drawer toggle
+    and trailing quick actions;
+  - the content area is one element at every size; the Workspace positions its code,
+    terminal and inspector panes (1, 2 or 3 across) instead of re-creating them;
+  - `CodeSurface` and `TerminalSurface`: start-aligned exception components;
+  - Quick actions bottom sheet: the first transient overlay, Slint-local only, closed by size
+    class changes, navigation, the scrim and Escape;
+  - five screens: Home (layout status, state card), Workspace, Appearance, Diagnostics
+    (self-check, capability matrix) and About (with the Slint attribution widget);
+  - arrow keys on navigation items move between destinations (keyboard and TV D-pad).
+- Text scale: Slint 1.19 already reports the OS text size on Android, iOS, Windows and Linux,
+  so the deferred font-scale bridge needed no platform FFI. `PdType` clamps body text to
+  100–200 % and grows headings by pixels rather than ratio. Every text uses it; no fixed
+  font sizes remain.
+- `xtask layout-gallery [DIR]`: renders every size class, each Compact screen, 200 % text and
+  the open overlay. Its PNGs are uploaded by the CI gallery job.
+
+**Evidence (local)**
+- `cargo xtask ci`: all gates pass. 107 tests, 11 crates, layers OK, check-colors OK
+  (9 `.slint` files outside the theme layer).
+- New headless end-to-end test `adaptive_layout_end_to_end`, on a real Slint window:
+  - Slint and Rust classify both sides of every breakpoint identically (320 to 2560 px);
+  - exactly one chrome per class, the one the domain rule names, and one page title;
+  - tap counter, typed text and route survive a 10-step resize sweep across every class;
+  - all chromes mark the same route (accessibility "selected" state);
+  - the overlay stays open within a class but closes on a class change, on navigation, on a
+    scrim tap and on Escape; a sheet action works and closes the sheet;
+  - arrow keys move between destinations and wrap around; the drawer collapses and expands;
+  - workspace panes are stacked, side by side, or three across, as the class says;
+  - at 320 px with 100 %, 143 %, 200 % and 300 % (clamped to 200 %) text, no drawn element on
+    any screen leaves the window.
+- Both UI test files pass with Inter and with DejaVu Sans (the CI runner's font).
+- Human-eye review of the layout gallery: `docs/evidence/m0.5-compact-screens-200pct-overlay.png`,
+  `m0.5-medium-rail.png`, `m0.5-expanded-workspace-2-panes.png`,
+  `m0.5-extra-large-workspace-3-panes.png`.
+- Web (Chromium, real wasm build): tap the counter twice and type text at 360 px, then resize
+  to 720 (rail), 1280 (drawer) and back to 360. The state is kept, and a bottom-bar tap opens
+  Workspace (`m0.5-web-state-across-sizes.png`, `m0.5-web-large-drawer.png`).
+- Desktop (Linux, Xvfb): launches at 960 px in the Expanded layout with the drawer; self-check
+  passes.
+
+**Bugs found and fixed**
+- The 0.4 Linux CI overflow (above): the status pills now sit in two rows of two, and in one
+  column from 150 % text. At 200 % text with DejaVu Sans, two pills side by side need 303 px,
+  measured with a full element dump rather than guessed.
+- The top bar had only a minimum height, so the vertical layout stretched it to about 300 px;
+  it now has an exact height.
+- At 200 % text the page title elided to "PocketDev…"; headings now scale by pixels and the
+  title may wrap.
+- The Slint attribution logo stretched to the card width; it is capped at 240 px.
+- In the three-pane workspace the inspector's lines spread over the full pane height; they are
+  now top-aligned.
+- "Workspace" did not fit a 72 px bottom-bar slot at 100 % text; its navigation label is now
+  "Code" (the page title stays "Workspace").
+
+**Notes**
+- Rotating a physical device and changing the OS text size on a device are still unverified:
+  the headless test drives the same path through `Window.default-font-size`.
+- After a tap, the navigation item keeps a visible focus ring (the tap focuses it so arrow keys
+  work). Showing the ring only for keyboard focus is a polish item.
+- TV focus traversal inside screens arrives with each screen; the chrome supports it now.
+
+## Next: 0.6: `pd-crypto`
+AES-256-GCM, Argon2id with mobile-tuned parameters, streaming SHA-256 and Ed25519, plus a
+known-answer self-test at startup. Gate: NIST/RFC test vectors pass, and no secret type implements
+`Debug` or `Display`.

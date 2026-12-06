@@ -1,0 +1,81 @@
+import { PocketDevTheme, PdMetrics, PdType } from "../theme/tokens.slint";
+import { BodyText, CaptionText, CardB, FamilySwatch, LabeledSwitch, SectionTitle } from "../theme/components.slint";
+import { Page } from "../shell/page.slint";
+
+export struct FamilyChip {
+    index: int,
+    name: string,
+    start: color,
+    end: color,
+    accent: color,
+    selected: bool,
+}
+
+export component AppearanceScreen inherits Page {
+    in property <string> appearance-title;
+    in property <bool> dark-mode;
+    in property <bool> reduced-motion;
+    in property <[FamilyChip]> families-top;
+    in property <[FamilyChip]> families-bottom;
+    callback select-family(int);
+    callback set-dark-mode(bool);
+    callback set-reduced-motion(bool);
+
+    CardB {
+        accessible-role: groupbox;
+        accessible-label: "Appearance settings";
+        VerticalLayout {
+            padding: 16px;
+            spacing: PdMetrics.gap;
+            SectionTitle { text: "Theme family"; }
+            BodyText {
+                text: root.appearance-title;
+                font-size: PdType.heading;
+                font-weight: 700;
+                color: PocketDevTheme.text-heading;
+            }
+            HorizontalLayout {
+                alignment: center;
+                spacing: 8px;
+                for chip in root.families-top: FamilySwatch {
+                    name: chip.name;
+                    start: chip.start;
+                    end: chip.end;
+                    accent: chip.accent;
+                    selected: chip.selected;
+                    chosen => { root.select-family(chip.index); }
+                }
+            }
+            HorizontalLayout {
+                alignment: center;
+                spacing: 8px;
+                for chip in root.families-bottom: FamilySwatch {
+                    name: chip.name;
+                    start: chip.start;
+                    end: chip.end;
+                    accent: chip.accent;
+                    selected: chip.selected;
+                    chosen => { root.select-family(chip.index); }
+                }
+            }
+            // Stacked so the card fits 320px-wide phones.
+            VerticalLayout {
+                alignment: center;
+                spacing: 4px;
+                LabeledSwitch {
+                    label: "Dark";
+                    checked: root.dark-mode;
+                    toggled(on) => { root.set-dark-mode(on); }
+                }
+                LabeledSwitch {
+                    label: "Reduced motion";
+                    checked: root.reduced-motion;
+                    toggled(on) => { root.set-reduced-motion(on); }
+                }
+            }
+        }
+    }
+    CaptionText {
+        text: "Every colour is derived from five seeds per mode and audited for contrast at build time.";
+    }
+}

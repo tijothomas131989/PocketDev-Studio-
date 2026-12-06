@@ -1,0 +1,119 @@
+import { PocketDevTheme, PdMetrics, PdType } from "../theme/tokens.slint";
+import { BusyIndicator, CardA, PrimaryButton, SectionTitle } from "../theme/components.slint";
+import { Page } from "../shell/page.slint";
+
+export struct CapabilityRow {
+    name: string,
+    support: string,
+    on-device: bool,
+}
+
+export struct CheckRow {
+    name: string,
+    detail: string,
+    passed: bool,
+}
+
+export component DiagnosticsScreen inherits Page {
+    in property <[CapabilityRow]> capabilities;
+    in property <string> self-check-status;
+    in property <bool> self-check-running;
+    in property <[CheckRow]> checks;
+    callback run-self-check();
+
+    CardA {
+        VerticalLayout {
+            padding: 12px;
+            spacing: 4px;
+            SectionTitle { text: "Startup self-check"; }
+            HorizontalLayout {
+                alignment: center;
+                spacing: 12px;
+                // Keeps animating while checks run: proof that background
+                // work never blocks the UI thread.
+                BusyIndicator {
+                    visible: root.self-check-running;
+                    running: root.self-check-running;
+                }
+                Text {
+                    text: root.self-check-status;
+                    font-size: PdType.body;
+                    wrap: word-wrap;
+                    vertical-alignment: center;
+                    color: PocketDevTheme.text-secondary;
+                    accessible-role: text;
+                }
+            }
+            // Tabular rows align to their columns (documented exception).
+            for check in root.checks: HorizontalLayout {
+                min-height: PdMetrics.touch-target;
+                spacing: 12px;
+                Text {
+                    text: check.passed ? "PASS" : "FAIL";
+                    min-width: PdType.body * 3;
+                    font-size: PdType.body;
+                    font-weight: 700;
+                    vertical-alignment: center;
+                    color: check.passed ? PocketDevTheme.status-success : PocketDevTheme.status-error;
+                    accessible-role: text;
+                    accessible-label: check.name + (check.passed ? " passed" : " failed");
+                }
+                VerticalLayout {
+                    alignment: center;
+                    Text {
+                        text: check.name;
+                        font-size: PdType.body;
+                        horizontal-alignment: left;
+                        wrap: word-wrap;
+                        font-weight: 600;
+                        color: PocketDevTheme.text-primary;
+                    }
+                    Text {
+                        text: check.detail;
+                        horizontal-alignment: left;
+                        wrap: word-wrap;
+                        font-size: PdType.caption;
+                        color: PocketDevTheme.text-muted;
+                    }
+                }
+            }
+            Rectangle { height: 4px; }
+            HorizontalLayout {
+                alignment: center;
+                PrimaryButton {
+                    text: "Run self-check again";
+                    enabled: !root.self-check-running;
+                    clicked => { root.run-self-check(); }
+                }
+            }
+        }
+    }
+
+    CardA {
+        VerticalLayout {
+            padding: 12px;
+            spacing: 4px;
+            SectionTitle { text: "What runs where on this device"; }
+            for row in root.capabilities: HorizontalLayout {
+                min-height: PdMetrics.touch-target;
+                spacing: 12px;
+                Text {
+                    text: row.name;
+                    font-size: PdType.body;
+                    wrap: word-wrap;
+                    vertical-alignment: center;
+                    color: PocketDevTheme.text-primary;
+                }
+                Text {
+                    text: row.support;
+                    font-size: PdType.body;
+                    wrap: word-wrap;
+                    horizontal-alignment: right;
+                    vertical-alignment: center;
+                    font-weight: row.on-device ? 700 : 400;
+                    color: row.on-device ? PocketDevTheme.accent-text : PocketDevTheme.text-secondary;
+                }
+            }
+        }
+    }
+}

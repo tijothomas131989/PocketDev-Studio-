@@ -1,0 +1,43 @@
+import { AboutSlint } from "std-widgets.slint";
+import { PocketDevTheme, PdType } from "../theme/tokens.slint";
+import { BodyText, CaptionText, CardA, SectionTitle } from "../theme/components.slint";
+import { Page } from "../shell/page.slint";
+
+export component AboutScreen inherits Page {
+    in property <string> app-version;
+    in property <string> platform-name;
+
+    Image {
+        source: @image-url("../../../../../assets/icon/web/icon-512.png");
+        height: 96px;
+        image-fit: contain;
+        accessible-role: image;
+        accessible-label: "PocketDev Studio icon";
+    }
+    BodyText {
+        text: "PocketDev Studio";
+        font-size: PdType.heading;
+        font-weight: 700;
+        color: PocketDevTheme.text-heading;
+    }
+    CaptionText { text: "Version " + root.app-version + " · " + root.platform-name; }
+    BodyText {
+        text: "An offline-first software workstation for phones, tablets, desktops and the web.";
+    }
+    CardA {
+        accessible-role: groupbox;
+        accessible-label: "Built with Slint";
+        VerticalLayout {
+            padding: 12px;
+            spacing: 4px;
+            SectionTitle { text: "Built with"; }
+            // Slint attribution (required by Slint's Royalty-Free licence;
+            // the licence choice is recorded in docs/adr/0002).
+            HorizontalLayout {
+                alignment: center;
+                AboutSlint { max-width: 240px; }
+            }
+            CaptionText { text: "Rust · Slint · OKLCH theme engine"; }
+        }
+    }
+}

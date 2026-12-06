@@ -6,6 +6,8 @@
 //! - `check-colors`: no colour literals in `.slint` files outside the theme layer.
 //! - `ci`: the full local quality gate (fmt, clippy, tests, deny, layers, colours).
 //! - `theme-gallery [DIR]`: render all 20 appearances to PNG for human review.
+//! - `layout-gallery [DIR]`: render every window size class, 200% text and
+//!   the quick-actions overlay to PNG for human review.
 //! - `web`: build the WebAssembly app into `target/web-dist/`.
 #![forbid(unsafe_code)]
 #![allow(clippy::print_stdout, clippy::print_stderr)] // a CLI reports to the terminal
@@ -23,10 +25,13 @@ fn main() -> ExitCode {
         Some("check-layers") => check_layers(),
         Some("check-colors") => check_colors(),
         Some("ci") => ci(),
-        Some("theme-gallery") => theme_gallery(args.get(1).map(String::as_str)),
+        Some("theme-gallery") => gallery("theme_gallery", true, args.get(1).map(String::as_str)),
+        Some("layout-gallery") => gallery("layout_gallery", false, args.get(1).map(String::as_str)),
         Some("web") => web::build(&workspace_root(), &cargo()),
         _ => {
-            eprintln!("usage: cargo xtask <check-layers|check-colors|ci|theme-gallery [DIR]|web>");
+            eprintln!(
+                "usage: cargo xtask <check-layers|check-colors|ci|theme-gallery [DIR]|layout-gallery [DIR]|web>"
+            );
             return ExitCode::from(2);
         }
     };
@@ -142,19 +147,19 @@ fn check_colors() -> Result<(), String> {
     }
 }
 
-fn theme_gallery(out: Option<&str>) -> Result<(), String> {
+/// Runs a `pd-ui-slint` gallery example. The layout gallery needs a debug
+/// build: it taps real controls, found through Slint's debug metadata.
+fn gallery(example: &str, release: bool, out: Option<&str>) -> Result<(), String> {
     let root = workspace_root();
-    let out = out.map_or_else(|| root.join("target/theme-gallery"), PathBuf::from);
-    let status = Command::new(cargo())
-        .args([
-            "run",
-            "--release",
-            "-p",
-            "pd-ui-slint",
-            "--example",
-            "theme_gallery",
-            "--",
-        ])
+    let default_dir = format!("target/{}", example.replace('_', "-"));
+    let out = out.map_or_else(|| root.join(&default_dir), PathBuf::from);
+    let mut cmd = Command::new(cargo());
+    cmd.arg("run");
+    if release {
+        cmd.arg("--release");
+    }
+    let status = cmd
+        .args(["-p", "pd-ui-slint", "--example", example, "--"])
         .arg(&out)
         .current_dir(&root)
         .status()
@@ -162,7 +167,7 @@ fn theme_gallery(out: Option<&str>) -> Result<(), String> {
     if status.success() {
         Ok(())
     } else {
-        Err("theme gallery failed".into())
+        Err(format!("{example} failed"))
     }
 }
 

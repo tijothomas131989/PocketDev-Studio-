@@ -1,0 +1,237 @@
+// One navigation model, three chromes (Constitution §5.2). Each chrome shows
+// the same `destinations` and the same `current` route, owned by Rust
+// (`AppSnapshot.route`); choosing an item only calls `navigate(index)`.
+//
+// Keyboard and D-pad (TV): arrow keys on a focused item move to the
+// previous/next destination; Enter or Space opens the focused item.
+
+import { PocketDevTheme, PdBrush, PdMetrics, PdMotion, PdType } from "../theme/tokens.slint";
+import { PdIcon, PdIconName } from "../theme/components.slint";
+
+export struct NavDestination {
+    index: int,
+    label: string,
+}
+
+export global PdNavIcons {
+    pure public function for-route(index: int) -> PdIconName {
+        if index == 0 { return PdIconName.home; }
+        if index == 1 { return PdIconName.workspace; }
+        if index == 2 { return PdIconName.themes; }
+        if index == 3 { return PdIconName.health; }
+        PdIconName.about
+    }
+}
+
+// One destination. `layout`: 0 = bottom bar slot (icon over label),
+// 1 = rail (icon over label), 2 = drawer row (icon then label),
+// 3 = collapsed drawer (icon only).
+component NavItem inherits Rectangle {
+    in property <NavDestination> destination;
+    in property <bool> selected;
+    in property <int> layout;
+    in property <bool> show-label: true;
+    in property <int> count;
+    callback navigate(int);
+
+    property <color> ink: root.selected ? PocketDevTheme.nav-item-selected : PocketDevTheme.nav-item;
+    property <bool> is-row: root.layout == 2;
+
+    min-height: max(PdMetrics.touch-target, 48px,
+        (root.layout <= 1 && root.show-label) ? 24px + 4px + PdType.label * 1.4 + 12px : 0px);
+    accessible-role: tab;
+    accessible-label: root.destination.label;
+    accessible-item-selectable: true;
+    accessible-item-selected: root.selected;
+    accessible-item-index: root.destination.index;
+    accessible-item-count: root.count;
+    accessible-action-default => { root.navigate(root.destination.index); }
+
+    focus := FocusScope {
+        focus-on-click: false; // keyboard only; the TouchArea above handles taps
+        key-pressed(event) => {
+            if event.text == " " || event.text == Key.Return {
+                root.navigate(root.destination.index);
+                return accept;
+            }
+            if event.text == Key.DownArrow || event.text == Key.RightArrow {
+                root.navigate(Math.mod(root.destination.index + 1, root.count));
+                return accept;
+            }
+            if event.text == Key.UpArrow || event.text == Key.LeftArrow {
+                root.navigate(Math.mod(root.destination.index - 1 + root.count, root.count));
+                return accept;
+            }
+            reject
+        }
+    }
+    touch := TouchArea {
+        clicked => {
+            focus.focus();
+            root.navigate(root.destination.index);
+        }
+    }
+
+    // Selection indicator: a pill behind the icon (bar, rail, collapsed) or
+    // behind the whole row (drawer).
+    indicator := Rectangle {
+        width: root.is-row ? root.width - 16px : 56px;
+        height: root.is-row ? root.height - 8px : 32px;
+        x: (root.width - self.width) / 2;
+        y: root.is-row ? 4px
+            : (root.layout <= 1 && root.show-label) ? 6px : (root.height - self.height) / 2;
+        border-radius: self.height / 2;
+        background: root.selected ? PocketDevTheme.nav-indicator
+            : touch.has-hover ? PocketDevTheme.chip-background : transparent;
+        animate background { duration: PdMotion.quick; }
+    }
+    icon := PdIcon {
+        name: PdNavIcons.for-route(root.destination.index);
+        tint: root.ink;
+        x: root.is-row ? 28px : (root.width - self.width) / 2;
+        y: indicator.y + (indicator.height - self.height) / 2;
+    }
+    if root.layout <= 1 && root.show-label: Text {
+        x: 2px;
+        y: indicator.y + indicator.height + 4px;
+        width: root.width - 4px;
+        text: root.destination.label;
+        font-size: PdType.label;
+        font-weight: root.selected ? 700 : 500;
+        horizontal-alignment: center;
+        overflow: elide;
+        color: root.ink;
+        accessible-role: none;
+    }
+    // Drawer rows: icon then label. Start-aligned so labels share one edge
+    // (lists align to their icon column; see ADR 0005).
+    if root.is-row: Text {
+        x: 28px + 24px + 16px;
+        width: root.width - self.x - 16px;
+        height: root.height;
+        text: root.destination.label;
+        font-size: PdType.body;
+        font-weight: root.selected ? 700 : 500;
+        vertical-alignment: center;
+        overflow: elide;
+        color: root.ink;
+        accessible-role: none;
+    }
+    Rectangle {
+        visible: focus.has-focus;
+        x: indicator.x - 2px;
+        y: indicator.y - 2px;
+        width: indicator.width + 4px;
+        height: indicator.height + 4px;
+        border-radius: self.height / 2;
+        border-width: 2px;
+        border-color: PocketDevTheme.focus-ring;
+    }
+}
+
+// Compact: fixed-slot bottom bar. Every destination gets an equal slot. If
+// the widest label (measured with the current font scale) does not fit a
+// slot, every slot switches to icon-only together, so siblings keep the
+// same geometry; individual labels also elide as a last resort.
+export component PocketDevBottomNavigation inherits Rectangle {
+    in property <[NavDestination]> destinations;
+    in property <int> current;
+    in property <string> widest-label;
+    callback navigate(int);
+
+    property <length> slot: root.width / max(1, root.destinations.length);
+    out property <bool> icon-only: probe.preferred-width + 8px > root.slot;
+
+    background: PdBrush.nav;
+    accessible-role: tab-list;
+    accessible-label: "Bottom navigation";
+
+    probe := Text {
+        visible: false;
+        text: root.widest-label;
+        font-size: PdType.label;
+        font-weight: 700;
+    }
+    Rectangle {
+        height: 1px;
+        y: 0;
+        background: PocketDevTheme.divider;
+    }
+    HorizontalLayout {
+        padding-top: 4px;
+        padding-bottom: 4px;
+        for d in root.destinations: NavItem {
+            horizontal-stretch: 1;
+            min-width: 0;
+            destination: d;
+            selected: d.index == root.current;
+            layout: 0;
+            show-label: !root.icon-only;
+            count: root.destinations.length;
+            navigate(i) => { root.navigate(i); }
+        }
+    }
+}
+
+// Medium: navigation rail.
+export component PocketDevNavigationRail inherits Rectangle {
+    in property <[NavDestination]> destinations;
+    in property <int> current;
+    callback navigate(int);
+
+    width: 88px;
+    background: PdBrush.nav;
+    accessible-role: tab-list;
+    accessible-label: "Navigation rail";
+
+    VerticalLayout {
+        padding-top: 12px;
+        spacing: 4px;
+        alignment: start;
+        for d in root.destinations: NavItem {
+            destination: d;
+            selected: d.index == root.current;
+            layout: 1;
+            count: root.destinations.length;
+            navigate(i) => { root.navigate(i); }
+        }
+    }
+    Rectangle {
+        x: parent.width - 1px;
+        width: 1px;
+        background: PocketDevTheme.divider;
+    }
+}
+
+// Expanded and wider: persistent drawer, collapsible to an icon column.
+export component PocketDevNavigationDrawer inherits Rectangle {
+    in property <[NavDestination]> destinations;
+    in property <int> current;
+    in property <bool> collapsed;
+    callback navigate(int);
+
+    width: root.collapsed ? 88px : clamp(240px, 128px + 8 * PdType.body, 360px);
+    animate width { duration: PdMotion.standard; easing: ease-out; }
+    background: PdBrush.nav;
+    clip: true;
+    accessible-role: tab-list;
+    accessible-label: "Navigation drawer";
+
+    VerticalLayout {
+        padding-top: 12px;
+        spacing: 4px;
+        alignment: start;
+        for d in root.destinations: NavItem {
+            destination: d;
+            selected: d.index == root.current;
+            layout: root.collapsed ? 3 : 2;
+            count: root.destinations.length;
+            navigate(i) => { root.navigate(i); }
+        }
+    }
+    Rectangle {
+        x: parent.width - 1px;
+        width: 1px;
+        background: PocketDevTheme.divider;
+    }
+}

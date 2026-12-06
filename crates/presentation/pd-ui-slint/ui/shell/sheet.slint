@@ -1,0 +1,136 @@
+// Quick actions: a transient overlay (bottom sheet). Constitution law 6: its
+// open/closed state lives only here in Slint, is never sent to Rust or saved,
+// and the shell closes it on every window size class change and on
+// navigation, so a stale overlay can never intercept touches.
+
+import { PocketDevTheme, PdBrush, PdMetrics, PdMotion, PdType } from "../theme/tokens.slint";
+import { IconButton, PdIcon, PdIconName, SectionTitle } from "../theme/components.slint";
+
+component SheetAction inherits Rectangle {
+    in property <PdIconName> icon;
+    in property <string> text;
+    callback clicked();
+
+    min-height: max(PdMetrics.touch-target, 48px, PdType.body * 2.6);
+    border-radius: PdMetrics.radius-control;
+    background: touch.pressed ? PocketDevTheme.chip-selected-background
+        : touch.has-hover || focus.has-focus ? PocketDevTheme.chip-background : transparent;
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-action-default => { root.clicked(); }
+
+    focus := FocusScope {
+        focus-on-click: false;
+        key-pressed(event) => {
+            if event.text == " " || event.text == Key.Return {
+                root.clicked();
+                return accept;
+            }
+            reject
+        }
+    }
+    touch := TouchArea {
+        clicked => { root.clicked(); }
+    }
+    HorizontalLayout {
+        padding-left: 16px;
+        padding-right: 16px;
+        spacing: 16px;
+        alignment: center;
+        PdIcon {
+            name: root.icon;
+            y: (parent.height - self.height) / 2;
+        }
+        Text {
+            text: root.text;
+            font-size: PdType.body;
+            vertical-alignment: center;
+            wrap: word-wrap;
+            color: PocketDevTheme.text-primary;
+        }
+    }
+}
+
+export component QuickActionsSheet inherits Rectangle {
+    in property <bool> dark-mode;
+    callback close();
+    callback toggle-dark-mode();
+    callback run-self-check();
+    callback open-about();
+
+    // Scrim: a tap outside the sheet closes it.
+    background: PocketDevTheme.glass-overlay;
+    TouchArea {
+        clicked => { root.close(); }
+    }
+    keys := FocusScope {
+        key-pressed(event) => {
+            if event.text == Key.Escape {
+                root.close();
+                return accept;
+            }
+            reject
+        }
+    }
+    init => { keys.focus(); }
+
+    sheet := Rectangle {
+        property <length> w: min(root.width, 520px);
+        x: (root.width - self.w) / 2;
+        width: self.w;
+        height: min(content.preferred-height, root.height - 24px);
+        y: root.height - self.height;
+        background: PocketDevTheme.surface-elevated;
+        border-top-left-radius: PdMetrics.radius-card;
+        border-top-right-radius: PdMetrics.radius-card;
+        drop-shadow-color: PocketDevTheme.card-b-glow;
+        drop-shadow-blur: 24px;
+        accessible-role: groupbox;
+        accessible-label: "Quick actions";
+        // Swallow taps on the sheet itself.
+        TouchArea { }
+        content := VerticalLayout {
+            padding: 12px;
+            padding-bottom: 20px;
+            spacing: 4px;
+            Rectangle {
+                height: 4px;
+                HorizontalLayout {
+                    alignment: center;
+                    Rectangle {
+                        width: 36px;
+                        border-radius: 2px;
+                        background: PocketDevTheme.divider;
+                    }
+                }
+            }
+            HorizontalLayout {
+                padding-left: 48px;
+                SectionTitle {
+                    text: "Quick actions";
+                    vertical-alignment: center;
+                }
+                IconButton {
+                    icon: PdIconName.close;
+                    label: "Close quick actions";
+                    clicked => { root.close(); }
+                }
+            }
+            SheetAction {
+                icon: root.dark-mode ? PdIconName.sun : PdIconName.moon;
+                text: root.dark-mode ? "Switch to Light" : "Switch to Dark";
+                clicked => { root.toggle-dark-mode(); root.close(); }
+            }
+            SheetAction {
+                icon: PdIconName.play;
+                text: "Run self-check";
+                clicked => { root.run-self-check(); root.close(); }
+            }
+            SheetAction {
+                icon: PdIconName.about;
+                text: "About PocketDev Studio";
+                clicked => { root.open-about(); root.close(); }
+            }
+        }
+    }
+}

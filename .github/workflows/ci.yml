@@ -63,7 +63,9 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo check -p pd-core -p pd-theme-model -p pd-ports --target ${{ matrix.target }}
 
-  # 20-appearance renders for the human-eye theme review (milestone 0.4).
+  # Renders for the human-eye reviews: 20 appearances (0.4) and every window
+  # size class, 200% text and the overlay (0.5). Runs with the runner's
+  # default font (DejaVu Sans), wider than most, which stresses the layout.
   theme-gallery:
     runs-on: ubuntu-latest
     timeout-minutes: 60
@@ -72,10 +74,15 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y libfontconfig1-dev libxkbcommon-dev
       - uses: Swatinem/rust-cache@v2
       - run: cargo xtask theme-gallery target/theme-gallery
+      - run: cargo xtask layout-gallery target/layout-gallery
       - uses: actions/upload-artifact@v5
         with:
           name: theme-gallery
           path: target/theme-gallery
+      - uses: actions/upload-artifact@v5
+        with:
+          name: layout-gallery
+          path: target/layout-gallery
 
   # ── Platform shells (milestone 0.2) ───────────────────────────────────────
   web:

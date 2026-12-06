@@ -90,6 +90,7 @@ mod tests {
             self_check: state,
             appearance: pd_theme_model::Appearance::default(),
             reduced_motion: false,
+            route: pd_core::Route::Home,
         }
     }
 

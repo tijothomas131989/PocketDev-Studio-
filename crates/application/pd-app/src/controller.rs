@@ -4,6 +4,7 @@
 use std::fmt;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
+use pd_core::Route;
 use pd_ports::{Clock, Executor, LogReader, Outcome, SnapshotSink, boxed, with_cancellation};
 use pd_theme_model::{ThemeFamily, ThemeMode};
 
@@ -21,6 +22,8 @@ pub enum AppCommand {
     SetThemeMode(ThemeMode),
     /// Turn the Reduced Motion setting on or off.
     SetReducedMotion(bool),
+    /// Go to a top-level destination.
+    Navigate(Route),
 }
 
 /// The ports the controller depends on, supplied by the composition root.
@@ -108,10 +111,13 @@ impl AppController {
             AppCommand::SetReducedMotion(on) => {
                 self.change(|s| s.reduced_motion != on, |s| s.reduced_motion = on);
             }
+            AppCommand::Navigate(route) => {
+                self.change(|s| s.route != route, |s| s.route = route);
+            }
         }
     }
 
-    /// Synchronous settings change: publishes a snapshot only when `differs`
+    /// Synchronous settings or navigation change: publishes a snapshot only when `differs`
     /// says the command changes something (no redundant re-renders).
     /// Persistence of settings arrives with the storage port in 0.8.
     fn change(
@@ -132,7 +138,8 @@ impl AppController {
             target: "pd::app",
             appearance = %snapshot.appearance,
             reduced_motion = snapshot.reduced_motion,
-            "settings changed"
+            route = %snapshot.route,
+            "ui state changed"
         );
         self.shared.ports.sink.publish(snapshot);
     }
@@ -331,6 +338,29 @@ mod tests {
         assert_eq!(s.revision, 3);
         // Settings are synchronous: nothing was queued on the executor.
         assert_eq!(executor.queue.lock().map_or(1, |q| q.len()), 0);
+    }
+
+    #[test]
+    fn navigation_is_one_value_and_keeps_other_state() {
+        let (controller, executor, sink) = setup();
+        let published = || sink.0.lock().map_or(0, |v| v.len());
+        controller.dispatch(AppCommand::RunSelfCheck);
+        controller.dispatch(AppCommand::SetThemeFamily(ThemeFamily::EmeraldForest));
+        let before = published();
+        for route in Route::ALL.into_iter().rev() {
+            controller.dispatch(AppCommand::Navigate(route));
+        }
+        // About, Diagnostics, Appearance, Workspace, Home: 5 real changes.
+        assert_eq!(published(), before + 5);
+        // Already on Home: nothing to publish.
+        controller.dispatch(AppCommand::Navigate(Route::Home));
+        assert_eq!(published(), before + 5);
+        controller.dispatch(AppCommand::Navigate(Route::Diagnostics));
+        executor.run_all();
+        let s = controller.snapshot();
+        assert_eq!(s.route, Route::Diagnostics);
+        assert_eq!(s.appearance.family, ThemeFamily::EmeraldForest);
+        assert!(matches!(s.self_check, SelfCheckState::Finished(_)));
     }
 
     #[test]

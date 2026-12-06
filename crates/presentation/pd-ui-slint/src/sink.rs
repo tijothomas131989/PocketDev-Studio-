@@ -6,6 +6,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use pd_app::AppSnapshot;
 use pd_ports::SnapshotSink;
 
+use crate::navigation::RouteViewModel;
 use crate::self_check::SelfCheckViewModel;
 use crate::theme::{self, AppearanceViewModel};
 use crate::ui::AppWindow;
@@ -16,6 +17,7 @@ use crate::ui::AppWindow;
 pub(crate) struct ScreenUpdate {
     self_check: SelfCheckViewModel,
     appearance: AppearanceViewModel,
+    route: RouteViewModel,
 }
 
 impl ScreenUpdate {
@@ -23,6 +25,7 @@ impl ScreenUpdate {
         Self {
             self_check: SelfCheckViewModel::present(snapshot),
             appearance: AppearanceViewModel::present(snapshot),
+            route: RouteViewModel::present(snapshot),
         }
     }
 
@@ -30,6 +33,7 @@ impl ScreenUpdate {
     pub(crate) fn apply(&self, window: &AppWindow) {
         self.self_check.apply(window);
         self.appearance.apply(window);
+        self.route.apply(window);
         theme::animate_to(self.appearance.appearance, self.appearance.reduced_motion);
     }
 }

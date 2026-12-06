@@ -3,12 +3,13 @@
 use std::sync::Arc;
 
 use pd_app::{AppCommand, AppController, AppSnapshot};
-use pd_core::{Capability, Platform, Support};
+use pd_core::{Capability, Platform, Route, Support};
 use pd_ports::SnapshotSink;
 use slint::{ComponentHandle as _, ModelRc, SharedString, VecModel};
 
 use pd_theme_model::{ThemeFamily, ThemeMode};
 
+use crate::navigation::DestinationsViewModel;
 use crate::sink::{ScreenUpdate, SlintSnapshotSink};
 use crate::theme::{self, ThemeAnimator};
 use crate::ui::{AppWindow, CapabilityRow, PdMetrics};
@@ -38,7 +39,7 @@ impl ShellViewModel {
         Self {
             app_version: env!("CARGO_PKG_VERSION"),
             platform_name: platform.name(),
-            milestone: "Foundation milestone 0.4: 10 theme families × Light/Dark, audited at build time",
+            milestone: "Foundation milestone 0.5: adaptive layout, one navigation model, text up to 200%",
             touch_target_px: if platform.is_touch_first() { 48 } else { 32 },
             capabilities: Capability::ALL
                 .into_iter()
@@ -86,6 +87,7 @@ pub fn launch(
 ) -> Result<(AppWindow, AppController), slint::PlatformError> {
     let window = AppWindow::new()?;
     ShellViewModel::present(Platform::current()).apply(&window);
+    DestinationsViewModel::present().apply(&window);
 
     let sink: Arc<dyn SnapshotSink<AppSnapshot>> =
         Arc::new(SlintSnapshotSink::new(window.as_weak()));
@@ -113,6 +115,12 @@ pub fn launch(
             ThemeMode::Light
         };
         c.dispatch(AppCommand::SetThemeMode(mode));
+    });
+    let c = controller.clone();
+    window.on_navigate(move |index| {
+        if let Some(route) = usize::try_from(index).ok().and_then(Route::from_index) {
+            c.dispatch(AppCommand::Navigate(route));
+        }
     });
     let c = controller.clone();
     window.on_set_reduced_motion(move |on| c.dispatch(AppCommand::SetReducedMotion(on)));

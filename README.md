@@ -5,7 +5,7 @@
 A cross-platform, AI-assisted development workstation built with a **Rust core** and
 **Slint UI**. It has no garbage collector. Targets: Android, iOS/iPadOS, Windows, macOS and Web.
 
-> Status: **Foundation milestone 0.3** (background executor, redacted logging, self-check). See `docs/PROGRESS.md` for evidence.
+> Status: **Foundation milestone 0.5** (adaptive layout: size classes, bottom bar / rail / drawer, text up to 200%). See `docs/PROGRESS.md` for evidence.
 > See `docs/FOUNDATION_PLAN.md` for the full plan.
 
 ## Quick start
@@ -16,19 +16,20 @@ cargo xtask ci                   # full quality gate (fmt, clippy, tests, deny, 
 cargo xtask check-layers         # architecture dependency rule only
 cargo xtask check-colors         # no colour literals outside the theme layer
 cargo xtask theme-gallery        # render all 20 appearances → target/theme-gallery/*.png
+cargo xtask layout-gallery       # render every size class, 200% text, overlay → target/layout-gallery/*.png
 ```
 Linux also needs: `libfontconfig1-dev libxkbcommon-dev libxkbcommon-x11-0 libwayland-dev`.
 
 ## Layout
 - `crates/domain/pd-core`: errors, typed IDs, timestamps, the universal install state machine
-- `crates/domain/pd-core`: also the platform capability matrix and the secret redactor
+- `crates/domain/pd-core`: also the platform capability matrix, the secret redactor, window size classes and routes
 - `crates/domain/pd-theme-model`: colour science, the 10 theme families, token derivation and the theme audit
 - `themes/*.toml`: the theme family seeds (the single source of truth for every colour)
 - `crates/application/pd-ports`: port traits (`Executor`, `SnapshotSink`, `LogReader`, `Clock`, `IdGenerator`) and `CancellationToken`
 - `crates/application/pd-app`: `AppController` (Command → Snapshot) and the startup self-check
 - `crates/infrastructure/pd-runtime-exec`: Tokio / WebAssembly executors, system clock
 - `crates/infrastructure/pd-observability`: redacting `tracing` subscriber and bounded log ring
-- `crates/presentation/pd-ui-slint`: the single shared Slint UI, its presenters and the theme layer (`ui/theme/`)
+- `crates/presentation/pd-ui-slint`: the single shared Slint UI, its presenters, the theme layer (`ui/theme/`), the adaptive shell (`ui/shell/`) and screens (`ui/screens/`)
 - `apps/desktop`, `apps/mobile`, `apps/web`: composition roots per platform family
 - `platforms/*`: native packaging shells (Android Gradle, iOS XcodeGen, macOS, Windows), each with a README
 - `xtask`: repository automation

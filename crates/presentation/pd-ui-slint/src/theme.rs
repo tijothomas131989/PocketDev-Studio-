@@ -275,6 +275,7 @@ mod tests {
             self_check: pd_app::SelfCheckState::NotRun,
             appearance: Appearance::default(),
             reduced_motion: false,
+            route: pd_core::Route::Home,
         }
     }
 }

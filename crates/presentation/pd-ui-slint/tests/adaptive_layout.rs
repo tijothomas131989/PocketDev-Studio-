@@ -1,0 +1,309 @@
+//! End-to-end adaptive layout test on a real (headless) Slint window
+//! (milestone 0.5 gate):
+//!
+//! - the window's size classes match `pd_core::WindowSizeClass` exactly;
+//! - each class shows its navigation chrome, and all chromes show one route;
+//! - resizing across every breakpoint keeps UI state;
+//! - transient overlays close on a size class change (law 6);
+//! - every screen fits a 320 px phone, also at 200% text;
+//! - arrow keys (keyboard, TV D-pad) move between destinations.
+//!
+//! One test function: Slint's platform is per process and single-threaded.
+
+mod support;
+
+use i_slint_backend_testing::{ElementHandle, ElementRoot as _};
+use pd_app::AppCommand;
+use pd_core::{NavigationChrome, Route, WindowSizeClass};
+use pd_ui_slint::launch;
+use pd_ui_slint::ui::{AppWindow, PdLayout, PdType, WindowSizeClass as UiClass};
+use slint::ComponentHandle as _;
+use slint::platform::{Key, WindowEvent};
+use support::Screen;
+
+// Tall enough that every control on Home is on screen (taps need it).
+const H: u32 = 1000;
+
+/// Window widths in this test are small; this keeps the cast lossless.
+fn px(w: u32) -> f32 {
+    f32::from(u16::try_from(w).unwrap_or(u16::MAX))
+}
+
+fn ui_index(c: UiClass) -> usize {
+    match c {
+        UiClass::Compact => 0,
+        UiClass::Medium => 1,
+        UiClass::Expanded => 2,
+        UiClass::Large => 3,
+        UiClass::ExtraLarge => 4,
+    }
+}
+
+fn count(app: &AppWindow, label: &str) -> usize {
+    ElementHandle::find_by_accessible_label(app, label).count()
+}
+
+/// Lays out twice: size-class change handlers run after the first pass.
+fn resize(screen: &Screen, w: u32, h: u32) {
+    screen.render(w, h);
+    screen.render(w, h);
+}
+
+/// Every element that is drawn must lie inside the window horizontally.
+/// Returns the offenders as readable strings.
+fn overflowing(app: &AppWindow, width: f32) -> Vec<String> {
+    app.root_element()
+        .query_descendants()
+        .find_all()
+        .into_iter()
+        .filter(|e| e.computed_opacity() > 0.0 && e.size().width > 0.0)
+        .filter(|e| {
+            let x = e.absolute_position().x;
+            x < -0.5 || x + e.size().width > width + 0.5
+        })
+        .map(|e| {
+            format!(
+                "{:?} {:?} {:?} x={} w={}",
+                e.type_name(),
+                e.id(),
+                e.accessible_label(),
+                e.absolute_position().x,
+                e.size().width
+            )
+        })
+        .collect()
+}
+
+fn selected_tabs(app: &AppWindow) -> Vec<String> {
+    app.root_element()
+        .query_descendants()
+        .match_accessible_role(i_slint_backend_testing::AccessibleRole::Tab)
+        .find_all()
+        .into_iter()
+        .filter(|e| e.accessible_item_selected() == Some(true))
+        .filter_map(|e| e.accessible_label().map(|l| l.to_string()))
+        .collect()
+}
+
+fn press(app: &AppWindow, key: Key) {
+    let text: slint::SharedString = key.into();
+    app.window()
+        .dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
+    app.window()
+        .dispatch_event(WindowEvent::KeyReleased { text });
+}
+
+#[test]
+#[allow(clippy::too_many_lines)] // one scenario, step by step
+fn adaptive_layout_end_to_end() -> Result<(), Box<dyn std::error::Error>> {
+    let screen = Screen::install()?;
+    let (app, controller) = launch(support::controller)?;
+    app.show()?;
+    controller.dispatch(AppCommand::SetReducedMotion(true));
+    screen.pump();
+
+    // 1. Breakpoints match the domain rule, on both sides of every edge.
+    let widths = [320, 599, 600, 839, 840, 1199, 1200, 1599, 1600, 2560];
+    for w in widths {
+        resize(&screen, w, H);
+        let domain = WindowSizeClass::from_width(px(w));
+        assert_eq!(ui_index(app.get_size_class()), domain.index(), "{w}px");
+        assert_eq!(
+            ui_index(app.global::<PdLayout<'_>>().get_size_class()),
+            domain.index(),
+            "{w}px (global)"
+        );
+        // 2. Exactly one chrome, the one the domain rule names.
+        for chrome in [
+            NavigationChrome::BottomBar,
+            NavigationChrome::Rail,
+            NavigationChrome::Drawer,
+        ] {
+            let expected = usize::from(domain.navigation() == chrome);
+            assert_eq!(count(&app, chrome.name()), expected, "{w}px {chrome:?}");
+        }
+        assert_eq!(
+            app.global::<PdLayout<'_>>().get_panes(),
+            i32::from(domain.panes()),
+            "{w}px panes"
+        );
+        // Single Page Title Rule: exactly one title, in the top bar.
+        assert_eq!(count(&app, "Page title: PocketDev Studio"), 1, "{w}px");
+    }
+
+    // 3. State survives resizing across every breakpoint, up and down.
+    resize(&screen, 360, H);
+    for _ in 0..3 {
+        support::tap(&app, "Tapped 0 times").or_else(|_| {
+            let n = app.get_tap_count();
+            support::tap(&app, &format!("Tapped {n} times"))
+        })?;
+    }
+    app.set_draft_text("survives resizing".into());
+    support::tap(&app, "Health")?; // real tap on the bottom navigation
+    screen.pump();
+    assert_eq!(controller.snapshot().route, Route::Diagnostics);
+    let sweep = [360, 700, 1000, 1400, 1800, 1000, 700, 360, 1800, 360];
+    for w in sweep {
+        resize(&screen, w, H);
+        assert_eq!(app.get_tap_count(), 3, "{w}px");
+        assert_eq!(app.get_draft_text(), "survives resizing", "{w}px");
+        assert_eq!(controller.snapshot().route, Route::Diagnostics, "{w}px");
+        // One navigation model: whichever chrome is shown marks the route.
+        assert_eq!(selected_tabs(&app), ["Health"], "{w}px");
+        assert_eq!(count(&app, "Page title: Diagnostics"), 1, "{w}px");
+    }
+
+    // 4. Overlay reset rule: a size class change closes quick actions...
+    resize(&screen, 360, H);
+    support::tap(&app, "Quick actions")?;
+    screen.pump();
+    assert!(app.get_overlay_open());
+    resize(&screen, 500, H); // same class: stays open
+    assert!(app.get_overlay_open());
+    resize(&screen, 700, H); // Compact → Medium
+    assert!(
+        !app.get_overlay_open(),
+        "overlay survived a size class change"
+    );
+    // ...and so does navigation, a scrim tap and Escape.
+    support::tap(&app, "Quick actions")?;
+    screen.pump();
+    controller.dispatch(AppCommand::Navigate(Route::Home));
+    resize(&screen, 700, H);
+    assert!(!app.get_overlay_open(), "overlay survived navigation");
+    support::tap(&app, "Quick actions")?;
+    screen.pump();
+    assert!(app.get_overlay_open());
+    let tap_at = |x: f32, y: f32| {
+        let position = slint::LogicalPosition::new(x, y);
+        let button = slint::platform::PointerEventButton::Left;
+        app.window()
+            .dispatch_event(WindowEvent::PointerPressed { position, button });
+        app.window()
+            .dispatch_event(WindowEvent::PointerReleased { position, button });
+    };
+    tap_at(20.0, 120.0); // the scrim, above the sheet
+    screen.pump();
+    assert!(
+        !app.get_overlay_open(),
+        "scrim tap did not close the overlay"
+    );
+    support::tap(&app, "Quick actions")?;
+    screen.render(700, H);
+    press(&app, Key::Escape);
+    screen.pump();
+    assert!(!app.get_overlay_open(), "Escape did not close the overlay");
+    // A sheet action works and closes the sheet.
+    support::tap(&app, "Quick actions")?;
+    screen.render(700, H);
+    support::tap(&app, "Switch to Light")?;
+    screen.pump();
+    assert!(!app.get_overlay_open());
+    assert_eq!(app.get_appearance_title(), "Pure Violet · Light");
+
+    // 5. Arrow keys (keyboard, TV D-pad) move along the destinations.
+    resize(&screen, 700, H); // rail
+    support::tap(&app, "Home")?; // focuses the Home item
+    press(&app, Key::DownArrow);
+    screen.pump();
+    assert_eq!(controller.snapshot().route, Route::Workspace);
+    press(&app, Key::UpArrow);
+    press(&app, Key::UpArrow);
+    screen.pump();
+    assert_eq!(controller.snapshot().route, Route::About, "wraps around");
+
+    // 6. The drawer collapses to icons and expands again; route unchanged.
+    resize(&screen, 1000, H);
+    support::tap(&app, "Collapse navigation")?;
+    resize(&screen, 1000, H);
+    assert!(app.get_drawer_collapsed());
+    support::tap(&app, "Expand navigation")?;
+    resize(&screen, 1000, H);
+    assert!(!app.get_drawer_collapsed());
+    assert_eq!(controller.snapshot().route, Route::About);
+
+    // 7. Workspace panes: stacked on Compact/Medium, side by side above.
+    controller.dispatch(AppCommand::Navigate(Route::Workspace));
+    for w in [360, 700, 1000, 1400, 1800] {
+        resize(&screen, w, H);
+        let pos = |label: &str| {
+            ElementHandle::find_by_accessible_label(&app, label)
+                .next()
+                .map(|e| (e.absolute_position(), e.size()))
+                .ok_or_else(|| format!("{label} missing at {w}px"))
+        };
+        let (code, code_size) = pos("Code · main.rs")?;
+        let (term, _) = pos("Terminal")?;
+        let (insp, _) = pos("Layout inspector")?;
+        let panes = WindowSizeClass::from_width(px(w)).panes();
+        match panes {
+            1 => assert!(term.y > code.y && insp.y > term.y && (term.x - code.x).abs() < 0.5),
+            2 => assert!(
+                (term.y - code.y).abs() < 0.5
+                    && term.x >= code.x + code_size.width
+                    && insp.y > code.y
+            ),
+            _ => assert!(
+                (term.y - code.y).abs() < 0.5 && (insp.y - code.y).abs() < 0.5 && insp.x > term.x
+            ),
+        }
+        assert!(
+            overflowing_panes(&app, px(w)).is_empty(),
+            "{w}px: {:?}",
+            overflowing_panes(&app, px(w))
+        );
+    }
+
+    // 8. 320 px phone at 100% and 200% text: nothing on any screen leaves
+    //    the window, and the type scale clamps at 2.0.
+    for (override_px, scale) in [(0.0, 1.0), (20.0, 20.0 / 14.0), (28.0, 2.0), (42.0, 2.0)] {
+        app.set_font_size_override(override_px);
+        resize(&screen, 320, H);
+        assert!(
+            (app.global::<PdType<'_>>().get_scale() - scale).abs() < 1e-3,
+            "font scale for {override_px}px"
+        );
+        for route in [
+            Route::Home,
+            Route::Appearance,
+            Route::Diagnostics,
+            Route::About,
+        ] {
+            controller.dispatch(AppCommand::Navigate(route));
+            resize(&screen, 320, H);
+            let over = overflowing(&app, 320.0);
+            assert!(
+                over.is_empty(),
+                "{route} at {override_px}px text: {over:#?}"
+            );
+        }
+        controller.dispatch(AppCommand::Navigate(Route::Workspace));
+        resize(&screen, 320, H);
+        let over = overflowing_panes(&app, 320.0);
+        assert!(
+            over.is_empty(),
+            "Workspace at {override_px}px text: {over:#?}"
+        );
+    }
+    // State is still intact after all of it.
+    assert_eq!(app.get_tap_count(), 3);
+    assert_eq!(app.get_draft_text(), "survives resizing");
+
+    app.hide()?;
+    Ok(())
+}
+
+/// Workspace panes (whose code lines may be clipped by design) and the
+/// window chrome must lie inside the window.
+fn overflowing_panes(app: &AppWindow, width: f32) -> Vec<String> {
+    ["Code · main.rs", "Terminal", "Layout inspector", "Top bar"]
+        .into_iter()
+        .filter_map(|label| {
+            let e = ElementHandle::find_by_accessible_label(app, label).next()?;
+            let x = e.absolute_position().x;
+            (x < -0.5 || x + e.size().width > width + 0.5)
+                .then(|| format!("{label} x={x} w={}", e.size().width))
+        })
+        .collect()
+}

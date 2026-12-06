@@ -9,6 +9,7 @@
 pub mod error;
 pub mod id;
 pub mod install_state;
+pub mod layout;
 pub mod platform;
 pub mod redact;
 pub mod time;
@@ -16,5 +17,6 @@ pub mod time;
 pub use error::{ErrorKind, PdError, PdResult};
 pub use id::Id;
 pub use install_state::{InstallState, TransitionError};
+pub use layout::{MAX_FONT_SCALE, NavigationChrome, Route, WindowSizeClass};
 pub use platform::{Capability, Platform, Support};
 pub use time::Timestamp;

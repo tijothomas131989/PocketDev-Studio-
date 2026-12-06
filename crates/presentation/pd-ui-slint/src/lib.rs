@@ -4,6 +4,7 @@
 //! presenters that turn domain data into immutable view models. Presenters
 //! are pure functions and are unit tested without a window.
 
+mod navigation;
 mod self_check;
 mod shell;
 mod sink;

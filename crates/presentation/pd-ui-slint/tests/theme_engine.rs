@@ -65,14 +65,22 @@ fn theme_engine_end_to_end() -> Result<(), Box<dyn std::error::Error>> {
 
     // 2b. Real taps (pointer events at the element's position) reach the
     //     controller through hit-testing, the callbacks and the sink.
+    //     The swatches live on the Themes screen, reached through the bottom
+    //     navigation (480 px is Compact).
+    screen.render(W, H);
+    support::tap(&app, "Themes")?;
     screen.render(W, H);
     support::tap(&app, "Arctic Cyan")?;
     support::tap(&app, "Dark")?;
     screen.pump();
     assert_eq!(app.get_appearance_title(), "Arctic Cyan · Light");
+    support::tap(&app, "Home")?;
+    screen.render(W, H);
     support::tap(&app, "Tapped 7 times")?;
     screen.pump();
     assert_eq!(app.get_tap_count(), 8);
+    support::tap(&app, "Themes")?;
+    screen.render(W, H);
     support::tap(&app, "Dark")?;
     support::tap(&app, "Botanical Citrus")?;
     screen.pump();

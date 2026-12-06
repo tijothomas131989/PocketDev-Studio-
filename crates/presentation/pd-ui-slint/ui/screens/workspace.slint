@@ -1,0 +1,75 @@
+// Multi-pane workspace (Constitution §5.2). Panes are positioned by the size
+// class, not created per size class: resizing moves the same elements, so
+// their state (scroll position, and later editor cursors and PTY sessions)
+// survives every breakpoint.
+
+import { ScrollView } from "std-widgets.slint";
+import { PocketDevTheme, PdLayout, PdMetrics } from "../theme/tokens.slint";
+import { CardA, CodeSurface, TerminalSurface } from "../theme/components.slint";
+import { LayoutSummary } from "home.slint";
+
+export component WorkspaceScreen inherits ScrollView {
+    in property <length> window-width;
+
+    property <int> n: PdLayout.panes;
+    property <length> gap: PdMetrics.gap;
+    property <length> pad: PdLayout.page-padding;
+    property <length> inner: self.visible-width - 2 * self.pad;
+    property <length> pane-w: self.n == 1 ? self.inner : (self.inner - self.gap * (self.n - 1)) / self.n;
+    // Side-by-side panes share one height: at least their content, and
+    // otherwise as tall as the visible area allows.
+    property <length> row-h: max(code.preferred-height, terminal.preferred-height,
+        self.n == 3 ? inspector.preferred-height : 0px,
+        self.visible-height - 2 * self.pad - (self.n == 2 ? inspector.preferred-height + self.gap : 0px));
+
+    viewport-width: self.visible-width;
+    viewport-height: self.n == 1
+        ? code.preferred-height + terminal.preferred-height + inspector.preferred-height + 2 * self.gap + 2 * self.pad
+        : self.n == 2
+        ? self.row-h + self.gap + inspector.preferred-height + 2 * self.pad
+        : self.row-h + 2 * self.pad;
+
+    code := CodeSurface {
+        x: root.pad;
+        y: root.pad;
+        width: root.pane-w;
+        height: root.n == 1 ? self.preferred-height : root.row-h;
+        caption: "Code · main.rs";
+        lines: [
+            { tokens: [{ text: "// panes move; they are never rebuilt", kind: 4 }] },
+            { tokens: [{ text: "fn", kind: 1 }, { text: "panes(class: SizeClass) -> u8 {", kind: 0 }] },
+            { tokens: [{ text: "    match", kind: 1 }, { text: "class {", kind: 0 }] },
+            { tokens: [{ text: "        Compact | Medium =>", kind: 0 }, { text: "1", kind: 3 }, { text: ",", kind: 0 }] },
+            { tokens: [{ text: "        ExtraLarge =>", kind: 0 }, { text: "3", kind: 3 }, { text: ",", kind: 0 }] },
+            { tokens: [{ text: "        _ =>", kind: 0 }, { text: "2", kind: 3 }, { text: ",", kind: 0 }] },
+            { tokens: [{ text: "    }", kind: 0 }] },
+            { tokens: [{ text: "}", kind: 0 }] },
+        ];
+    }
+    terminal := TerminalSurface {
+        x: root.n == 1 ? root.pad : root.pad + root.pane-w + root.gap;
+        y: root.n == 1 ? code.y + code.height + root.gap : root.pad;
+        width: root.pane-w;
+        height: root.n == 1 ? self.preferred-height : root.row-h;
+        caption: "Terminal";
+        lines: [
+            { spans: [{ text: "~/pocketdev", ansi: 1 }, { text: "$ cargo xtask ci", ansi: 0 }] },
+            { spans: [{ text: "ok", ansi: 2 }, { text: "fmt clippy test deny layers colors", ansi: 7 }] },
+            { spans: [{ text: "warn", ansi: 3 }, { text: "err", ansi: 4 }, { text: "magenta", ansi: 5 }, { text: "cyan", ansi: 6 }] },
+            { spans: [{ text: "~/pocketdev", ansi: 1 }, { text: "$", ansi: 0 }] },
+        ];
+    }
+    inspector := CardA {
+        x: root.n == 3 ? root.pad + 2 * (root.pane-w + root.gap) : root.pad;
+        y: root.n == 1 ? terminal.y + terminal.height + root.gap
+            : root.n == 2 ? root.pad + root.row-h + root.gap : root.pad;
+        width: root.n == 3 ? root.pane-w : root.inner;
+        height: root.n == 3 ? root.row-h : self.preferred-height;
+        accessible-role: groupbox;
+        accessible-label: "Layout inspector";
+        LayoutSummary {
+            padding: 16px;
+            window-width: root.window-width;
+        }
+    }
+}

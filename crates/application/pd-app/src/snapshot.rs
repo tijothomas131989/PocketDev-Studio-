@@ -1,7 +1,7 @@
 //! Immutable state handed to the UI. Snapshots are plain data, so rendering
 //! never reaches back into application state.
 
-use pd_core::Timestamp;
+use pd_core::{Route, Timestamp};
 use pd_theme_model::Appearance;
 
 /// Everything the UI needs to render, at one point in time.
@@ -15,6 +15,9 @@ pub struct AppSnapshot {
     pub appearance: Appearance,
     /// Replace animations with instant changes (accessibility setting).
     pub reduced_motion: bool,
+    /// The current top-level destination (the single navigation model:
+    /// bottom bar, rail and drawer all show and change this one value).
+    pub route: Route,
 }
 
 impl AppSnapshot {
@@ -24,6 +27,7 @@ impl AppSnapshot {
             self_check: SelfCheckState::NotRun,
             appearance: Appearance::default(),
             reduced_motion: false,
+            route: Route::Home,
         }
     }
 }
