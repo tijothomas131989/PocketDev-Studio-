@@ -191,6 +191,23 @@ jobs:
         run: |
           brew install xcodegen
           xcodegen generate
+          # Ad-hoc signed ("-"), as Xcode does for simulator runs: the Keychain
+          # refuses apps without a signature (errSecMissingEntitlement).
           xcodebuild build -project PocketDevStudio.xcodeproj -scheme PocketDevStudio \
             -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
-            CODE_SIGNING_ALLOWED=NO
+            -derivedDataPath build CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=NO
+      # Milestone 0.7 gate on iOS: the app opens its encrypted database with a
+      # Keychain-held KEK on a simulator, twice (console output is checked).
+      - name: Run the app on an iOS simulator
+        env:
+          SMOKE_LOG_DIR: ${{ runner.temp }}
+        run: |
+          APP="$(find platforms/ios/build/Build/Products -name 'PocketDevStudio.app' -path '*iphonesimulator*' | head -n 1)"
+          test -d "$APP" || { echo "simulator app not found"; exit 1; }
+          bash platforms/ios/ci-smoke.sh "$APP"
+      - uses: actions/upload-artifact@v5
+        if: always()
+        with:
+          name: ios-simulator-logs
+          path: ${{ runner.temp }}/ios-*
+          if-no-files-found: ignore
