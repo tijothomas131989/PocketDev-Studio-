@@ -141,10 +141,10 @@ fn slint_files(dir: &Path, out: &mut Vec<PathBuf>) -> std::io::Result<()> {
     Ok(())
 }
 
-/// Scans every `.slint` file in `crates/` and `apps/` outside [`THEME_DIR`].
+/// Scans every `.slint` file in `crates/`, `apps/` and `spikes/` outside [`THEME_DIR`].
 pub fn check(root: &Path) -> Result<usize, Vec<String>> {
     let mut files = Vec::new();
-    for dir in ["crates", "apps"] {
+    for dir in ["crates", "apps", "spikes"] {
         slint_files(&root.join(dir), &mut files).map_err(|e| vec![format!("{dir}: {e}")])?;
     }
     let theme_dir = root.join(THEME_DIR);

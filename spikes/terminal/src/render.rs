@@ -181,7 +181,7 @@ impl Glyphs {
     /// Glyphs rasterized so far.
     #[cfg(test)]
     #[must_use]
-    pub fn len(&self) -> usize {
+    pub fn glyph_count(&self) -> usize {
         self.cache.len()
     }
 
@@ -283,7 +283,7 @@ impl RasterRenderer {
     #[cfg(test)]
     #[must_use]
     pub fn cached_glyphs(&self) -> usize {
-        self.glyphs.len()
+        self.glyphs.glyph_count()
     }
 
     /// Moves pixels up for scrolled lines, redraws changed rows.

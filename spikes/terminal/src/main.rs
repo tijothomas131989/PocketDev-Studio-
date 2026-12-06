@@ -13,25 +13,7 @@
 //! renderers. These numbers rank the two approaches and show where time
 //! goes; the decision is confirmed on a mid-range phone (see the report).
 
-/// Slint-generated UI types. Lint exemptions apply to generated code only.
-#[allow(
-    missing_debug_implementations,
-    clippy::all,
-    clippy::pedantic,
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::todo,
-    clippy::print_stdout,
-    clippy::print_stderr
-)]
-mod ui {
-    slint::include_modules!();
-}
-
 mod bench;
-mod grid;
-mod render;
 
 // A command-line tool: errors go to stderr.
 #[allow(clippy::print_stderr)]

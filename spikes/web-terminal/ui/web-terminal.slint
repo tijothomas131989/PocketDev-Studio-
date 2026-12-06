@@ -1,0 +1,43 @@
+// Spike S1.3: a remote shell in the browser. The screen is drawn by the S1.2
+// renderer C (one image per row); every colour comes from Rust.
+export component WebTerminal inherits Window {
+    in property <[image]> rows;
+    in property <length> cell-h;
+    in property <length> screen-w;
+    in property <color> screen-bg;
+    in property <color> status-fg;
+    in property <string> status;
+    // Text typed or a special key, as Slint reports it in `KeyEvent.text`.
+    callback key(string, bool);
+
+    title: "PocketDev gateway spike";
+    background: screen-bg;
+    preferred-width: screen-w;
+    preferred-height: rows.length * cell-h + 24px;
+
+    keys := FocusScope {
+        key-pressed(event) => {
+            root.key(event.text, event.modifiers.control);
+            accept
+        }
+    }
+
+    for img[i] in rows: Image {
+        x: 0;
+        y: i * cell-h;
+        source: img;
+        image-rendering: pixelated;
+    }
+
+    Text {
+        x: 4px;
+        y: rows.length * cell-h + 4px;
+        text: status;
+        color: status-fg;
+        font-size: 13px;
+    }
+
+    init => {
+        keys.focus();
+    }
+}

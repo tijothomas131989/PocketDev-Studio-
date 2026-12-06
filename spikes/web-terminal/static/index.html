@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>PocketDev gateway spike</title>
+  <style>
+    html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: #1e1e2e; }
+    #canvas { display: block; width: 100vw !important; height: 100dvh !important; outline: none; }
+  </style>
+</head>
+<body>
+  <!-- Open as  index.html#token=<token>[&gw=ws://127.0.0.1:7681]. The
+       fragment is never sent to any server. -->
+  <canvas id="canvas"></canvas>
+  <script type="module">
+    import init from "./pd_spike_web_terminal.js";
+    init().catch((e) => {
+      if (!String(e).includes("Using exceptions for control flow")) console.error(e);
+    });
+  </script>
+</body>
+</html>

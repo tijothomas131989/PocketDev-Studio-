@@ -10,6 +10,7 @@
 //! | `crates/presentation/*`   | Presentation   |
 //! | `crates/platform/*`       | Platform       |
 //! | `apps/*`                  | App (composition root) |
+//! | `spikes/*`                | Spike (throwaway experiments, Part 4 S1) |
 //! | `xtask`                   | Tooling        |
 //!
 //! Rules checked:
@@ -21,6 +22,8 @@
 //! 4. Domain, Application, Infrastructure and Tooling crates must also declare
 //!    `#![forbid(unsafe_code)]` at the crate root, which cannot be overridden.
 //!    Presentation and App crates host Slint-generated code and rely on deny.
+//! 5. Spikes may use any layer and each other, but nothing else may depend
+//!    on a spike, so experiments never become part of the product by accident.
 
 use std::collections::BTreeSet;
 use std::fmt;
@@ -36,6 +39,7 @@ pub enum Layer {
     Presentation,
     Platform,
     App,
+    Spike,
     Tooling,
 }
 
@@ -53,14 +57,15 @@ const APPLICATION_EXTERNAL_ALLOW: &[&str] = &["thiserror", "serde", "tracing", "
 
 /// The dependency rule. `from` may depend on `to`.
 pub fn allowed(from: Layer, to: Layer) -> bool {
-    use Layer::{App, Application, Domain, Infrastructure, Platform, Presentation, Tooling};
+    use Layer::{App, Application, Domain, Infrastructure, Platform, Presentation, Spike, Tooling};
     match from {
         Domain => to == Domain,
         Application => matches!(to, Domain | Application),
         Infrastructure => matches!(to, Domain | Application | Infrastructure | Platform),
         Presentation => matches!(to, Domain | Application | Presentation),
         Platform => matches!(to, Domain | Application | Platform),
-        App => !matches!(to, App | Tooling),
+        App => !matches!(to, App | Spike | Tooling),
+        Spike => to != Tooling,
         Tooling => false,
     }
 }
@@ -100,6 +105,7 @@ pub fn layer_of(rel_path: &str) -> Option<Layer> {
         (Some("crates"), Some("presentation")) => Some(Layer::Presentation),
         (Some("crates"), Some("platform")) => Some(Layer::Platform),
         (Some("apps"), Some(_)) => Some(Layer::App),
+        (Some("spikes"), Some(_)) => Some(Layer::Spike),
         (Some("xtask"), _) => Some(Layer::Tooling),
         _ => None,
     }
@@ -117,7 +123,7 @@ pub fn check(packages: &[Package]) -> Vec<String> {
     for pkg in packages {
         let Some(layer) = layer_of(&pkg.rel_path) else {
             violations.push(format!(
-                "{} at '{}' is outside every layer folder (crates/<layer>/, apps/, xtask)",
+                "{} at '{}' is outside every layer folder (crates/<layer>/, apps/, spikes/, xtask)",
                 pkg.name, pkg.rel_path
             ));
             continue;
@@ -424,6 +430,29 @@ mod tests {
     }
 
     #[test]
+    fn spikes_may_use_anything_but_nothing_may_use_a_spike() {
+        let mut ws = healthy();
+        ws.push(pkg(
+            "spike-a",
+            "spikes/a",
+            &[("pd-storage", true), ("app", true)],
+        ));
+        ws.push(pkg("spike-b", "spikes/b", &[("spike-a", true)]));
+        assert_eq!(check(&ws), Vec::<String>::new());
+        ws[4].deps.push(Dep {
+            name: "spike-a".into(),
+            internal: true,
+            dev_only: false,
+        });
+        let v = check(&ws);
+        assert_eq!(v.len(), 1, "{v:?}");
+        assert!(
+            v[0].contains("app (App) depends on spike-a (Spike)"),
+            "{v:?}"
+        );
+    }
+
+    #[test]
     fn unclassified_location_is_rejected() {
         let mut ws = healthy();
         ws.push(pkg("stray", "misc/stray", &[]));
@@ -440,11 +469,20 @@ mod tests {
             Presentation,
             Platform,
             App,
+            Spike,
             Tooling,
         ];
         for l in all {
-            assert_eq!(allowed(App, l), !matches!(l, App | Tooling));
-            assert!(!allowed(l, App), "{l} may not depend on a composition root");
+            assert_eq!(allowed(App, l), !matches!(l, App | Spike | Tooling));
+            assert!(
+                !allowed(l, App) || l == Spike,
+                "{l} may not depend on a composition root"
+            );
+            assert!(
+                !allowed(l, Spike) || l == Spike,
+                "{l} may not depend on a spike"
+            );
+            assert_eq!(allowed(Spike, l), l != Tooling);
             assert!(
                 !allowed(l, Tooling),
                 "{l} may not depend on repository tooling"

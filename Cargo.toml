@@ -19,8 +19,10 @@ members = [
     "apps/desktop",
     "apps/mobile",
     "apps/web",
-    "apps/exec-probe",
-    "apps/spike-terminal",
+    "spikes/exec-probe",
+    "spikes/terminal",
+    "spikes/gateway",
+    "spikes/web-terminal",
     "xtask",
 ]
 default-members = [
@@ -39,8 +41,10 @@ default-members = [
     "crates/platform/pd-platform-android",
     "crates/presentation/pd-ui-slint",
     "apps/desktop",
-    "apps/exec-probe",
-    "apps/spike-terminal",
+    "spikes/exec-probe",
+    "spikes/terminal",
+    "spikes/gateway",
+    "spikes/web-terminal",
 ]
 
 [workspace.package]

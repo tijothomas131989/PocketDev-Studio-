@@ -5,7 +5,7 @@
 A cross-platform, AI-assisted development workstation built with a **Rust core** and
 **Slint UI**. It has no garbage collector. Targets: Android, iOS/iPadOS, Windows, macOS and Web.
 
-> Status: **Foundation milestone 0.8** (encrypted settings, incident history, sanitised health reports). Stage 0 sign-off waits on the full CI run and device checks; see `docs/PROGRESS.md`.
+> Status: **Stage 0 built and green on the full CI matrix** (Linux, Windows, macOS, web, Android emulator, iOS simulator). **Spike S1** results are in `docs/spikes/S1-report.md`. Stage 0 sign-off and spike S1.4 wait on device checks; see `docs/PROGRESS.md`.
 > See `docs/FOUNDATION_PLAN.md` for the full plan.
 > `docs/PROJECT_SAFETY_PLAN.md`: backups, milestone tags, and the two-tier CI that keeps us inside the Actions budget.
 
@@ -37,5 +37,6 @@ Linux also needs: `libfontconfig1-dev libxkbcommon-dev libxkbcommon-x11-0 libway
 - `crates/presentation/pd-ui-slint`: the single shared Slint UI, its presenters, the theme layer (`ui/theme/`), the adaptive shell (`ui/shell/`) and screens (`ui/screens/`)
 - `apps/desktop`, `apps/mobile`, `apps/web`: composition roots per platform family
 - `platforms/*`: native packaging shells (Android Gradle, iOS XcodeGen, macOS, Windows), each with a README
+- `spikes/*`: spike S1 experiments (exec probe, terminal renderers, web gateway and client); never shipped, and no product crate may depend on them
 - `xtask`: repository automation
 - `assets/icon`: transparent app icon sets for every platform

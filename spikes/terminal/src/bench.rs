@@ -10,9 +10,9 @@ use slint::platform::software_renderer::{MinimalSoftwareWindow, RepaintBufferTyp
 use slint::platform::{Platform, WindowAdapter};
 use slint::{ComponentHandle as _, PhysicalSize, PlatformError, Rgb8Pixel};
 
-use crate::grid::{DEFAULT_BG, Damage, Screen, Terminal};
-use crate::render::{Metrics, RasterRenderer, RowImagesRenderer, RowsRenderer};
-use crate::ui::{RasterView, RowImagesView, RowsView};
+use pd_spike_terminal::grid::{DEFAULT_BG, Damage, Screen, Terminal};
+use pd_spike_terminal::render::{Metrics, RasterRenderer, RowImagesRenderer, RowsRenderer};
+use pd_spike_terminal::ui::{RasterView, RowImagesView, RowsView};
 
 const FONT_PX: f32 = 14.0;
 const FRAMES: usize = 240;

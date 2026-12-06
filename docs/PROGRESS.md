@@ -630,7 +630,40 @@ then passed in all 15 jobs (run 47671922587, after two iOS fixes).
 Still needed from you: a mirror clone on your own computer, pushing the tags, and protecting
 `main`.
 
-## Next: Stage 0 sign-off, then spike S1
-Once the device checks above pass (CI is green), Stage 0 is signed off. Next is the S1 spikes from
-FOUNDATION_PLAN Part 4: terminal renderer performance, Android W^X `libproot.so` exec, iOS
-Slint on device, and the web WS gateway shell.
+## S1: Spikes (three answered, one waiting on a device)
+Full report: `docs/spikes/S1-report.md`; decisions: ADR 0009. Spike code lives in `spikes/`, a
+new layer: a spike may use anything, and `check-layers` rejects any product crate that depends on
+one. The Android experiments sit behind the mobile app's `spikes` feature, which only the CI APK
+enables.
+
+| Spike | Result | Evidence |
+|---|---|---|
+| S1.1 Android W^X | **Answered.** On Android 14: a packaged program runs from `nativeLibraryDir`; the same file in writable storage is refused (EACCES); proot runs from `nativeLibraryDir` as fake root; **the refused file runs through proot**. proot start-up: median 204 ms (emulator). | full CI run 47676037911 (15/15 jobs) |
+| S1.2 Terminal renderer | **Answered: one raster image per row (renderer C).** Exact grid. Typing frame p95 0.16–0.25 ms; streaming close to the best. Slint `Text` drifts off the grid unless corrected and always draws ligatures (`-->`). | `docs/evidence/s1.2-benchmark.md`, `s1.2-renderer-*.png` |
+| S1.3 Web gateway | **Answered.** A real `bash` runs in the browser through the Slint/wasm client. Keystroke echo median 0.9–1.0 ms on loopback. Wrong token, input before auth and a foreign `Origin` (HTTP 403) are refused. | `spikes/gateway/tests/session.rs`; `spikes/web-terminal/scripts/run-e2e.sh`; `s1.3-web-terminal.png` |
+| S1.4 iOS on device | **Waiting on you**: needs a Mac, an iPhone and an Apple ID. Steps and checklist are in the report. The simulator passes in CI. | — |
+
+**Bugs and surprises found**
+- Termux's proot also needs `libandroid-shmem.so`. The first emulator run could not link proot
+  until it was packaged as well.
+- Slint `Text` uses the font's fractional advance (8.4 px on an 8 px grid), so runs drift; fixed
+  for the comparison with `letter-spacing`.
+- `ab_glyph`'s `pt_to_px_scale` assumes 96 dpi points; em-based scaling is needed to match Slint.
+- A cross-origin test page on `about:blank` never reached the gateway, because Chromium dropped
+  it first. The test now uses a real second origin (`http://localhost:8080`), and the gateway
+  logs the refused origin.
+- The disk allowance filled up (57 GB of build output). Cross-target build caches were cleared.
+
+**Local gate:** `cargo xtask ci` passes (23 crates; layer and colour checks now cover `spikes/`).
+
+**Still open:** phone measurements (proot start-up on ARM64, terminal frame times), S1.4 on an
+iPhone, and the Stage 0 device checks listed above.
+
+## Next: Stage 1 (terminal foundation)
+Stage 1 builds the terminal from the S1.2 result. It covers:
+- the screen model (choose `alacritty_terminal` or grow the spike's `vte` screen);
+- renderer C with scale-factor rasterisation, cursor, selection, wide characters and faster
+  blending;
+- on the web, binding to the remote session through the gateway protocol from S1.3.
+
+Stage 0 sign-off and S1.4 can complete in parallel once the device checks are done.

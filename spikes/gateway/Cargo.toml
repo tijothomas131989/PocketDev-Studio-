@@ -1,0 +1,20 @@
+[package]
+name = "pd-spike-gateway"
+description = "Spike S1.3: a WebSocket gateway that runs a shell in a PTY for the web client (localhost, token and Origin checked)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+authors.workspace = true
+
+[dependencies]
+tokio = { workspace = true, features = ["net", "macros", "rt-multi-thread", "sync", "time"] }
+tokio-tungstenite = "0.28"
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
+portable-pty = "0.9"
+getrandom.workspace = true
+subtle.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

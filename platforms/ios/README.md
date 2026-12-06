@@ -1,7 +1,12 @@
 # iOS / iPadOS shell
 
-Status: **written but not yet run.** It needs a Mac with Xcode, so it has not been verified.
-The Rust side already passes `cargo check -p pocketdev-mobile --target aarch64-apple-ios`.
+Status: **verified on the iOS simulator in CI** (encrypted storage with a Keychain-held key,
+self-check, restart; `platforms/ios/ci-smoke.sh`). **Not yet run on a physical device**: see
+spike S1.4 in `docs/spikes/S1-report.md` for the steps and what to check.
+
+Simulator builds embed `Simulator.entitlements` (via `apps/mobile/build.rs`), because Cargo, not
+Xcode, links the executable and the simulator's Keychain refuses an app without entitlements.
+Device builds get their entitlements from code signing.
 
 ## Build and run
 ```bash
