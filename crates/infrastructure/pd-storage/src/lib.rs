@@ -10,11 +10,13 @@
 #![forbid(unsafe_code)]
 
 mod db;
+mod export;
 mod lazy;
 mod migrations;
 mod probe;
 
 pub use db::{DATABASE_FILE, DbStatus, EncryptedDb};
+pub use export::FolderExporter;
 pub use lazy::LazyStore;
 pub use migrations::{MIGRATIONS, Migration, SCHEMA_VERSION};
 pub use probe::StorageProbe;

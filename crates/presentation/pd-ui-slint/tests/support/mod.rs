@@ -7,10 +7,14 @@ use std::rc::Rc;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use pd_app::{AppController, AppPorts, AppSnapshot};
+use pd_app::{AppController, AppInfo, AppPorts};
 use pd_core::Timestamp;
-use pd_ports::{BoxTask, CancellationToken, Clock, Executor, LogReader, LogRecord, SnapshotSink};
+use pd_ports::{
+    BoxFuture, BoxTask, CancellationToken, Clock, Executor, ExportFile, KeyValueStore, LogReader,
+    LogRecord, ReportExporter, StorageError,
+};
 use pd_theme_model::Rgba;
+use pd_ui_slint::UiPorts;
 use slint::Rgb8Pixel;
 use slint::platform::software_renderer::{MinimalSoftwareWindow, RepaintBufferType};
 use slint::platform::{EventLoopProxy, Platform, WindowAdapter};
@@ -164,14 +168,52 @@ impl LogReader for NoLogs {
     }
 }
 
-/// Controller wired to inert ports and the UI's sink.
-pub fn controller(sink: Arc<dyn SnapshotSink<AppSnapshot>>) -> AppController {
+/// A store with nothing in it that accepts no writes (never reached: the
+/// idle executor runs no tasks).
+struct NoStore;
+impl KeyValueStore for NoStore {
+    fn get<'a>(
+        &'a self,
+        _: &'a str,
+        _: &'a str,
+    ) -> BoxFuture<'a, Result<Option<Vec<u8>>, StorageError>> {
+        Box::pin(async { Ok(None) })
+    }
+    fn put<'a>(
+        &'a self,
+        _: &'a str,
+        _: &'a str,
+        _: Vec<u8>,
+    ) -> BoxFuture<'a, Result<(), StorageError>> {
+        Box::pin(async { Err(StorageError::Unavailable("test store".into())) })
+    }
+    fn delete<'a>(&'a self, _: &'a str, _: &'a str) -> BoxFuture<'a, Result<(), StorageError>> {
+        Box::pin(async { Ok(()) })
+    }
+}
+
+struct NoExport;
+impl ReportExporter for NoExport {
+    fn export(&self, _: Vec<ExportFile>) -> BoxFuture<'_, Result<String, String>> {
+        Box::pin(async { Err("not in tests".to_owned()) })
+    }
+}
+
+/// Controller wired to inert ports and the UI's own ports.
+pub fn controller(ui: UiPorts) -> AppController {
     AppController::new(AppPorts {
         executor: Arc::new(IdleExecutor::default()),
         clock: Arc::new(FixedClock),
         logs: Arc::new(NoLogs),
-        sink,
+        sink: ui.sink,
         probes: Vec::new(),
+        store: Arc::new(NoStore),
+        clipboard: ui.clipboard,
+        exporter: Arc::new(NoExport),
+        app: AppInfo {
+            version: env!("CARGO_PKG_VERSION"),
+            platform: pd_core::Platform::current(),
+        },
     })
 }
 

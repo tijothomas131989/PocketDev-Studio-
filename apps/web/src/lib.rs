@@ -10,7 +10,7 @@
 pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     use std::sync::Arc;
 
-    use pd_app::{AppController, AppPorts};
+    use pd_app::{AppController, AppInfo, AppPorts};
     use pd_observability::ObservabilityConfig;
     use pd_ports::Clock;
     use pd_runtime_exec::{SystemClock, WasmExecutor};
@@ -20,12 +20,20 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     let logs = pd_observability::init(ObservabilityConfig::default(), Arc::clone(&clock))?;
     let executor = Arc::new(WasmExecutor::new());
 
-    let (window, _controller) = pd_ui_slint::launch(|sink| {
+    let (window, _controller) = pd_ui_slint::launch(|ui| {
         AppController::new(AppPorts {
             executor,
             clock,
             logs,
-            sink,
+            sink: ui.sink,
+            // Slint's web backend has no clipboard: use the browser's.
+            clipboard: Arc::new(pd_platform_web::WebClipboard),
+            exporter: Arc::new(pd_platform_web::DownloadExporter),
+            store: Arc::new(pd_platform_web::WebStore),
+            app: AppInfo {
+                version: env!("CARGO_PKG_VERSION"),
+                platform: pd_core::Platform::Web,
+            },
             // Known answers only: a timed Argon2id run would block the
             // browser's single (UI) thread. Storage is IndexedDB encrypted
             // under a non-extractable WebCrypto key.

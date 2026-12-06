@@ -15,6 +15,7 @@ export component AppearanceScreen inherits Page {
     in property <string> appearance-title;
     in property <bool> dark-mode;
     in property <bool> reduced-motion;
+    in property <string> settings-status;
     in property <[FamilyChip]> families-top;
     in property <[FamilyChip]> families-bottom;
     callback select-family(int);
@@ -74,6 +75,10 @@ export component AppearanceScreen inherits Page {
                 }
             }
         }
+    }
+    CaptionText {
+        text: root.settings-status;
+        accessible-role: text;
     }
     CaptionText {
         text: "Every colour is derived from five seeds per mode and audited for contrast at build time.";

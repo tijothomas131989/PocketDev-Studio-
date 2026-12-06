@@ -11,12 +11,12 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use pd_app::{AppController, AppPorts};
+use pd_app::{AppController, AppInfo, AppPorts};
 use pd_crypto::{KdfParams, KdfTimingProbe, KnownAnswerProbe};
 use pd_observability::ObservabilityConfig;
 use pd_ports::Clock;
 use pd_runtime_exec::{SystemClock, TokioExecutor};
-use pd_storage::StorageProbe;
+use pd_storage::{FolderExporter, StorageProbe};
 use slint::ComponentHandle as _;
 
 /// Where the database and its wrapped key live. `POCKETDEV_DATA_DIR`
@@ -49,14 +49,23 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Opened on first use, on a worker (the startup self-check opens it).
     let dir = data_dir();
     let vault = pd_vault::platform_vault(&dir);
+    // Reports go to Downloads when there is one, else next to the data.
+    let exporter = Arc::new(FolderExporter::downloads_or(dir.join("reports")));
     let store = Arc::new(pd_storage::open_app_store(dir, vault));
 
-    let (window, _controller) = pd_ui_slint::launch(|sink| {
+    let (window, _controller) = pd_ui_slint::launch(|ui| {
         AppController::new(AppPorts {
             executor: executor.clone(),
             clock,
             logs,
-            sink,
+            sink: ui.sink,
+            clipboard: ui.clipboard,
+            exporter,
+            store: store.clone(),
+            app: AppInfo {
+                version: env!("CARGO_PKG_VERSION"),
+                platform: pd_core::Platform::current(),
+            },
             probes: vec![
                 Arc::new(KnownAnswerProbe),
                 Arc::new(KdfTimingProbe {

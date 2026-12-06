@@ -14,18 +14,31 @@ export struct CheckRow {
     passed: bool,
 }
 
+export struct IncidentRow {
+    check: string,
+    detail: string,
+    when: string,
+}
+
 export component DiagnosticsScreen inherits Page {
     in property <[CapabilityRow]> capabilities;
     in property <string> self-check-status;
     in property <bool> self-check-running;
     in property <[CheckRow]> checks;
+    in property <[IncidentRow]> incidents;
+    in property <string> report-status;
+    in property <bool> report-busy;
     callback run-self-check();
+    callback copy-report();
+    callback export-report();
 
     CardA {
         VerticalLayout {
             padding: 12px;
             spacing: 4px;
-            SectionTitle { text: "Self-check"; }
+            // CURRENT HEALTH: only the latest run. Past failures are in
+            // the incident history below, never mixed in here.
+            SectionTitle { text: "Current health"; }
             HorizontalLayout {
                 alignment: center;
                 spacing: 12px;
@@ -46,10 +59,10 @@ export component DiagnosticsScreen inherits Page {
             }
             // Tabular rows align to their columns (documented exception).
             for check in root.checks: HorizontalLayout {
-                min-height: PdMetrics.touch-target;
                 spacing: 12px;
                 Text {
                     text: check.passed ? "PASS" : "FAIL";
+                    min-height: PdMetrics.touch-target;
                     // Fixed status column so every name starts at the same x.
                     min-width: PdType.body * 3;
                     horizontal-stretch: 0;
@@ -87,6 +100,79 @@ export component DiagnosticsScreen inherits Page {
                     text: "Run self-check again";
                     enabled: !root.self-check-running;
                     clicked => { root.run-self-check(); }
+                }
+            }
+        }
+    }
+
+    CardA {
+        VerticalLayout {
+            padding: 12px;
+            spacing: 4px;
+            SectionTitle { text: "Incident history"; }
+            if root.incidents.length == 0: Text {
+                text: "No incidents recorded. Failed checks are kept here across restarts.";
+                font-size: PdType.body;
+                wrap: word-wrap;
+                horizontal-alignment: center;
+                color: PocketDevTheme.text-secondary;
+            }
+            for incident in root.incidents: VerticalLayout {
+                padding-top: 6px;
+                padding-bottom: 6px;
+                accessible-role: text;
+                accessible-label: incident.check + ": " + incident.detail + ". " + incident.when;
+                Text {
+                    text: incident.check;
+                    font-size: PdType.body;
+                    font-weight: 600;
+                    horizontal-alignment: left;
+                    wrap: word-wrap;
+                    color: PocketDevTheme.status-error;
+                }
+                Text {
+                    text: incident.detail;
+                    font-size: PdType.caption;
+                    horizontal-alignment: left;
+                    wrap: word-wrap;
+                    color: PocketDevTheme.text-primary;
+                }
+                Text {
+                    text: incident.when;
+                    font-size: PdType.caption;
+                    horizontal-alignment: left;
+                    wrap: word-wrap;
+                    color: PocketDevTheme.text-muted;
+                }
+            }
+        }
+    }
+
+    CardA {
+        VerticalLayout {
+            padding: 12px;
+            spacing: 8px;
+            SectionTitle { text: "Health report"; }
+            Text {
+                text: root.report-status;
+                font-size: PdType.body;
+                wrap: word-wrap;
+                horizontal-alignment: center;
+                color: PocketDevTheme.text-secondary;
+                accessible-role: text;
+            }
+            HorizontalLayout {
+                alignment: center;
+                spacing: 12px;
+                PrimaryButton {
+                    text: "Copy report";
+                    enabled: !root.report-busy;
+                    clicked => { root.copy-report(); }
+                }
+                PrimaryButton {
+                    text: "Export";
+                    enabled: !root.report-busy;
+                    clicked => { root.export-report(); }
                 }
             }
         }

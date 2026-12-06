@@ -26,7 +26,8 @@ launch() {
   xcrun simctl launch --console-pty --terminate-running-process "$UDID" "$BUNDLE" > "$log" 2>&1 &
   local pid=$!
   for _ in $(seq 1 60); do
-    if grep -qE "self-check (passed|found problems)" "$log"; then break; fi
+    if grep -qE "self-check (passed|found problems)" "$log" \
+      && grep -qE "settings (restored|cannot be read)" "$log"; then break; fi
     sleep 2
   done
   xcrun simctl terminate "$UDID" "$BUNDLE" || true
@@ -39,9 +40,11 @@ launch 1
 grep -q "Cryptography self-test: PASS" "$OUT/ios-run-1.log"
 grep -q "Encrypted storage: PASS" "$OUT/ios-run-1.log"
 grep -q "key: Apple Keychain" "$OUT/ios-run-1.log"
+grep -q "settings restored (first run: defaults)" "$OUT/ios-run-1.log"
 
 launch 2
 grep -q "Encrypted storage: PASS" "$OUT/ios-run-2.log"
+grep -q "settings restored" "$OUT/ios-run-2.log"
 
 DATA="$(xcrun simctl get_app_container "$UDID" "$BUNDLE" data)/Library/Application Support/PocketDev Studio"
 ls -l "$DATA" | tee "$OUT/ios-files.txt"

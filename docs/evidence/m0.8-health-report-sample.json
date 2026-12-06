@@ -1,0 +1,23 @@
+{
+  "format": 1,
+  "generated_at": "2026-12-06T11:55:56.313Z",
+  "app": {"version": "0.1.0", "platform": "Linux"},
+  "appearance": "Emerald Forest · Light",
+  "current_health": {
+    "status": "passed",
+    "checked_at": "2026-12-06T11:55:34.623Z",
+    "checks": [
+      {"name": "Background executor", "passed": true, "detail": "work started 0 ms after request"},
+      {"name": "Secret redaction", "passed": true, "detail": "10 secret formats masked"},
+      {"name": "Log pipeline", "passed": true, "detail": "captured and redacted (3 lines logged)"},
+      {"name": "System clock", "passed": true, "detail": "1796558134618 ms since Unix epoch"},
+      {"name": "Cryptography self-test", "passed": true, "detail": "SHA-256, AES-256-GCM, Argon2id, Ed25519 match their published test vectors"},
+      {"name": "Encrypted storage", "passed": true, "detail": "SQLCipher 4.20.0 (openssl), WAL, schema 1, integrity OK, FTS5 + vector search OK; key: Software key file (key file protected by file permissions only)"}
+    ]
+  },
+  "incident_history": [],
+  "recent_warnings": [
+    {"at": "2026-12-06T11:55:34.603Z", "level": "WARN", "target": "winit::platform_impl::linux::x11::xdisplay", "text": "error setting XSETTINGS; Xft options won't reload automatically"},
+    {"at": "2026-12-06T11:55:34.653Z", "level": "WARN", "target": "winit::platform_impl::linux::x11::util::randr", "text": "XRandR reported that the display's 0mm in size, which is certifiably insane"}
+  ]
+}

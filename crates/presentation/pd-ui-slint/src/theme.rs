@@ -2,11 +2,11 @@
 //! appearance presenter, and the animator that moves the Slint
 //! `PocketDevTheme` global from one appearance to another.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
 use std::time::Duration;
 
-use pd_app::AppSnapshot;
+use pd_app::{AppSnapshot, SettingsStatus};
 use pd_theme_model::{Appearance, Rgba, ThemeFamily, ThemeTokens};
 use slint::{ComponentHandle as _, ModelRc, SharedString, Timer, TimerMode, VecModel};
 
@@ -46,6 +46,10 @@ pub struct AppearanceViewModel {
     pub dark: bool,
     pub reduced_motion: bool,
     pub families: Vec<FamilyOption>,
+    /// Saved settings are still being read.
+    pub restoring: bool,
+    /// Whether choices are saved, in words.
+    pub settings_status: String,
 }
 
 impl AppearanceViewModel {
@@ -69,6 +73,14 @@ impl AppearanceViewModel {
                     }
                 })
                 .collect(),
+            restoring: snapshot.settings == SettingsStatus::Loading,
+            settings_status: match &snapshot.settings {
+                SettingsStatus::Loading => "Loading saved settings…".to_owned(),
+                SettingsStatus::Saved => "Saved on this device, encrypted".to_owned(),
+                SettingsStatus::NotSaved(why) => {
+                    format!("Not saved: {why}. Choices apply until you close the app.")
+                }
+            },
         }
     }
 
@@ -87,6 +99,7 @@ impl AppearanceViewModel {
         window.set_appearance_title(SharedString::from(self.title.as_str()));
         window.set_dark_mode(self.dark);
         window.set_reduced_motion(self.reduced_motion);
+        window.set_settings_status(SharedString::from(self.settings_status.as_str()));
         window.set_families_top(ModelRc::new(VecModel::from(
             top.iter().map(chip).collect::<Vec<_>>(),
         )));
@@ -126,6 +139,10 @@ pub(crate) struct ThemeAnimator {
     window: slint::Weak<AppWindow>,
     state: Rc<RefCell<AnimationState>>,
     timer: Rc<Timer>,
+    /// Saved settings have been applied once. Until then the window shows
+    /// the defaults, and the switch to the saved appearance is instant:
+    /// a cold start should not play a theme animation.
+    settled: Cell<bool>,
 }
 
 impl ThemeAnimator {
@@ -142,10 +159,14 @@ impl ThemeAnimator {
                 progress: 1.0,
             })),
             timer: Rc::new(Timer::default()),
+            settled: Cell::new(false),
         }
     }
 
-    pub(crate) fn go_to(&self, target: Appearance, reduced_motion: bool) {
+    /// Moves to `target`. `restoring` is true while saved settings are still
+    /// being read; the first update after that jumps instead of animating.
+    pub(crate) fn go_to(&self, target: Appearance, reduced_motion: bool, restoring: bool) {
+        let instant = reduced_motion || (!restoring && !self.settled.replace(true));
         {
             let mut s = self.state.borrow_mut();
             if s.target == target {
@@ -155,7 +176,7 @@ impl ThemeAnimator {
             s.from = s.shown;
             s.progress = 0.0;
         }
-        if reduced_motion {
+        if instant {
             self.timer.stop();
             step(&self.state, &self.window, 1.0);
             return;
@@ -204,10 +225,10 @@ pub(crate) fn install_animator(animator: ThemeAnimator) {
     ANIMATOR.with(|a| *a.borrow_mut() = Some(animator));
 }
 
-pub(crate) fn animate_to(target: Appearance, reduced_motion: bool) {
+pub(crate) fn animate_to(target: Appearance, reduced_motion: bool, restoring: bool) {
     ANIMATOR.with(|a| {
         if let Some(animator) = a.borrow().as_ref() {
-            animator.go_to(target, reduced_motion);
+            animator.go_to(target, reduced_motion, restoring);
         }
     });
 }
@@ -270,12 +291,24 @@ mod tests {
     }
 
     fn test_snapshot() -> AppSnapshot {
-        AppSnapshot {
-            revision: 0,
-            self_check: pd_app::SelfCheckState::NotRun,
-            appearance: Appearance::default(),
-            reduced_motion: false,
-            route: pd_core::Route::Home,
-        }
+        AppSnapshot::default()
+    }
+
+    #[test]
+    fn settings_status_is_reported_in_words() {
+        let mut s = test_snapshot();
+        let vm = AppearanceViewModel::present(&s);
+        assert!(vm.restoring);
+        assert_eq!(vm.settings_status, "Loading saved settings…");
+        s.settings = SettingsStatus::Saved;
+        let vm = AppearanceViewModel::present(&s);
+        assert!(!vm.restoring);
+        assert_eq!(vm.settings_status, "Saved on this device, encrypted");
+        s.settings = SettingsStatus::NotSaved("key file is missing".into());
+        assert!(
+            AppearanceViewModel::present(&s)
+                .settings_status
+                .starts_with("Not saved: key file is missing.")
+        );
     }
 }

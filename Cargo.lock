@@ -3670,6 +3670,7 @@ dependencies = [
  "pd-core",
  "pd-ports",
  "pd-theme-model",
+ "serde_json",
  "tracing",
 ]
 
@@ -3963,6 +3964,7 @@ name = "pocketdev-desktop"
 version = "0.1.0"
 dependencies = [
  "pd-app",
+ "pd-core",
  "pd-crypto",
  "pd-observability",
  "pd-ports",
@@ -3980,6 +3982,7 @@ name = "pocketdev-mobile"
 version = "0.1.0"
 dependencies = [
  "pd-app",
+ "pd-core",
  "pd-crypto",
  "pd-observability",
  "pd-ports",
@@ -3997,6 +4000,7 @@ version = "0.1.0"
 dependencies = [
  "getrandom",
  "pd-app",
+ "pd-core",
  "pd-crypto",
  "pd-observability",
  "pd-platform-web",

@@ -5,6 +5,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use pd_app::AppSnapshot;
 use pd_ports::SnapshotSink;
+use slint::SharedString;
 
 use crate::navigation::RouteViewModel;
 use crate::self_check::SelfCheckViewModel;
@@ -34,7 +35,11 @@ impl ScreenUpdate {
         self.self_check.apply(window);
         self.appearance.apply(window);
         self.route.apply(window);
-        theme::animate_to(self.appearance.appearance, self.appearance.reduced_motion);
+        theme::animate_to(
+            self.appearance.appearance,
+            self.appearance.reduced_motion,
+            self.appearance.restoring,
+        );
     }
 }
 
@@ -72,5 +77,24 @@ impl SnapshotSink<AppSnapshot> for SlintSnapshotSink {
         if posted.is_err() {
             tracing::debug!(target: "pd::ui", "UI event loop gone; snapshot {revision} dropped");
         }
+    }
+}
+
+/// The clipboard port, served by the window: the text is copied on the UI
+/// thread through Slint's own clipboard support.
+pub(crate) struct SlintClipboard {
+    pub(crate) window: slint::Weak<AppWindow>,
+}
+
+impl pd_ports::Clipboard for SlintClipboard {
+    fn copy_text(&self, text: String) -> pd_ports::BoxFuture<'_, Result<(), String>> {
+        let window = self.window.clone();
+        let posted = slint::invoke_from_event_loop(move || {
+            if let Some(w) = window.upgrade() {
+                w.invoke_copy_to_clipboard(SharedString::from(text));
+            }
+        })
+        .map_err(|_| "the window is closed".to_owned());
+        Box::pin(async move { posted })
     }
 }

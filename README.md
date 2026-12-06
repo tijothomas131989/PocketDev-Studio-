@@ -25,12 +25,12 @@ Linux also needs: `libfontconfig1-dev libxkbcommon-dev libxkbcommon-x11-0 libway
 - `crates/domain/pd-core`: also the platform capability matrix, the secret redactor, window size classes and routes
 - `crates/domain/pd-theme-model`: colour science, the 10 theme families, token derivation and the theme audit
 - `themes/*.toml`: the theme family seeds (the single source of truth for every colour)
-- `crates/application/pd-ports`: port traits (`Executor`, `SnapshotSink`, `LogReader`, `Clock`, `IdGenerator`, `HealthProbe`, `VaultPort`, `KeyValueStore`) and `CancellationToken`
-- `crates/application/pd-app`: `AppController` (Command → Snapshot) and the startup self-check
+- `crates/application/pd-ports`: port traits (`Executor`, `SnapshotSink`, `LogReader`, `Clock`, `IdGenerator`, `HealthProbe`, `VaultPort`, `KeyValueStore`, `Clipboard`, `ReportExporter`) and `CancellationToken`
+- `crates/application/pd-app`: `AppController` (Command → Snapshot), the startup self-check, saved settings, incident history and the sanitised health report
 - `crates/infrastructure/pd-runtime-exec`: Tokio / WebAssembly executors, system clock
 - `crates/infrastructure/pd-observability`: redacting `tracing` subscriber and bounded log ring
 - `crates/infrastructure/pd-crypto`: AES-256-GCM envelopes, Argon2id, streaming SHA-256, Ed25519, the startup known-answer self-test and the crypto health probes
-- `crates/infrastructure/pd-storage`: SQLCipher database (WAL, migrations, FTS5, `sqlite-vec`) behind `KeyValueStore`, and the storage health probe
+- `crates/infrastructure/pd-storage`: SQLCipher database (WAL, migrations, FTS5, `sqlite-vec`) behind `KeyValueStore`, the storage health probe, and the folder exporter for health reports
 - `crates/infrastructure/pd-vault`: the wrapped database key file and the per-platform vault selection
 - `crates/platform/*`: thin OS shims, the only crates allowed audited `unsafe`: Windows DPAPI, Apple Keychain, Android Keystore (JNI) and logcat, static SQLite extensions, and the web store (IndexedDB + WebCrypto)
 - `crates/presentation/pd-ui-slint`: the single shared Slint UI, its presenters, the theme layer (`ui/theme/`), the adaptive shell (`ui/shell/`) and screens (`ui/screens/`)

@@ -2,20 +2,27 @@
 //! executor, publishes snapshots.
 
 use std::fmt;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use pd_core::Route;
 use pd_ports::{
-    Clock, Executor, HealthProbe, LogReader, Outcome, SnapshotSink, boxed, with_cancellation,
+    Clipboard, Clock, Executor, ExportFile, HealthProbe, KeyValueStore, LogReader, Outcome,
+    ReportExporter, SnapshotSink, boxed, with_cancellation,
 };
 use pd_theme_model::{ThemeFamily, ThemeMode};
 
+use crate::incidents::{self, INCIDENTS_KEY, INCIDENTS_NAMESPACE, Incident};
+use crate::report::{AppInfo, HealthReport};
 use crate::self_check::{self, SelfCheckDepth};
-use crate::snapshot::{AppSnapshot, SelfCheckState};
+use crate::settings::{SETTINGS_KEY, SETTINGS_NAMESPACE, Settings};
+use crate::snapshot::{AppSnapshot, ReportAction, ReportState, SelfCheckState, SettingsStatus};
 
 /// Everything the UI can ask the application to do.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AppCommand {
+    /// Read saved settings and incident history (once, at launch).
+    RestoreSettings,
     /// The launch-time self-check: built-in checks and light probes.
     RunStartupSelfCheck,
     /// A full self-check, asked for by the user: also runs heavy probes.
@@ -28,6 +35,10 @@ pub enum AppCommand {
     SetReducedMotion(bool),
     /// Go to a top-level destination.
     Navigate(Route),
+    /// Copy the sanitised health report (text) to the clipboard.
+    CopyReport,
+    /// Save the sanitised health report as `.txt` and `.json`.
+    ExportReport,
 }
 
 /// The ports the controller depends on, supplied by the composition root.
@@ -38,17 +49,42 @@ pub struct AppPorts {
     pub sink: Arc<dyn SnapshotSink<AppSnapshot>>,
     /// Extra self-check probes chosen by the composition root.
     pub probes: Vec<Arc<dyn HealthProbe>>,
+    /// Where settings and incident history are kept (encrypted).
+    pub store: Arc<dyn KeyValueStore>,
+    pub clipboard: Arc<dyn Clipboard>,
+    pub exporter: Arc<dyn ReportExporter>,
+    /// Version and platform, for reports.
+    pub app: AppInfo,
 }
 
 impl fmt::Debug for AppPorts {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("AppPorts").finish_non_exhaustive()
+        f.debug_struct("AppPorts")
+            .field("app", &self.app)
+            .finish_non_exhaustive()
     }
+}
+
+/// Writes waiting for the single writer task. Only the newest value of each
+/// record is kept, so saves can never land out of order.
+#[derive(Default)]
+struct PendingWrites {
+    settings: Option<Settings>,
+    incidents: Option<Vec<Incident>>,
+    /// A writer task is running (or queued).
+    writing: bool,
+    /// Saved data has been read. Nothing is written before that, so a write
+    /// cannot replace history that was never loaded.
+    restored: bool,
 }
 
 struct Shared {
     ports: AppPorts,
     state: Mutex<AppSnapshot>,
+    writes: Mutex<PendingWrites>,
+    /// The user changed a setting before saved settings were read: their
+    /// choice wins over the saved one. Set and read under the state lock.
+    touched: AtomicBool,
 }
 
 /// Single entry point for the UI. Cheap to clone (shared state).
@@ -65,10 +101,21 @@ impl fmt::Debug for AppController {
     }
 }
 
+fn settings_of(s: &AppSnapshot) -> Settings {
+    Settings {
+        appearance: s.appearance,
+        reduced_motion: s.reduced_motion,
+    }
+}
+
 impl Shared {
     fn lock(&self) -> MutexGuard<'_, AppSnapshot> {
         // State updates are single assignments; a poisoned lock holds valid data.
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn writes(&self) -> MutexGuard<'_, PendingWrites> {
+        self.writes.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Applies `change` and publishes the new snapshot (outside the lock).
@@ -81,6 +128,76 @@ impl Shared {
         };
         self.ports.sink.publish(snapshot);
     }
+
+    /// Queues the newest values and starts the writer if it is idle.
+    fn save(self: &Arc<Self>, settings: Option<Settings>, incidents: Option<Vec<Incident>>) {
+        let start = {
+            let mut w = self.writes();
+            if settings.is_some() {
+                w.settings = settings;
+            }
+            if incidents.is_some() {
+                w.incidents = incidents;
+            }
+            let start = w.restored && !w.writing && (w.settings.is_some() || w.incidents.is_some());
+            w.writing |= start;
+            start
+        };
+        if start {
+            self.spawn_writer();
+        }
+    }
+
+    /// The only task that writes. It drains the newest pending values until
+    /// none are left, then stops.
+    fn spawn_writer(self: &Arc<Self>) {
+        let shared = Arc::clone(self);
+        self.ports.executor.spawn(
+            "save",
+            boxed(async move {
+                loop {
+                    let (settings, incidents) = {
+                        let mut w = shared.writes();
+                        if w.settings.is_none() && w.incidents.is_none() {
+                            w.writing = false;
+                            return;
+                        }
+                        (w.settings.take(), w.incidents.take())
+                    };
+                    let store = &shared.ports.store;
+                    let mut failure = None;
+                    if let Some(s) = settings
+                        && let Err(e) = store
+                            .put(SETTINGS_NAMESPACE, SETTINGS_KEY, s.encode())
+                            .await
+                    {
+                        failure = Some(e.to_string());
+                    }
+                    if let Some(h) = incidents
+                        && let Err(e) = store
+                            .put(INCIDENTS_NAMESPACE, INCIDENTS_KEY, incidents::encode(&h))
+                            .await
+                    {
+                        failure = Some(e.to_string());
+                    }
+                    if let Some(e) = failure {
+                        shared.mark_not_saved(e);
+                    } else {
+                        tracing::debug!(target: "pd::settings", "saved");
+                    }
+                }
+            }),
+        );
+    }
+
+    /// Storage failed: say so once (in the UI and the log), keep going.
+    fn mark_not_saved(&self, reason: String) {
+        if matches!(self.lock().settings, SettingsStatus::NotSaved(_)) {
+            return;
+        }
+        tracing::warn!(target: "pd::settings", "settings cannot be saved: {reason}");
+        self.update(|s| s.settings = SettingsStatus::NotSaved(reason));
+    }
 }
 
 impl AppController {
@@ -90,6 +207,8 @@ impl AppController {
             shared: Arc::new(Shared {
                 ports,
                 state: Mutex::new(AppSnapshot::initial()),
+                writes: Mutex::new(PendingWrites::default()),
+                touched: AtomicBool::new(false),
             }),
         }
     }
@@ -104,38 +223,55 @@ impl AppController {
     /// and results arrive later through the snapshot sink.
     pub fn dispatch(&self, command: AppCommand) {
         match command {
+            AppCommand::RestoreSettings => self.restore(),
             AppCommand::RunStartupSelfCheck => self.start_self_check(SelfCheckDepth::Startup),
             AppCommand::RunSelfCheck => self.start_self_check(SelfCheckDepth::Full),
             AppCommand::SetThemeFamily(family) => {
-                self.change(
+                self.change_setting(
                     |s| s.appearance.family != family,
                     |s| s.appearance.family = family,
                 );
             }
             AppCommand::SetThemeMode(mode) => {
-                self.change(|s| s.appearance.mode != mode, |s| s.appearance.mode = mode);
+                self.change_setting(|s| s.appearance.mode != mode, |s| s.appearance.mode = mode);
             }
             AppCommand::SetReducedMotion(on) => {
-                self.change(|s| s.reduced_motion != on, |s| s.reduced_motion = on);
+                self.change_setting(|s| s.reduced_motion != on, |s| s.reduced_motion = on);
             }
             AppCommand::Navigate(route) => {
                 self.change(|s| s.route != route, |s| s.route = route);
             }
+            AppCommand::CopyReport => self.start_report(ReportAction::Copy),
+            AppCommand::ExportReport => self.start_report(ReportAction::Export),
         }
     }
 
-    /// Synchronous settings or navigation change: publishes a snapshot only when `differs`
-    /// says the command changes something (no redundant re-renders).
-    /// Persistence of settings arrives with the storage port in 0.8.
-    fn change(
+    /// A settings change: applied and shown at once, saved in the background.
+    fn change_setting(
         &self,
         differs: impl FnOnce(&AppSnapshot) -> bool,
         apply: impl FnOnce(&mut AppSnapshot),
     ) {
+        let touched = &self.shared.touched;
+        if let Some(snapshot) = self.change(differs, |s| {
+            apply(s);
+            touched.store(true, Ordering::Release);
+        }) {
+            self.shared.save(Some(settings_of(&snapshot)), None);
+        }
+    }
+
+    /// Synchronous state change: publishes a snapshot only when `differs`
+    /// says the command changes something (no redundant re-renders).
+    fn change(
+        &self,
+        differs: impl FnOnce(&AppSnapshot) -> bool,
+        apply: impl FnOnce(&mut AppSnapshot),
+    ) -> Option<AppSnapshot> {
         let snapshot = {
             let mut state = self.shared.lock();
             if !differs(&state) {
-                return;
+                return None;
             }
             apply(&mut state);
             state.revision += 1;
@@ -148,7 +284,155 @@ impl AppController {
             route = %snapshot.route,
             "ui state changed"
         );
-        self.shared.ports.sink.publish(snapshot);
+        self.shared.ports.sink.publish(snapshot.clone());
+        Some(snapshot)
+    }
+
+    /// Reads saved settings and incident history on a worker. A setting the
+    /// user changed meanwhile is kept; history recorded meanwhile is added
+    /// after the saved history. Only then may anything be written.
+    fn restore(&self) {
+        {
+            let w = self.shared.writes();
+            if w.restored {
+                return;
+            }
+        }
+        let shared = Arc::clone(&self.shared);
+        self.shared.ports.executor.spawn(
+            "restore-settings",
+            boxed(async move {
+                let store = &shared.ports.store;
+                let saved = store.get(SETTINGS_NAMESPACE, SETTINGS_KEY).await;
+                let history = store.get(INCIDENTS_NAMESPACE, INCIDENTS_KEY).await;
+                let failure = saved.as_ref().err().or(history.as_ref().err()).map(ToString::to_string);
+
+                let decoded = saved.ok().flatten().map(|b| Settings::decode(&b));
+                if let Some(d) = &decoded {
+                    for why in &d.rejected {
+                        tracing::warn!(target: "pd::settings", "saved setting ignored: {why}");
+                    }
+                }
+                let stored = history.ok().flatten().map(|b| {
+                    let (list, skipped) = incidents::decode(&b);
+                    if skipped > 0 {
+                        tracing::warn!(target: "pd::settings", "{skipped} damaged incident records skipped");
+                    }
+                    list
+                });
+
+                let mut save_settings = None;
+                let mut save_history = None;
+                shared.update(|s| {
+                    if shared.touched.load(Ordering::Acquire) {
+                        // The user's choice wins and must be saved.
+                        save_settings = Some(settings_of(s));
+                    } else if let Some(d) = &decoded {
+                        s.appearance = d.settings.appearance;
+                        s.reduced_motion = d.settings.reduced_motion;
+                    }
+                    if let Some(stored) = stored {
+                        let recorded_since_start = !s.incidents.is_empty();
+                        s.incidents = incidents::merge(stored, &s.incidents);
+                        if recorded_since_start {
+                            save_history = Some(s.incidents.clone());
+                        }
+                    } else if !s.incidents.is_empty() {
+                        save_history = Some(s.incidents.clone());
+                    }
+                    s.settings = match &failure {
+                        None => SettingsStatus::Saved,
+                        Some(e) => SettingsStatus::NotSaved(e.clone()),
+                    };
+                });
+                match &failure {
+                    None => tracing::info!(
+                        target: "pd::settings",
+                        "settings restored ({})",
+                        if decoded.is_some() { "saved values" } else { "first run: defaults" }
+                    ),
+                    Some(e) => tracing::warn!(target: "pd::settings", "settings cannot be read: {e}"),
+                }
+                // Writes may start now. Anything queued meanwhile is newer.
+                let start = {
+                    let mut w = shared.writes();
+                    w.restored = true;
+                    if save_settings.is_some() && w.settings.is_none() {
+                        w.settings = save_settings;
+                    }
+                    if save_history.is_some() && w.incidents.is_none() {
+                        w.incidents = save_history;
+                    }
+                    let start = !w.writing && (w.settings.is_some() || w.incidents.is_some());
+                    w.writing |= start;
+                    start
+                };
+                if start {
+                    shared.spawn_writer();
+                }
+            }),
+        );
+    }
+
+    fn start_report(&self, action: ReportAction) {
+        {
+            let mut state = self.shared.lock();
+            if matches!(state.report, ReportState::Working(_)) {
+                return;
+            }
+            state.report = ReportState::Working(action);
+        }
+        self.shared.update(|_| {});
+        let shared = Arc::clone(&self.shared);
+        self.shared.ports.executor.spawn(
+            "health-report",
+            boxed(async move {
+                let ports = &shared.ports;
+                let report = HealthReport::build(
+                    &shared.lock().clone(),
+                    ports.app,
+                    &ports.logs.recent(1000),
+                    ports.clock.now(),
+                );
+                let result = match action {
+                    ReportAction::Copy => ports
+                        .clipboard
+                        .copy_text(report.to_text())
+                        .await
+                        .map(|()| "Report copied to the clipboard".to_owned()),
+                    ReportAction::Export => {
+                        let stem = report.file_stem();
+                        let files = vec![
+                            ExportFile {
+                                name: format!("{stem}.txt"),
+                                mime: "text/plain;charset=utf-8",
+                                bytes: report.to_text().into_bytes(),
+                            },
+                            ExportFile {
+                                name: format!("{stem}.json"),
+                                mime: "application/json",
+                                bytes: report.to_json().into_bytes(),
+                            },
+                        ];
+                        ports
+                            .exporter
+                            .export(files)
+                            .await
+                            .map(|place| format!("Saved {stem}.txt and .json to {place}"))
+                    }
+                };
+                match &result {
+                    Ok(m) => tracing::info!(target: "pd::report", "{m}"),
+                    Err(e) => tracing::warn!(target: "pd::report", "report {action:?} failed: {e}"),
+                }
+                shared.update(|s| {
+                    s.report = match result {
+                        Ok(m) => ReportState::Done(action, m),
+                        Err(e) => ReportState::Failed(action, e),
+                    };
+                });
+            }),
+        );
     }
 
     fn start_self_check(&self, depth: SelfCheckDepth) {
@@ -188,7 +472,17 @@ impl AppController {
                             let verdict = if c.passed { "PASS" } else { "FAIL" };
                             tracing::info!(target: "pd::self_check", "{}: {verdict} ({})", c.name, c.detail);
                         }
-                        shared.update(|s| s.self_check = SelfCheckState::Finished(report));
+                        let mut history = None;
+                        shared.update(|s| {
+                            if !passed {
+                                incidents::record(&mut s.incidents, &report.checks, report.finished_at);
+                                history = Some(s.incidents.clone());
+                            }
+                            s.self_check = SelfCheckState::Finished(report);
+                        });
+                        if history.is_some() {
+                            shared.save(None, history);
+                        }
                         if passed {
                             tracing::info!(target: "pd::app", "self-check passed");
                         } else {
@@ -210,7 +504,9 @@ mod tests {
     use std::task::{Context, Poll, Waker};
 
     use pd_core::Timestamp;
-    use pd_ports::{BoxFuture, BoxTask, CancellationToken, LogRecord, ProbeCost, ProbeReport};
+    use pd_ports::{
+        BoxFuture, BoxTask, CancellationToken, LogRecord, ProbeCost, ProbeReport, StorageError,
+    };
 
     use super::*;
 
@@ -316,20 +612,364 @@ mod tests {
         }
     }
 
-    fn setup() -> (AppController, Arc<QueueExecutor>, Arc<RecordingSink>) {
+    /// In-memory store; `fail` makes every call fail; `puts` counts writes.
+    #[derive(Default)]
+    struct MemStore {
+        data: Mutex<std::collections::HashMap<(String, String), Vec<u8>>>,
+        fail: AtomicBool,
+        puts: std::sync::atomic::AtomicUsize,
+    }
+    impl MemStore {
+        fn raw(&self, ns: &str, key: &str) -> Option<Vec<u8>> {
+            self.data
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .get(&(ns.to_owned(), key.to_owned()))
+                .cloned()
+        }
+        fn check(&self) -> Result<(), StorageError> {
+            if self.fail.load(Ordering::SeqCst) {
+                Err(StorageError::Unavailable("disk on fire".into()))
+            } else {
+                Ok(())
+            }
+        }
+    }
+    impl KeyValueStore for MemStore {
+        fn get<'a>(
+            &'a self,
+            ns: &'a str,
+            key: &'a str,
+        ) -> BoxFuture<'a, Result<Option<Vec<u8>>, StorageError>> {
+            Box::pin(async move {
+                self.check()?;
+                Ok(self.raw(ns, key))
+            })
+        }
+        fn put<'a>(
+            &'a self,
+            ns: &'a str,
+            key: &'a str,
+            value: Vec<u8>,
+        ) -> BoxFuture<'a, Result<(), StorageError>> {
+            Box::pin(async move {
+                self.check()?;
+                self.puts.fetch_add(1, Ordering::SeqCst);
+                self.data
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .insert((ns.to_owned(), key.to_owned()), value);
+                Ok(())
+            })
+        }
+        fn delete<'a>(
+            &'a self,
+            ns: &'a str,
+            key: &'a str,
+        ) -> BoxFuture<'a, Result<(), StorageError>> {
+            Box::pin(async move {
+                self.check()?;
+                self.data
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .remove(&(ns.to_owned(), key.to_owned()));
+                Ok(())
+            })
+        }
+    }
+
+    #[derive(Default)]
+    struct FakeClipboard(Mutex<Option<String>>);
+    impl Clipboard for FakeClipboard {
+        fn copy_text(&self, text: String) -> BoxFuture<'_, Result<(), String>> {
+            *self.0.lock().unwrap_or_else(PoisonError::into_inner) = Some(text);
+            Box::pin(async { Ok(()) })
+        }
+    }
+
+    #[derive(Default)]
+    struct FakeExporter(Mutex<Vec<ExportFile>>);
+    impl ReportExporter for FakeExporter {
+        fn export(&self, files: Vec<ExportFile>) -> BoxFuture<'_, Result<String, String>> {
+            Box::pin(async move {
+                self.0
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .extend(files);
+                Ok("/tmp/reports".to_owned())
+            })
+        }
+    }
+
+    struct FailingProbe;
+    impl HealthProbe for FailingProbe {
+        fn name(&self) -> &'static str {
+            "Failing probe"
+        }
+        fn run(&self) -> BoxFuture<'_, ProbeReport> {
+            Box::pin(async {
+                ProbeReport {
+                    passed: false,
+                    detail: "broken on purpose".to_owned(),
+                }
+            })
+        }
+    }
+
+    struct Rig {
+        controller: AppController,
+        executor: Arc<QueueExecutor>,
+        sink: Arc<RecordingSink>,
+        store: Arc<MemStore>,
+        clipboard: Arc<FakeClipboard>,
+        exporter: Arc<FakeExporter>,
+    }
+
+    fn rig_with(store: Arc<MemStore>, probes: Vec<Arc<dyn HealthProbe>>) -> Rig {
         let executor = Arc::new(QueueExecutor::default());
         let sink = Arc::new(RecordingSink::default());
+        let clipboard = Arc::new(FakeClipboard::default());
+        let exporter = Arc::new(FakeExporter::default());
         let controller = AppController::new(AppPorts {
             executor: executor.clone(),
             clock: Arc::new(FixedClock(AtomicI64::new(1_800_000_000_000))),
             logs: Arc::new(EmptyLogs),
             sink: sink.clone(),
-            probes: vec![
+            probes,
+            store: store.clone(),
+            clipboard: clipboard.clone(),
+            exporter: exporter.clone(),
+            app: AppInfo {
+                version: "0.0.0-test",
+                platform: pd_core::Platform::Linux,
+            },
+        });
+        Rig {
+            controller,
+            executor,
+            sink,
+            store,
+            clipboard,
+            exporter,
+        }
+    }
+
+    fn setup() -> (AppController, Arc<QueueExecutor>, Arc<RecordingSink>) {
+        let r = rig_with(
+            Arc::default(),
+            vec![
                 Arc::new(FakeProbe(ProbeCost::Light)),
                 Arc::new(FakeProbe(ProbeCost::Heavy)),
             ],
-        });
-        (controller, executor, sink)
+        );
+        (r.controller, r.executor, r.sink)
+    }
+
+    fn saved_settings(store: &MemStore) -> Option<Settings> {
+        store
+            .raw(SETTINGS_NAMESPACE, SETTINGS_KEY)
+            .map(|b| Settings::decode(&b).settings)
+    }
+
+    /// Runs queued tasks until none are left (tasks may queue more).
+    fn settle(executor: &QueueExecutor) {
+        for _ in 0..10 {
+            if executor.queue.lock().map_or(0, |q| q.len()) == 0 {
+                return;
+            }
+            executor.run_all();
+        }
+        panic!("tasks keep queueing");
+    }
+
+    #[test]
+    fn saved_settings_are_restored_and_changes_saved() {
+        let store = Arc::new(MemStore::default());
+        let saved = Settings {
+            appearance: pd_theme_model::Appearance::new(
+                ThemeFamily::EmeraldForest,
+                ThemeMode::Light,
+            ),
+            reduced_motion: true,
+        };
+        store
+            .data
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(
+                (SETTINGS_NAMESPACE.into(), SETTINGS_KEY.into()),
+                saved.encode(),
+            );
+        let r = rig_with(store, Vec::new());
+        assert_eq!(r.controller.snapshot().settings, SettingsStatus::Loading);
+        r.controller.dispatch(AppCommand::RestoreSettings);
+        settle(&r.executor);
+        let s = r.controller.snapshot();
+        assert_eq!(settings_of(&s), saved, "cold start shows the saved choice");
+        assert_eq!(s.settings, SettingsStatus::Saved);
+        assert_eq!(
+            r.store.puts.load(Ordering::SeqCst),
+            0,
+            "restoring writes nothing"
+        );
+
+        r.controller
+            .dispatch(AppCommand::SetThemeFamily(ThemeFamily::CrimsonRuby));
+        settle(&r.executor);
+        assert_eq!(
+            saved_settings(&r.store).map(|s| s.appearance.family),
+            Some(ThemeFamily::CrimsonRuby)
+        );
+    }
+
+    #[test]
+    fn rapid_changes_are_saved_in_order_by_one_writer() {
+        let r = rig_with(Arc::default(), Vec::new());
+        r.controller.dispatch(AppCommand::RestoreSettings);
+        settle(&r.executor);
+        for family in ThemeFamily::ALL {
+            r.controller.dispatch(AppCommand::SetThemeFamily(family));
+        }
+        r.controller
+            .dispatch(AppCommand::SetThemeMode(ThemeMode::Light));
+        // Eleven changes, one writer task queued.
+        assert_eq!(r.executor.queue.lock().map_or(0, |q| q.len()), 1);
+        settle(&r.executor);
+        let last = saved_settings(&r.store);
+        assert_eq!(
+            last.map(|s| s.appearance.family),
+            Some(ThemeFamily::BotanicalCitrus)
+        );
+        assert_eq!(last.map(|s| s.appearance.mode), Some(ThemeMode::Light));
+        assert_eq!(
+            r.store.puts.load(Ordering::SeqCst),
+            1,
+            "coalesced into one write"
+        );
+    }
+
+    #[test]
+    fn a_choice_made_before_restore_wins_and_nothing_is_written_early() {
+        let store = Arc::new(MemStore::default());
+        store
+            .data
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(
+                (SETTINGS_NAMESPACE.into(), SETTINGS_KEY.into()),
+                Settings::default().encode(),
+            );
+        let r = rig_with(store, Vec::new());
+        r.controller.dispatch(AppCommand::RestoreSettings);
+        r.controller
+            .dispatch(AppCommand::SetThemeFamily(ThemeFamily::ArcticCyan));
+        // Only the restore is queued: no write before saved data is read.
+        assert_eq!(r.executor.queue.lock().map_or(0, |q| q.len()), 1);
+        settle(&r.executor);
+        assert_eq!(
+            r.controller.snapshot().appearance.family,
+            ThemeFamily::ArcticCyan
+        );
+        assert_eq!(
+            saved_settings(&r.store).map(|s| s.appearance.family),
+            Some(ThemeFamily::ArcticCyan)
+        );
+    }
+
+    #[test]
+    fn storage_failure_keeps_the_session_working_and_says_so() {
+        let store = Arc::new(MemStore::default());
+        store.fail.store(true, Ordering::SeqCst);
+        let r = rig_with(store, Vec::new());
+        r.controller.dispatch(AppCommand::RestoreSettings);
+        settle(&r.executor);
+        assert!(
+            matches!(r.controller.snapshot().settings, SettingsStatus::NotSaved(ref e) if e.contains("disk on fire"))
+        );
+        r.controller
+            .dispatch(AppCommand::SetThemeMode(ThemeMode::Light));
+        settle(&r.executor);
+        assert_eq!(r.controller.snapshot().appearance.mode, ThemeMode::Light);
+    }
+
+    #[test]
+    fn failed_checks_become_incident_history_that_survives_a_restart() {
+        let store = Arc::new(MemStore::default());
+        let probes = || -> Vec<Arc<dyn HealthProbe>> { vec![Arc::new(FailingProbe)] };
+        let r = rig_with(store.clone(), probes());
+        // The self-check finishes before saved data is read.
+        r.controller.dispatch(AppCommand::RunStartupSelfCheck);
+        r.controller.dispatch(AppCommand::RestoreSettings);
+        settle(&r.executor);
+        r.controller.dispatch(AppCommand::RunSelfCheck);
+        settle(&r.executor);
+        let names = |c: &AppController| -> Vec<(String, u32)> {
+            c.snapshot()
+                .incidents
+                .iter()
+                .map(|i| (i.check.clone(), i.occurrences))
+                .collect()
+        };
+        let first = names(&r.controller);
+        // "Failing probe" twice (merged); no log subscriber here, so the
+        // log pipeline check honestly fails too.
+        assert!(
+            first.contains(&("Failing probe".to_owned(), 2)),
+            "{first:?}"
+        );
+
+        // "Restart": a new controller on the same store.
+        let r2 = rig_with(store, Vec::new());
+        r2.controller.dispatch(AppCommand::RestoreSettings);
+        settle(&r2.executor);
+        assert_eq!(names(&r2.controller), first);
+    }
+
+    #[test]
+    fn report_is_copied_and_exported_sanitised() {
+        let r = rig_with(Arc::default(), vec![Arc::new(FailingProbe)]);
+        r.controller.dispatch(AppCommand::RunSelfCheck);
+        settle(&r.executor);
+        r.controller.dispatch(AppCommand::CopyReport);
+        r.controller.dispatch(AppCommand::CopyReport); // ignored while working
+        assert_eq!(r.executor.queue.lock().map_or(0, |q| q.len()), 1);
+        settle(&r.executor);
+        let copied = r
+            .clipboard
+            .0
+            .lock()
+            .ok()
+            .and_then(|c| c.clone())
+            .unwrap_or_default();
+        assert!(
+            copied.contains("CURRENT HEALTH") && copied.contains("INCIDENT HISTORY"),
+            "{copied}"
+        );
+        assert!(
+            copied.contains("FAIL  Failing probe: broken on purpose"),
+            "{copied}"
+        );
+        assert!(matches!(
+            r.controller.snapshot().report,
+            ReportState::Done(ReportAction::Copy, _)
+        ));
+
+        r.controller.dispatch(AppCommand::ExportReport);
+        settle(&r.executor);
+        let files = r.exporter.0.lock().map(|f| f.clone()).unwrap_or_default();
+        let names: Vec<&str> = files.iter().map(|f| f.name.as_str()).collect();
+        assert_eq!(names.len(), 2, "{names:?}");
+        assert!(
+            names[0].to_ascii_lowercase().ends_with(".txt")
+                && names[1].to_ascii_lowercase().ends_with(".json"),
+            "{names:?}"
+        );
+        match r.controller.snapshot().report {
+            ReportState::Done(ReportAction::Export, m) => {
+                assert!(m.contains("/tmp/reports"), "{m}");
+            }
+            other => panic!("{other:?}"),
+        }
     }
 
     #[test]
@@ -425,18 +1065,18 @@ mod tests {
         let full = names(&controller);
         assert!(full.contains(&"Light probe") && full.contains(&"Heavy probe"));
 
-        let executor = Arc::new(QueueExecutor::default());
-        let controller = AppController::new(AppPorts {
-            executor: executor.clone(),
-            clock: Arc::new(FixedClock(AtomicI64::new(1_800_000_000_000))),
-            logs: Arc::new(EmptyLogs),
-            sink: Arc::new(RecordingSink::default()),
-            probes: vec![
+        let Rig {
+            controller,
+            executor,
+            ..
+        } = rig_with(
+            Arc::default(),
+            vec![
                 Arc::new(PanickingProbe { in_future: false }),
                 Arc::new(PanickingProbe { in_future: true }),
                 Arc::new(FakeProbe(ProbeCost::Light)),
             ],
-        });
+        );
         controller.dispatch(AppCommand::RunStartupSelfCheck);
         executor.run_all();
         let SelfCheckState::Finished(report) = controller.snapshot().self_check else {

@@ -8,12 +8,12 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use pd_app::{AppController, AppPorts};
+use pd_app::{AppController, AppInfo, AppPorts};
 use pd_crypto::{KdfParams, KdfTimingProbe, KnownAnswerProbe};
 use pd_observability::ObservabilityConfig;
 use pd_ports::Clock;
 use pd_runtime_exec::{SystemClock, TokioExecutor};
-use pd_storage::StorageProbe;
+use pd_storage::{FolderExporter, StorageProbe};
 use slint::ComponentHandle as _;
 
 /// The app's private data folder on iOS/iPadOS (inside the app sandbox),
@@ -34,14 +34,24 @@ pub fn run(data_dir: PathBuf) -> Result<(), Box<dyn std::error::Error>> {
     let executor = Arc::new(TokioExecutor::new()?);
     // Opened on first use, on a worker (the startup self-check opens it).
     let vault = pd_vault::platform_vault(&data_dir);
+    // The app's private folder: "Copy report" is how a report leaves a
+    // phone today; a share sheet comes with a later stage.
+    let exporter = Arc::new(FolderExporter::new(data_dir.join("reports")));
     let store = Arc::new(pd_storage::open_app_store(data_dir, vault));
 
-    let (window, _controller) = pd_ui_slint::launch(|sink| {
+    let (window, _controller) = pd_ui_slint::launch(|ui| {
         AppController::new(AppPorts {
             executor: executor.clone(),
             clock,
             logs,
-            sink,
+            sink: ui.sink,
+            clipboard: ui.clipboard,
+            exporter,
+            store: store.clone(),
+            app: AppInfo {
+                version: env!("CARGO_PKG_VERSION"),
+                platform: pd_core::Platform::current(),
+            },
             probes: vec![
                 Arc::new(KnownAnswerProbe),
                 // Tap "Run self-check again" on a real phone to measure it.

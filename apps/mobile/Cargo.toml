@@ -19,6 +19,7 @@ path = "src/bin/ios.rs"
 
 [dependencies]
 pd-app.workspace = true
+pd-core.workspace = true
 pd-ports.workspace = true
 pd-observability.workspace = true
 pd-runtime-exec.workspace = true

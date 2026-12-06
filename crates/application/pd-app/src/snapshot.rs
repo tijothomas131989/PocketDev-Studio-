@@ -4,6 +4,8 @@
 use pd_core::{Route, Timestamp};
 use pd_theme_model::Appearance;
 
+use crate::incidents::Incident;
+
 /// Everything the UI needs to render, at one point in time.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AppSnapshot {
@@ -18,6 +20,19 @@ pub struct AppSnapshot {
     /// The current top-level destination (the single navigation model:
     /// bottom bar, rail and drawer all show and change this one value).
     pub route: Route,
+    /// Whether saved settings have been read and can be saved.
+    pub settings: SettingsStatus,
+    /// Failed checks remembered across runs, oldest first.
+    pub incidents: Vec<Incident>,
+    /// The last copy or export of the health report.
+    pub report: ReportState,
+}
+
+impl Default for AppSnapshot {
+    /// The state before anything has happened: defaults, nothing loaded.
+    fn default() -> Self {
+        Self::initial()
+    }
 }
 
 impl AppSnapshot {
@@ -28,6 +43,9 @@ impl AppSnapshot {
             appearance: Appearance::default(),
             reduced_motion: false,
             route: Route::Home,
+            settings: SettingsStatus::Loading,
+            incidents: Vec::new(),
+            report: ReportState::Idle,
         }
     }
 }
@@ -61,4 +79,32 @@ pub struct CheckResult {
     pub name: &'static str,
     pub passed: bool,
     pub detail: String,
+}
+
+/// Whether settings persist.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SettingsStatus {
+    /// Saved settings are being read; the defaults show meanwhile.
+    Loading,
+    /// Saved settings are applied, and changes are saved.
+    Saved,
+    /// Storage failed: settings apply for this session only.
+    NotSaved(String),
+}
+
+/// What the user asked to do with the health report.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReportAction {
+    Copy,
+    Export,
+}
+
+/// Progress of the last report action.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ReportState {
+    Idle,
+    Working(ReportAction),
+    /// Finished; the message says what happened (user-facing).
+    Done(ReportAction, String),
+    Failed(ReportAction, String),
 }

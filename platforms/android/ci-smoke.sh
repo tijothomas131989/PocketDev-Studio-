@@ -13,7 +13,10 @@ OUT="${SMOKE_LOG_DIR:-.}"
 
 wait_for_self_check() {
   for _ in $(seq 1 90); do
-    if adb logcat -d -s PocketDev:I | grep -qE "self-check (passed|found problems)"; then
+    local log
+    log="$(adb logcat -d -s PocketDev:I)"
+    if grep -qE "self-check (passed|found problems)" <<<"$log" \
+      && grep -qE "settings (restored|cannot be read)" <<<"$log"; then
       return 0
     fi
     sleep 2
@@ -44,11 +47,13 @@ launch 1
 grep -q "Cryptography self-test: PASS" "$OUT/android-run-1.log"
 grep -q "Encrypted storage: PASS" "$OUT/android-run-1.log"
 grep -q "key: Android Keystore" "$OUT/android-run-1.log"
+grep -q "settings restored (first run: defaults)" "$OUT/android-run-1.log"
 
 adb shell am force-stop "$PKG"
 launch 2
 grep -q "Encrypted storage: PASS" "$OUT/android-run-2.log"
 grep -q "key: Android Keystore" "$OUT/android-run-2.log"
+grep -q "settings restored" "$OUT/android-run-2.log"
 
 # The database and the wrapped key exist; the raw key is nowhere on disk.
 adb shell run-as "$PKG" ls -l files | tee "$OUT/android-files.txt"

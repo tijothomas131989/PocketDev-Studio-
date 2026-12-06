@@ -4,13 +4,13 @@ use std::sync::Arc;
 
 use pd_app::{AppCommand, AppController, AppSnapshot};
 use pd_core::{Capability, Platform, Route, Support};
-use pd_ports::SnapshotSink;
+use pd_ports::{Clipboard, SnapshotSink};
 use slint::{ComponentHandle as _, ModelRc, SharedString, VecModel};
 
 use pd_theme_model::{ThemeFamily, ThemeMode};
 
 use crate::navigation::DestinationsViewModel;
-use crate::sink::{ScreenUpdate, SlintSnapshotSink};
+use crate::sink::{ScreenUpdate, SlintClipboard, SlintSnapshotSink};
 use crate::theme::{self, ThemeAnimator};
 use crate::ui::{AppWindow, CapabilityRow, PdMetrics};
 
@@ -39,7 +39,7 @@ impl ShellViewModel {
         Self {
             app_version: env!("CARGO_PKG_VERSION"),
             platform_name: platform.name(),
-            milestone: "Foundation milestone 0.6: verified cryptography core (AES-GCM, Argon2id, SHA-256, Ed25519)",
+            milestone: "Foundation milestone 0.8: encrypted settings and health reports",
             touch_target_px: if platform.is_touch_first() { 48 } else { 32 },
             capabilities: Capability::ALL
                 .into_iter()
@@ -75,23 +75,36 @@ impl ShellViewModel {
     }
 }
 
+/// The ports the UI layer serves to the application.
+#[allow(missing_debug_implementations)] // holds trait objects only
+pub struct UiPorts {
+    /// Delivers snapshots to the window.
+    pub sink: Arc<dyn SnapshotSink<AppSnapshot>>,
+    /// Copies text through the window.
+    pub clipboard: Arc<dyn Clipboard>,
+}
+
 /// Creates the main window, connects it to the application controller,
 /// applies the current appearance and starts the startup self-check. Must be
 /// called on the UI thread.
 ///
-/// `make_controller` receives the UI's snapshot sink and returns the
-/// controller wired to the platform's adapters; this keeps the composition
-/// root in charge of which adapters are used.
+/// `make_controller` receives the ports the UI provides (the snapshot sink
+/// and the clipboard) and returns the controller wired to the platform's
+/// adapters; this keeps the composition root in charge of which adapters
+/// are used.
 pub fn launch(
-    make_controller: impl FnOnce(Arc<dyn SnapshotSink<AppSnapshot>>) -> AppController,
+    make_controller: impl FnOnce(UiPorts) -> AppController,
 ) -> Result<(AppWindow, AppController), slint::PlatformError> {
     let window = AppWindow::new()?;
     ShellViewModel::present(Platform::current()).apply(&window);
     DestinationsViewModel::present().apply(&window);
 
-    let sink: Arc<dyn SnapshotSink<AppSnapshot>> =
-        Arc::new(SlintSnapshotSink::new(window.as_weak()));
-    let controller = make_controller(sink);
+    let controller = make_controller(UiPorts {
+        sink: Arc::new(SlintSnapshotSink::new(window.as_weak())),
+        clipboard: Arc::new(SlintClipboard {
+            window: window.as_weak(),
+        }),
+    });
     let initial = controller.snapshot();
     theme::install_animator(ThemeAnimator::new(&window, initial.appearance));
     ScreenUpdate::present(&initial).apply(&window);
@@ -124,6 +137,13 @@ pub fn launch(
     });
     let c = controller.clone();
     window.on_set_reduced_motion(move |on| c.dispatch(AppCommand::SetReducedMotion(on)));
+    let c = controller.clone();
+    window.on_copy_report(move || c.dispatch(AppCommand::CopyReport));
+    let c = controller.clone();
+    window.on_export_report(move || c.dispatch(AppCommand::ExportReport));
+    // Saved settings first, so the self-check's first result can join the
+    // incident history that was saved before.
+    controller.dispatch(AppCommand::RestoreSettings);
     controller.dispatch(AppCommand::RunStartupSelfCheck);
     Ok((window, controller))
 }

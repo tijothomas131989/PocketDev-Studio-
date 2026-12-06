@@ -15,11 +15,11 @@ import { QuickActionsSheet } from "shell/sheet.slint";
 import { HomeScreen } from "screens/home.slint";
 import { WorkspaceScreen } from "screens/workspace.slint";
 import { AppearanceScreen, FamilyChip } from "screens/appearance.slint";
-import { CapabilityRow, CheckRow, DiagnosticsScreen } from "screens/diagnostics.slint";
+import { CapabilityRow, CheckRow, DiagnosticsScreen, IncidentRow } from "screens/diagnostics.slint";
 import { AboutScreen } from "screens/about.slint";
 
 // Rust needs these to apply tokens, settings and view models.
-export { PocketDevTheme, PdLayout, PdMetrics, PdMotion, PdType, WindowSizeClass, NavDestination, FamilyChip, CapabilityRow, CheckRow }
+export { PocketDevTheme, PdLayout, PdMetrics, PdMotion, PdType, WindowSizeClass, NavDestination, FamilyChip, CapabilityRow, CheckRow, IncidentRow }
 
 export component AppWindow inherits Window {
     in property <string> app-version;
@@ -33,6 +33,23 @@ export component AppWindow inherits Window {
     in property <[CheckRow]> checks;
     callback run-self-check();
 
+    // Diagnostics (0.8): incident history and the health report.
+    in property <[IncidentRow]> incidents;
+    in property <string> report-status;
+    in property <bool> report-busy;
+    callback copy-report();
+    callback export-report();
+
+    // Copies `text` to the system clipboard through Slint's own clipboard
+    // support (the same path as Ctrl+C in a text field), on every backend.
+    public function copy-to-clipboard(text: string) {
+        clipboard-buffer.text = text;
+        clipboard-buffer.select-all();
+        clipboard-buffer.copy();
+        clipboard-buffer.clear-selection();
+        clipboard-buffer.text = "";
+    }
+
     // Appearance (0.4).
     in property <string> appearance-title;
     in property <bool> dark-mode;
@@ -42,6 +59,7 @@ export component AppWindow inherits Window {
     callback select-family(int);
     callback set-dark-mode(bool);
     callback set-reduced-motion(bool);
+    in property <string> settings-status;
 
     // Navigation (0.5): one model, owned by Rust (AppSnapshot.route).
     in property <[NavDestination]> destinations;
@@ -90,6 +108,15 @@ export component AppWindow inherits Window {
     background: PdBrush.background;
 
     ColorSchemeSync { dark: root.dark-mode; }
+
+    // Holds text only while it is copied; never visible, never focusable.
+    clipboard-buffer := TextInput {
+        x: 0; y: 0; width: 1px; height: 1px;
+        opacity: 0;
+        read-only: true;
+        enabled: false;
+        accessible-role: none;
+    }
 
     VerticalLayout {
         PocketDevTopBar {
@@ -140,13 +167,19 @@ export component AppWindow inherits Window {
                     select-family(i) => { root.select-family(i); }
                     set-dark-mode(on) => { root.set-dark-mode(on); }
                     set-reduced-motion(on) => { root.set-reduced-motion(on); }
+                    settings-status: root.settings-status;
                 }
                 if root.route == 3: DiagnosticsScreen {
                     capabilities: root.capabilities;
                     self-check-status: root.self-check-status;
                     self-check-running: root.self-check-running;
                     checks: root.checks;
+                    incidents: root.incidents;
+                    report-status: root.report-status;
+                    report-busy: root.report-busy;
                     run-self-check => { root.run-self-check(); }
+                    copy-report => { root.copy-report(); }
+                    export-report => { root.export-report(); }
                 }
                 if root.route == 4: AboutScreen {
                     app-version: root.app-version;

@@ -1,0 +1,20 @@
+PocketDev Studio health report
+Generated: 2026-12-06T11:55:56.313Z
+App: 0.1.0 on Linux
+Appearance: Emerald Forest · Light
+
+CURRENT HEALTH
+Status: passed (0 of 6 checks failed), checked 2026-12-06T11:55:34.623Z
+  PASS  Background executor: work started 0 ms after request
+  PASS  Secret redaction: 10 secret formats masked
+  PASS  Log pipeline: captured and redacted (3 lines logged)
+  PASS  System clock: 1796558134618 ms since Unix epoch
+  PASS  Cryptography self-test: SHA-256, AES-256-GCM, Argon2id, Ed25519 match their published test vectors
+  PASS  Encrypted storage: SQLCipher 4.20.0 (openssl), WAL, schema 1, integrity OK, FTS5 + vector search OK; key: Software key file (key file protected by file permissions only)
+
+INCIDENT HISTORY (0)
+  No incidents recorded.
+
+RECENT WARNINGS AND ERRORS (2)
+  2026-12-06T11:55:34.603Z WARN  winit::platform_impl::linux::x11::xdisplay: error setting XSETTINGS; Xft options won't reload automatically
+  2026-12-06T11:55:34.653Z WARN  winit::platform_impl::linux::x11::util::randr: XRandR reported that the display's 0mm in size, which is certifiably insane

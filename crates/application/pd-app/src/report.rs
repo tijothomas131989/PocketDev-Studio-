@@ -1,0 +1,455 @@
+//! The health report users copy or export: current health, incident history
+//! and recent warnings, as plain text and as JSON.
+//!
+//! Sanitised twice: log records arrive already redacted, and **every** string
+//! that goes into a report passes through [`pd_core::redact`] again here, so
+//! a secret that slipped into a check detail or an incident is masked too.
+//! The report never contains settings values beyond the appearance, paths
+//! beyond what checks report, or anything read from the database.
+
+use std::fmt::Write as _;
+
+use pd_core::redact::redact;
+use pd_core::{Platform, Timestamp};
+use pd_ports::{LogLevel, LogRecord};
+
+use crate::incidents::Incident;
+use crate::snapshot::{AppSnapshot, SelfCheckState};
+
+/// Which build produced the report.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AppInfo {
+    pub version: &'static str,
+    pub platform: Platform,
+}
+
+/// How many warning and error log lines a report carries at most.
+pub const MAX_LOG_LINES: usize = 50;
+
+/// Format version of the JSON report.
+pub const REPORT_FORMAT: u32 = 1;
+
+fn clean(s: &str) -> String {
+    redact(s).into_owned()
+}
+
+/// One check as reported.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReportCheck {
+    pub name: String,
+    pub passed: bool,
+    pub detail: String,
+}
+
+/// One log line as reported.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReportLog {
+    pub at: Timestamp,
+    pub level: &'static str,
+    pub target: String,
+    pub text: String,
+}
+
+/// A finished, sanitised report.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HealthReport {
+    pub generated_at: Timestamp,
+    pub app: AppInfo,
+    pub appearance: String,
+    /// "passed", "failed", "running" or "not run".
+    pub health_status: &'static str,
+    pub health_checked_at: Option<Timestamp>,
+    pub checks: Vec<ReportCheck>,
+    /// Newest first.
+    pub incidents: Vec<Incident>,
+    /// Oldest first.
+    pub logs: Vec<ReportLog>,
+}
+
+const fn level_name(level: LogLevel) -> &'static str {
+    match level {
+        LogLevel::Trace => "TRACE",
+        LogLevel::Debug => "DEBUG",
+        LogLevel::Info => "INFO",
+        LogLevel::Warn => "WARN",
+        LogLevel::Error => "ERROR",
+    }
+}
+
+impl HealthReport {
+    /// Builds a report from the current state and the log ring.
+    #[must_use]
+    pub fn build(
+        snapshot: &AppSnapshot,
+        app: AppInfo,
+        logs: &[LogRecord],
+        generated_at: Timestamp,
+    ) -> Self {
+        let (health_status, health_checked_at, checks) = match &snapshot.self_check {
+            SelfCheckState::NotRun => ("not run", None, Vec::new()),
+            SelfCheckState::Running { .. } => ("running", None, Vec::new()),
+            SelfCheckState::Finished(r) => (
+                if r.all_passed() { "passed" } else { "failed" },
+                Some(r.finished_at),
+                r.checks
+                    .iter()
+                    .map(|c| ReportCheck {
+                        name: clean(c.name),
+                        passed: c.passed,
+                        detail: clean(&c.detail),
+                    })
+                    .collect(),
+            ),
+        };
+        let mut logs: Vec<ReportLog> = logs
+            .iter()
+            .filter(|r| r.level >= LogLevel::Warn)
+            .map(|r| ReportLog {
+                at: r.at,
+                level: level_name(r.level),
+                target: clean(&r.target),
+                text: clean(&r.text),
+            })
+            .collect();
+        if logs.len() > MAX_LOG_LINES {
+            logs.drain(..logs.len() - MAX_LOG_LINES);
+        }
+        Self {
+            generated_at,
+            app,
+            appearance: snapshot.appearance.to_string(),
+            health_status,
+            health_checked_at,
+            checks,
+            incidents: snapshot
+                .incidents
+                .iter()
+                .rev()
+                .map(|i| Incident {
+                    check: clean(&i.check),
+                    detail: clean(&i.detail),
+                    ..i.clone()
+                })
+                .collect(),
+            logs,
+        }
+    }
+
+    /// File name stem, e.g. `pocketdev-health-20261206-113315`.
+    #[must_use]
+    pub fn file_stem(&self) -> String {
+        let t = self.generated_at.to_utc_string();
+        // "2026-12-06T11:33:15.042Z" → "20261206-113315"
+        let digits: String = t.chars().take(19).filter(char::is_ascii_digit).collect();
+        let (date, time) = digits.split_at(digits.len().min(8));
+        format!("pocketdev-health-{date}-{time}")
+    }
+
+    /// Plain text, for the clipboard and the `.txt` export.
+    #[must_use]
+    pub fn to_text(&self) -> String {
+        let mut o = String::new();
+        let _ = writeln!(o, "PocketDev Studio health report");
+        let _ = writeln!(o, "Generated: {}", self.generated_at.to_utc_string());
+        let _ = writeln!(
+            o,
+            "App: {} on {}",
+            self.app.version,
+            self.app.platform.name()
+        );
+        let _ = writeln!(o, "Appearance: {}", self.appearance);
+        let _ = writeln!(o);
+        let _ = writeln!(o, "CURRENT HEALTH");
+        match self.health_checked_at {
+            Some(at) => {
+                let failed = self.checks.iter().filter(|c| !c.passed).count();
+                let _ = writeln!(
+                    o,
+                    "Status: {} ({} of {} checks failed), checked {}",
+                    self.health_status,
+                    failed,
+                    self.checks.len(),
+                    at.to_utc_string()
+                );
+            }
+            None => {
+                let _ = writeln!(o, "Status: {}", self.health_status);
+            }
+        }
+        for c in &self.checks {
+            let verdict = if c.passed { "PASS" } else { "FAIL" };
+            let _ = writeln!(o, "  {verdict}  {}: {}", c.name, c.detail);
+        }
+        let _ = writeln!(o);
+        let _ = writeln!(o, "INCIDENT HISTORY ({})", self.incidents.len());
+        if self.incidents.is_empty() {
+            let _ = writeln!(o, "  No incidents recorded.");
+        }
+        for i in &self.incidents {
+            let _ = writeln!(
+                o,
+                "  {}  {}: {} (seen {}×, first {})",
+                i.last_seen.to_utc_string(),
+                i.check,
+                i.detail,
+                i.occurrences,
+                i.first_seen.to_utc_string()
+            );
+        }
+        let _ = writeln!(o);
+        let _ = writeln!(o, "RECENT WARNINGS AND ERRORS ({})", self.logs.len());
+        if self.logs.is_empty() {
+            let _ = writeln!(o, "  None.");
+        }
+        for l in &self.logs {
+            let _ = writeln!(
+                o,
+                "  {} {:<5} {}: {}",
+                l.at.to_utc_string(),
+                l.level,
+                l.target,
+                l.text
+            );
+        }
+        o
+    }
+
+    /// JSON, for the `.json` export. Stable field names; `format` changes
+    /// when they do.
+    #[must_use]
+    pub fn to_json(&self) -> String {
+        let mut o = String::from("{\n");
+        let _ = writeln!(o, "  \"format\": {REPORT_FORMAT},");
+        let _ = writeln!(
+            o,
+            "  \"generated_at\": {},",
+            json_str(&self.generated_at.to_utc_string())
+        );
+        let _ = writeln!(
+            o,
+            "  \"app\": {{\"version\": {}, \"platform\": {}}},",
+            json_str(self.app.version),
+            json_str(self.app.platform.name())
+        );
+        let _ = writeln!(o, "  \"appearance\": {},", json_str(&self.appearance));
+        let _ = writeln!(o, "  \"current_health\": {{");
+        let _ = writeln!(o, "    \"status\": {},", json_str(self.health_status));
+        let _ = writeln!(
+            o,
+            "    \"checked_at\": {},",
+            self.health_checked_at
+                .map_or_else(|| "null".to_owned(), |t| json_str(&t.to_utc_string()))
+        );
+        let checks: Vec<String> = self
+            .checks
+            .iter()
+            .map(|c| {
+                format!(
+                    "{{\"name\": {}, \"passed\": {}, \"detail\": {}}}",
+                    json_str(&c.name),
+                    c.passed,
+                    json_str(&c.detail)
+                )
+            })
+            .collect();
+        let _ = writeln!(o, "    \"checks\": {}", json_array(&checks, 6));
+        let _ = writeln!(o, "  }},");
+        let incidents: Vec<String> = self
+            .incidents
+            .iter()
+            .map(|i| {
+                format!(
+                    "{{\"check\": {}, \"detail\": {}, \"first_seen\": {}, \"last_seen\": {}, \"occurrences\": {}}}",
+                    json_str(&i.check),
+                    json_str(&i.detail),
+                    json_str(&i.first_seen.to_utc_string()),
+                    json_str(&i.last_seen.to_utc_string()),
+                    i.occurrences
+                )
+            })
+            .collect();
+        let _ = writeln!(o, "  \"incident_history\": {},", json_array(&incidents, 4));
+        let logs: Vec<String> = self
+            .logs
+            .iter()
+            .map(|l| {
+                format!(
+                    "{{\"at\": {}, \"level\": {}, \"target\": {}, \"text\": {}}}",
+                    json_str(&l.at.to_utc_string()),
+                    json_str(l.level),
+                    json_str(&l.target),
+                    json_str(&l.text)
+                )
+            })
+            .collect();
+        let _ = writeln!(o, "  \"recent_warnings\": {}", json_array(&logs, 4));
+        o.push_str("}\n");
+        o
+    }
+}
+
+/// A JSON string literal (RFC 8259 escaping).
+fn json_str(s: &str) -> String {
+    let mut o = String::with_capacity(s.len() + 2);
+    o.push('"');
+    for ch in s.chars() {
+        match ch {
+            '"' => o.push_str("\\\""),
+            '\\' => o.push_str("\\\\"),
+            '\n' => o.push_str("\\n"),
+            '\r' => o.push_str("\\r"),
+            '\t' => o.push_str("\\t"),
+            c if u32::from(c) < 0x20 || c == '\u{2028}' || c == '\u{2029}' => {
+                let _ = write!(o, "\\u{:04x}", u32::from(c));
+            }
+            c => o.push(c),
+        }
+    }
+    o.push('"');
+    o
+}
+
+fn json_array(items: &[String], indent: usize) -> String {
+    if items.is_empty() {
+        return "[]".to_owned();
+    }
+    let pad = " ".repeat(indent);
+    let close = " ".repeat(indent.saturating_sub(2));
+    format!("[\n{pad}{}\n{close}]", items.join(&format!(",\n{pad}")))
+}
+
+#[cfg(test)]
+mod tests {
+    use pd_theme_model::Appearance;
+
+    use super::*;
+    use crate::snapshot::{CheckResult, SelfCheckReport};
+
+    const SECRET: &str = "sk-ant-api03-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+
+    fn sample() -> HealthReport {
+        let mut s = AppSnapshot::initial();
+        s.appearance = Appearance::default();
+        s.self_check = SelfCheckState::Finished(SelfCheckReport {
+            checks: vec![
+                CheckResult {
+                    name: "Encrypted storage",
+                    passed: true,
+                    detail: "SQLCipher 4.20.0, WAL".into(),
+                },
+                CheckResult {
+                    name: "Network",
+                    passed: false,
+                    // A secret that leaked into a detail must not leave.
+                    detail: format!("request failed with key {SECRET} \"quoted\"\ttab"),
+                },
+            ],
+            finished_at: Timestamp::from_unix_millis(1_796_556_795_042),
+        });
+        s.incidents = vec![
+            Incident {
+                check: "Old".into(),
+                detail: "older".into(),
+                first_seen: Timestamp::from_unix_millis(1),
+                last_seen: Timestamp::from_unix_millis(2),
+                occurrences: 1,
+            },
+            Incident {
+                check: "Network".into(),
+                detail: format!("Authorization: Bearer {SECRET}"),
+                first_seen: Timestamp::from_unix_millis(3),
+                last_seen: Timestamp::from_unix_millis(4),
+                occurrences: 2,
+            },
+        ];
+        let logs = vec![
+            LogRecord {
+                at: Timestamp::from_unix_millis(5),
+                level: LogLevel::Info,
+                target: "pd::app".into(),
+                text: "info lines are not in reports".into(),
+            },
+            LogRecord {
+                at: Timestamp::from_unix_millis(6),
+                level: LogLevel::Warn,
+                target: "pd::net".into(),
+                text: format!("GITHUB_TOKEN={SECRET}"),
+            },
+        ];
+        HealthReport::build(
+            &s,
+            AppInfo {
+                version: "0.1.0",
+                platform: Platform::Linux,
+            },
+            &logs,
+            Timestamp::from_unix_millis(1_796_556_795_042),
+        )
+    }
+
+    #[test]
+    fn no_secret_reaches_either_format() {
+        let r = sample();
+        for out in [r.to_text(), r.to_json()] {
+            assert!(!out.contains("AAAAAAAAAAAAAAAA"), "secret leaked:\n{out}");
+            assert!(out.contains("REDACTED"), "nothing was redacted:\n{out}");
+        }
+    }
+
+    #[test]
+    fn text_separates_current_health_from_history() {
+        let t = sample().to_text();
+        let current = t.find("CURRENT HEALTH").unwrap_or(usize::MAX);
+        let history = t.find("INCIDENT HISTORY (2)").unwrap_or(usize::MAX);
+        let warnings = t
+            .find("RECENT WARNINGS AND ERRORS (1)")
+            .unwrap_or(usize::MAX);
+        assert!(current < history && history < warnings, "{t}");
+        assert!(t.contains("Status: failed (1 of 2 checks failed)"), "{t}");
+        assert!(t.contains("  FAIL  Network: "), "{t}");
+        // Newest incident first.
+        assert!(
+            t.find("Network: Authorization") < t.find("Old: older"),
+            "{t}"
+        );
+        assert!(!t.contains("info lines"), "{t}");
+    }
+
+    #[test]
+    fn json_is_valid_and_complete() {
+        let r = sample();
+        let v: serde_json::Value = match serde_json::from_str(&r.to_json()) {
+            Ok(v) => v,
+            Err(e) => panic!("invalid JSON ({e}):\n{}", r.to_json()),
+        };
+        assert_eq!(v["format"], 1);
+        assert_eq!(v["generated_at"], "2026-12-06T11:33:15.042Z");
+        assert_eq!(v["app"]["platform"], "Linux");
+        assert_eq!(v["current_health"]["status"], "failed");
+        assert_eq!(v["current_health"]["checks"][1]["passed"], false);
+        assert!(
+            v["current_health"]["checks"][1]["detail"]
+                .as_str()
+                .is_some_and(|d| d.contains("\"quoted\"\ttab"))
+        );
+        assert_eq!(v["incident_history"][0]["occurrences"], 2);
+        assert_eq!(v["recent_warnings"][0]["level"], "WARN");
+
+        // An empty report is valid too.
+        let empty = HealthReport::build(&AppSnapshot::initial(), r.app, &[], Timestamp::EPOCH);
+        let v: serde_json::Value = serde_json::from_str(&empty.to_json()).unwrap_or_default();
+        assert_eq!(v["current_health"]["status"], "not run");
+        assert_eq!(v["current_health"]["checked_at"], serde_json::Value::Null);
+        assert_eq!(v["incident_history"], serde_json::json!([]));
+    }
+
+    #[test]
+    fn json_escapes_control_characters() {
+        assert_eq!(json_str("a\u{1}b\u{2028}"), "\"a\\u0001b\\u2028\"");
+    }
+
+    #[test]
+    fn file_stem_is_sortable_and_safe() {
+        assert_eq!(sample().file_stem(), "pocketdev-health-20261206-113315");
+    }
+}

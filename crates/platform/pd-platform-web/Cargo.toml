@@ -30,6 +30,16 @@ web-sys = { workspace = true, features = [
     "IdbTransaction",
     "IdbTransactionMode",
     "IdbVersionChangeEvent",
+    "Blob",
+    "BlobPropertyBag",
+    "Document",
+    "Element",
+    "HtmlAnchorElement",
+    "HtmlElement",
+    "Url",
+    "Window",
+    "Navigator",
+    "Clipboard",
 ] }
 
 [lints]

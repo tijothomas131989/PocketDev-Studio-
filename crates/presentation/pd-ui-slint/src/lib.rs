@@ -10,8 +10,8 @@ mod shell;
 mod sink;
 pub mod theme;
 
-pub use self_check::{CheckItem, SelfCheckViewModel};
-pub use shell::{CapabilityItem, ShellViewModel, launch};
+pub use self_check::{CheckItem, IncidentItem, SelfCheckViewModel};
+pub use shell::{CapabilityItem, ShellViewModel, UiPorts, launch};
 pub use theme::{AppearanceViewModel, FamilyOption};
 
 /// Slint-generated UI types. Lint exemptions apply to generated code only.
