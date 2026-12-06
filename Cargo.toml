@@ -3,12 +3,16 @@ resolver = "3"
 members = [
     "crates/domain/pd-core",
     "crates/application/pd-ports",
+    "crates/presentation/pd-ui-slint",
     "apps/desktop",
+    "apps/mobile",
+    "apps/web",
     "xtask",
 ]
 default-members = [
     "crates/domain/pd-core",
     "crates/application/pd-ports",
+    "crates/presentation/pd-ui-slint",
     "apps/desktop",
 ]
 
@@ -23,6 +27,7 @@ authors = ["PocketDev Studio contributors"]
 # Internal crates (path deps). Layer rules are enforced by `cargo xtask check-layers`.
 pd-core = { path = "crates/domain/pd-core" }
 pd-ports = { path = "crates/application/pd-ports" }
+pd-ui-slint = { path = "crates/presentation/pd-ui-slint" }
 
 # Third-party (versions pinned here only; members use `workspace = true`).
 thiserror = "2"
@@ -30,6 +35,8 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 slint = "1.19"
 slint-build = "1.19"
+# Exact pin: must equal the wasm-bindgen CLI version used by `cargo xtask web`.
+wasm-bindgen = "=0.2.130"
 
 # Single lint policy for the whole workspace (Constitution law 4).
 # `unsafe_code` is "deny" here because Slint-generated code carries an inner
@@ -64,6 +71,11 @@ lto = "thin"
 codegen-units = 1
 strip = "symbols"
 panic = "unwind"
+
+# Web build: wasm-bindgen needs the `target_features` section that `strip` removes.
+[profile.web-release]
+inherits = "release"
+strip = "none"
 
 [profile.dev.package."*"]
 opt-level = 2 # keep Slint/renderer deps fast in debug builds

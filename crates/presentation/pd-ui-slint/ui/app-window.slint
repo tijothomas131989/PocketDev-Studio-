@@ -1,0 +1,102 @@
+// Milestone 0.2 platform shell. The same UI runs on desktop, Android, iOS and Web.
+// Uses std-widgets Palette only: no hard-coded colors (theme rule; the
+// PocketDevTheme engine replaces Palette in milestone 0.4).
+import { Palette, ScrollView } from "std-widgets.slint";
+
+export struct CapabilityRow {
+    name: string,
+    support: string,
+    on-device: bool,
+}
+
+export component AppWindow inherits Window {
+    in property <string> app-version;
+    in property <string> platform-name;
+    in property <string> milestone;
+    in property <[CapabilityRow]> capabilities;
+    // Minimum touch target: 48px on touch-first platforms, 32px otherwise.
+    in property <length> touch-target: 32px;
+
+    title: "PocketDev Studio";
+    icon: @image-url("../../../../assets/icon/web/icon-512.png");
+    min-width: 320px;
+    min-height: 480px;
+    preferred-width: 960px;
+    preferred-height: 720px;
+    background: Palette.background;
+
+    ScrollView {
+        HorizontalLayout {
+            alignment: center;
+            padding: 16px;
+            VerticalLayout {
+                alignment: center;
+                spacing: 8px;
+                max-width: 480px;
+
+                Image {
+                    source: @image-url("../../../../assets/icon/web/icon-512.png");
+                    height: 144px;
+                    image-fit: contain;
+                    accessible-role: image;
+                    accessible-label: "PocketDev Studio icon";
+                }
+                Text {
+                    text: "PocketDev Studio";
+                    font-size: 28px;
+                    font-weight: 700;
+                    horizontal-alignment: center;
+                    color: Palette.foreground;
+                    accessible-role: text;
+                }
+                Text {
+                    text: "v" + root.app-version + " · " + root.platform-name;
+                    horizontal-alignment: center;
+                    color: Palette.foreground;
+                }
+                Text {
+                    text: root.milestone;
+                    horizontal-alignment: center;
+                    wrap: word-wrap;
+                    color: Palette.foreground;
+                }
+
+                Rectangle { height: 8px; }
+
+                Text {
+                    text: "What runs where on this device";
+                    font-size: 16px;
+                    font-weight: 600;
+                    horizontal-alignment: center;
+                    color: Palette.foreground;
+                }
+                Rectangle {
+                    border-radius: 12px;
+                    border-width: 1px;
+                    border-color: Palette.border;
+                    background: Palette.alternate-background;
+                    VerticalLayout {
+                        padding: 12px;
+                        spacing: 4px;
+                        for row in root.capabilities: HorizontalLayout {
+                            min-height: root.touch-target;
+                            spacing: 12px;
+                            Text {
+                                text: row.name;
+                                vertical-alignment: center;
+                                color: Palette.alternate-foreground;
+                            }
+                            Text {
+                                text: row.support;
+                                horizontal-alignment: right;
+                                vertical-alignment: center;
+                                font-weight: row.on-device ? 700 : 400;
+                                color: Palette.alternate-foreground;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

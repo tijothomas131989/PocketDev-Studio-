@@ -1,0 +1,18 @@
+[package]
+name = "pd-ui-slint"
+description = "PocketDev Studio presentation layer: the single Slint UI and its presenters, shared by every platform shell."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+authors.workspace = true
+
+[dependencies]
+pd-core.workspace = true
+slint = { workspace = true }
+
+[build-dependencies]
+slint-build.workspace = true
+
+[lints]
+workspace = true

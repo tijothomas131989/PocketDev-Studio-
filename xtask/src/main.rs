@@ -4,10 +4,12 @@
 //! Commands:
 //! - `check-layers`: enforce the Clean Architecture dependency rule.
 //! - `ci`: the full local quality gate (fmt, clippy, tests, layers, deny).
+//! - `web`: build the WebAssembly app into `target/web-dist/`.
 #![forbid(unsafe_code)]
 #![allow(clippy::print_stdout, clippy::print_stderr)] // a CLI reports to the terminal
 
 mod layers;
+mod web;
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
@@ -17,8 +19,9 @@ fn main() -> ExitCode {
     let result = match args.first().map(String::as_str) {
         Some("check-layers") => check_layers(),
         Some("ci") => ci(),
+        Some("web") => web::build(&workspace_root(), &cargo()),
         _ => {
-            eprintln!("usage: cargo xtask <check-layers|ci>");
+            eprintln!("usage: cargo xtask <check-layers|ci|web>");
             return ExitCode::from(2);
         }
     };

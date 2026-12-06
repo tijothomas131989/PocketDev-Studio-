@@ -1,2 +1,2 @@
 # Product names are not code identifiers; ".." keeps clippy's default list.
-doc-valid-idents = ["PocketDev", "PRoot", "WebAssembly", "SQLCipher", ".."]
+doc-valid-idents = ["PocketDev", "PRoot", "WebAssembly", "SQLCipher", "NativeActivity", "iPadOS", ".."]

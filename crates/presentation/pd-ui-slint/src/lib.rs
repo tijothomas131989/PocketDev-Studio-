@@ -1,0 +1,27 @@
+//! # pd-ui-slint — Presentation layer
+//!
+//! The one Slint UI shared by every platform shell (single-source rule), plus
+//! presenters that turn domain data into immutable view models. Presenters
+//! are pure functions and are unit tested without a window.
+
+mod shell;
+
+pub use shell::{CapabilityItem, ShellViewModel, launch};
+
+/// Slint-generated UI types. Lint exemptions apply to generated code only.
+#[allow(
+    missing_debug_implementations,
+    clippy::all,
+    clippy::pedantic,
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::todo,
+    clippy::unimplemented,
+    clippy::print_stdout,
+    clippy::print_stderr,
+    clippy::dbg_macro
+)]
+pub mod ui {
+    slint::include_modules!();
+}

@@ -12,11 +12,12 @@ name = "pocketdev-studio"
 path = "src/main.rs"
 
 [dependencies]
-pd-core.workspace = true
+pd-ui-slint.workspace = true
 slint.workspace = true
-
-[build-dependencies]
-slint-build.workspace = true
 
 [lints]
 workspace = true
+
+# Embeds the .ico into the Windows executable (host = Windows builds only).
+[target.'cfg(windows)'.build-dependencies]
+winresource = "0.1"
