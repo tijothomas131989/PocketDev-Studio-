@@ -1,11 +1,15 @@
 //! The workspace screen's terminal.
 //!
-//! Without a session it shows a demo transcript, drawn by the real
-//! renderer. Once the composition root calls [`attach`] with a
-//! [`PtyLauncher`] (desktop, Android), it runs the platform shell: output
-//! through a [`Console`], keys and pastes to the program, selection and
-//! copy, wheel scrolling through the history, and a new shell on Enter
-//! after the old one ends.
+//! Without an environment it shows a demo transcript, drawn by the real
+//! renderer. Once the composition root calls [`attach`] with an
+//! [`ExecutionEnvironment`] (this device, or the web's gateway), it runs
+//! sessions there: output through a [`Console`], keys and pastes to the
+//! program, selection and copy, wheel scrolling through the history, and a
+//! new shell on Enter after the old one ends.
+//!
+//! Several sessions can be open ([`Sessions`], at most 8), shown as tabs.
+//! The front session's console is `State::console`; the others wait in
+//! `State::background` and keep reading their programs' output.
 //!
 //! Pointer input goes through [`Gestures`]: mouse reports when the program
 //! asks for them, selection otherwise, and touch scrolling and long-press
@@ -13,23 +17,26 @@
 //! once the terminal has been touched; Ctrl and Alt latch for the next key.
 
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
-use pd_ports::{PtyLauncher, SpawnRequest};
+use pd_core::Timestamp;
+use pd_ports::{ExecutionEnvironment, PtyError, PtyLauncher, PtyOutput, PtySession, SpawnRequest};
+use pd_session::{SessionId, SessionState, Sessions};
 use pd_terminal::input::{
     Key, Modifiers, MouseAction, MouseButton, encode_focus, encode_key, encode_mouse, encode_paste,
 };
 use pd_terminal::{MouseMode, Terminal};
 use pd_theme_model::ThemeTokens;
-use slint::{ComponentHandle as _, SharedString, Timer, TimerMode};
+use slint::{ComponentHandle as _, ModelRc, SharedString, Timer, TimerMode, VecModel};
 
 use super::console::{Console, Status};
 use super::gesture::{Effect, Gestures, Kind, PointerEvent};
 use super::keys::{ExtraKey, KeyAction, extra_key, map_key};
 use super::{DEFAULT_FONT_PX, TerminalRenderer, native_clock, palette_from_tokens};
-use crate::ui::AppWindow;
+use crate::ui::{AppWindow, TerminalTab};
 
 /// Output that exercises what the renderer draws: colours, attributes, the
 /// line-drawing set, wide characters and the prompt.
@@ -44,6 +51,53 @@ pub const DEMO: &[u8] = "\x1b]0;pocketdev\x07\
 \x1b(0mqqqqqqj\x1b(B\r\n\
 \x1b[1;34m~/pocketdev\x1b[0m $ \x1b[5 q"
     .as_bytes();
+
+/// Shown when every session has been closed.
+const NO_SESSIONS: &[u8] =
+    b"\x1b[0;2mNo open sessions. Press Enter, or +, to start one.\x1b[0m\r\n";
+
+/// An environment, seen as the console's launcher.
+struct Launch<'a>(&'a dyn ExecutionEnvironment);
+
+impl PtyLauncher for Launch<'_> {
+    fn spawn(
+        &self,
+        request: SpawnRequest,
+        output: Arc<dyn PtyOutput>,
+    ) -> Result<Box<dyn PtySession>, PtyError> {
+        self.0.open_terminal(request, output)
+    }
+
+    fn shell_name(&self) -> String {
+        self.0.describe().name
+    }
+}
+
+/// Wall-clock time for session records (zero on the web, where
+/// `SystemTime` is not available; it is only shown, never compared).
+fn now() -> Timestamp {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX));
+        Timestamp::from_unix_millis(ms)
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        Timestamp::from_unix_millis(0)
+    }
+}
+
+/// The session state a console's status means.
+fn state_of(status: &Status) -> Option<SessionState> {
+    match status {
+        Status::Idle => None,
+        Status::Running => Some(SessionState::Running),
+        Status::Ended(code) => Some(SessionState::Exited(*code)),
+        Status::Failed(why) => Some(SessionState::Failed(why.clone())),
+    }
+}
 
 /// Drawing updates between two frame-time log lines (the probe's window).
 const PROBE_WINDOW: usize = 240;
@@ -68,9 +122,19 @@ fn mods_from_bits(bits: i32) -> Modifiers {
 
 struct State {
     window: slint::Weak<AppWindow>,
+    /// The front session's console (the demo, or the empty notice, when
+    /// there is none).
     console: Console,
     renderer: TerminalRenderer,
-    launcher: Option<Arc<dyn PtyLauncher>>,
+    environment: Option<Arc<dyn ExecutionEnvironment>>,
+    sessions: Sessions,
+    /// The session whose console is `console`.
+    front: Option<SessionId>,
+    /// Consoles of the sessions behind it.
+    background: HashMap<SessionId, Console>,
+    next_id: u128,
+    /// The grid size, for new sessions.
+    grid: (usize, usize),
     blink_on: bool,
     focused: bool,
     /// Drawing updates since the probe was last logged.
@@ -124,31 +188,191 @@ impl State {
         }
         let (cols, lines) = m.grid_for(width * scale, height * scale);
         let (cols, lines) = (cols.max(2), lines.max(1));
-        if self.console.status() == &Status::Idle {
+        self.grid = (cols, lines);
+        if self.front.is_none() {
             let s = self.console.terminal.screen();
             if (s.cols(), s.lines()) != (cols, lines) {
                 // A transcript, not a session: replay it at the new size.
                 self.console.terminal = Terminal::new(cols, lines);
-                self.console.terminal.feed(DEMO);
+                self.console.terminal.feed(self.idle_text());
             }
         } else {
             self.console.resize(cols, lines);
         }
+        for c in self.background.values_mut() {
+            c.resize(cols, lines);
+        }
         self.redraw();
     }
 
-    fn start_session(&mut self) {
-        let Some(launcher) = self.launcher.clone() else {
+    fn idle_text(&self) -> &'static [u8] {
+        if self.environment.is_some() {
+            NO_SESSIONS
+        } else {
+            DEMO
+        }
+    }
+
+    /// Records the console's status on its session, and the program's
+    /// title. Returns whether the tabs need showing again.
+    fn sync(sessions: &mut Sessions, id: SessionId, console: &mut Console) -> bool {
+        let mut changed = false;
+        if let (Some(to), Some(info)) = (state_of(console.status()), sessions.get(id))
+            && info.state != to
+            && info.state.can_transition_to(&to)
+        {
+            changed |= sessions.transition(id, to).is_ok();
+        }
+        let screen = console.terminal.screen_mut();
+        if screen.take_title_change() {
+            let title = screen.title().to_owned();
+            changed |= sessions.rename(id, &title).unwrap_or(false);
+        }
+        changed
+    }
+
+    /// Shows the sessions as tabs.
+    fn publish_tabs(&self) {
+        let Some(w) = self.window.upgrade() else {
             return;
         };
-        if self.console.status() == &Status::Idle {
-            // Leave the demo behind: a clean screen of the same size.
-            let s = self.console.terminal.screen();
-            self.console.terminal = Terminal::new(s.cols(), s.lines());
+        let tabs: Vec<TerminalTab> = self
+            .sessions
+            .list()
+            .iter()
+            .map(|info| TerminalTab {
+                title: SharedString::from(info.title.as_str()),
+                active: Some(info.id) == self.front,
+                live: info.state.is_live(),
+            })
+            .collect();
+        w.set_terminal_tabs(ModelRc::new(VecModel::from(tabs)));
+        w.set_terminal_can_open_tab(self.environment.is_some() && self.sessions.can_open());
+    }
+
+    /// Starts the program of the front session (again).
+    fn start_front(&mut self) {
+        let (Some(env), Some(id)) = (self.environment.clone(), self.front) else {
+            return;
+        };
+        if let Some(info) = self.sessions.get(id)
+            && info.state != SessionState::Starting
+        {
+            let _ = self.sessions.transition(id, SessionState::Starting);
         }
         self.console
-            .start(launcher.as_ref(), SpawnRequest::default(), wake);
+            .start(&Launch(env.as_ref()), SpawnRequest::default(), wake);
+        Self::sync(&mut self.sessions, id, &mut self.console);
+        self.publish_tabs();
         self.redraw();
+    }
+
+    /// Opens a new session and puts it in front.
+    fn open_tab(&mut self) {
+        let Some(env) = self.environment.clone() else {
+            return;
+        };
+        if !self.sessions.can_open() {
+            return;
+        }
+        self.next_id += 1;
+        let id = SessionId::from_u128(self.next_id);
+        if self.sessions.open(id, env.describe(), now()).is_err() {
+            return;
+        }
+        let (cols, lines) = self.grid;
+        let fresh = Console::new(Terminal::new(cols, lines));
+        let behind = std::mem::replace(&mut self.console, fresh);
+        if let Some(old) = self.front.replace(id) {
+            self.background.insert(old, behind);
+        }
+        self.renderer.invalidate();
+        self.start_front();
+    }
+
+    /// Puts session `id` in front.
+    fn switch_to(&mut self, id: SessionId) {
+        if self.front == Some(id) || self.sessions.activate(id).is_err() {
+            return;
+        }
+        let Some(next) = self.background.remove(&id) else {
+            return;
+        };
+        let behind = std::mem::replace(&mut self.console, next);
+        if let Some(old) = self.front.replace(id) {
+            self.background.insert(old, behind);
+        }
+        self.gestures = Gestures::default();
+        self.renderer.invalidate();
+        self.publish_tabs();
+        self.redraw();
+    }
+
+    /// The session `step` places after the front one (wrapping).
+    fn switch_by(&mut self, step: i32) {
+        let list = self.sessions.list();
+        let Some(i) = list.iter().position(|s| Some(s.id) == self.front) else {
+            return;
+        };
+        let n = i32::try_from(list.len()).unwrap_or(1);
+        let j = (i32::try_from(i).unwrap_or(0) + step).rem_euclid(n);
+        if let Some(target) = usize::try_from(j).ok().and_then(|j| list.get(j)) {
+            self.switch_to(target.id);
+        }
+    }
+
+    /// Closes session `id`; its program is stopped.
+    fn close_tab(&mut self, id: SessionId) {
+        if self.sessions.close(id).is_err() {
+            return;
+        }
+        if self.front == Some(id) {
+            let next = self.sessions.active().map(|s| s.id);
+            let replacement = next
+                .and_then(|n| self.background.remove(&n))
+                .unwrap_or_else(|| {
+                    let (cols, lines) = self.grid;
+                    let mut t = Terminal::new(cols, lines);
+                    t.feed(NO_SESSIONS);
+                    Console::new(t)
+                });
+            // Dropping the old console stops its program.
+            drop(std::mem::replace(&mut self.console, replacement));
+            self.front = next;
+            self.gestures = Gestures::default();
+            self.renderer.invalidate();
+        } else {
+            drop(self.background.remove(&id));
+        }
+        self.publish_tabs();
+        self.redraw();
+    }
+
+    fn tab_at(&self, index: i32) -> Option<SessionId> {
+        usize::try_from(index)
+            .ok()
+            .and_then(|i| self.sessions.list().get(i))
+            .map(|s| s.id)
+    }
+
+    /// Applies waiting output from every session.
+    fn pump_all(&mut self) {
+        let mut tabs_changed = false;
+        if self.console.pump() {
+            self.blink_on = true;
+            if let Some(id) = self.front {
+                tabs_changed |= Self::sync(&mut self.sessions, id, &mut self.console);
+            }
+            self.redraw();
+        }
+        for (id, console) in &mut self.background {
+            if console.pump() {
+                tabs_changed |= Self::sync(&mut self.sessions, *id, console);
+            }
+        }
+        if tabs_changed {
+            self.publish_tabs();
+        }
     }
 
     /// The cell under a point in logical pixels.
@@ -205,11 +429,22 @@ impl State {
                 self.send(text.as_bytes());
                 true
             }
+            KeyAction::NewTab => {
+                self.open_tab();
+                true
+            }
+            KeyAction::CloseTab => {
+                if let Some(id) = self.front {
+                    self.close_tab(id);
+                }
+                true
+            }
+            KeyAction::SwitchTab(step) => {
+                self.switch_by(step);
+                true
+            }
             KeyAction::Key(key, mods) => {
-                if matches!(self.console.status(), Status::Ended(_) | Status::Failed(_))
-                    && key == Key::Enter
-                {
-                    self.start_session();
+                if key == Key::Enter && self.enter_starts() {
                     return true;
                 }
                 let state = self.console.terminal.screen().modes();
@@ -217,6 +452,23 @@ impl State {
                 true
             }
         }
+    }
+
+    /// Enter with no program running: restart the front session, or open
+    /// one when every session was closed. Returns whether it did.
+    fn enter_starts(&mut self) -> bool {
+        if self.environment.is_none() {
+            return false;
+        }
+        if self.front.is_none() {
+            self.open_tab();
+            return true;
+        }
+        if matches!(self.console.status(), Status::Ended(_) | Status::Failed(_)) {
+            self.start_front();
+            return true;
+        }
+        false
     }
 
     /// Input for the program: the view returns to the live screen.
@@ -254,11 +506,7 @@ impl State {
             Some(ExtraKey::Alt) => self.latched.alt = !self.latched.alt,
             Some(ExtraKey::Key(key)) => {
                 let mods = self.take_latched();
-                if matches!(self.console.status(), Status::Ended(_) | Status::Failed(_))
-                    && key == Key::Enter
-                {
-                    self.start_session();
-                } else {
+                if !(key == Key::Enter && self.enter_starts()) {
                     let state = self.console.terminal.screen().modes();
                     self.send(&encode_key(key, mods, &state));
                 }
@@ -408,12 +656,7 @@ fn with_state(f: impl FnOnce(&mut State)) {
 /// Called from a session's reader thread: drain on the UI thread.
 fn wake() {
     let _ = slint::invoke_from_event_loop(|| {
-        with_state(|s| {
-            if s.console.pump() {
-                s.blink_on = true;
-                s.redraw();
-            }
-        });
+        with_state(State::pump_all);
     });
 }
 
@@ -439,7 +682,12 @@ pub(crate) fn install(window: &AppWindow, tokens: &ThemeTokens) {
         window: window.as_weak(),
         console: Console::new(terminal),
         renderer,
-        launcher: None,
+        environment: None,
+        sessions: Sessions::new(),
+        front: None,
+        background: HashMap::new(),
+        next_id: 0,
+        grid: (60, 9),
         blink_on: true,
         focused: false,
         since_log: 0,
@@ -472,6 +720,21 @@ pub(crate) fn install(window: &AppWindow, tokens: &ThemeTokens) {
         });
     });
     window.on_terminal_extra_key(|id| with_state(|s| s.extra_key(&id)));
+    window.on_terminal_new_tab(|| with_state(State::open_tab));
+    window.on_terminal_tab_selected(|i| {
+        with_state(|s| {
+            if let Some(id) = s.tab_at(i) {
+                s.switch_to(id);
+            }
+        });
+    });
+    window.on_terminal_tab_closed(|i| {
+        with_state(|s| {
+            if let Some(id) = s.tab_at(i) {
+                s.close_tab(id);
+            }
+        });
+    });
     window.on_terminal_focus_changed(|on| {
         with_state(|s| {
             s.focused = on;
@@ -494,13 +757,17 @@ pub(crate) fn install(window: &AppWindow, tokens: &ThemeTokens) {
     STATE.with(|cell| *cell.borrow_mut() = Some(state));
 }
 
-/// Runs the platform shell in the workspace terminal (UI thread). Call it
-/// after [`crate::launch`] on platforms with local terminals.
-pub fn attach(launcher: Arc<dyn PtyLauncher>) {
+/// Runs sessions in `environment` in the workspace terminal and opens the
+/// first one (UI thread). Call it after [`crate::launch`].
+pub fn attach(environment: Arc<dyn ExecutionEnvironment>) {
     with_state(|s| {
-        tracing::info!(target: "pd::terminal", "local terminal: {}", launcher.shell_name());
-        s.launcher = Some(launcher);
-        s.start_session();
+        let d = environment.describe();
+        tracing::info!(target: "pd::terminal", "terminal environment: {} ({})", d.name, d.kind);
+        // The demo is not a session: leave it behind.
+        let (cols, lines) = s.grid;
+        s.console = Console::new(Terminal::new(cols, lines));
+        s.environment = Some(environment);
+        s.open_tab();
     });
 }
 

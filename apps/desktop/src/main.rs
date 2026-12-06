@@ -77,7 +77,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         })
     })?;
     // The workspace terminal runs the user's shell ($SHELL, or %COMSPEC%).
-    pd_ui_slint::attach_terminal(Arc::new(pd_pty::NativePty::default()));
+    pd_ui_slint::attach_terminal(Arc::new(pd_exec::LocalEnvironment::new(
+        pd_pty::NativePty::default(),
+    )));
     window.run()?;
 
     // Constitution law 7: cancel and join background work before exiting.

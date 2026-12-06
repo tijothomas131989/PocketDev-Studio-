@@ -233,6 +233,12 @@ impl TerminalRenderer {
         self.repaint_all = true;
     }
 
+    /// Draw everything on the next update (another screen is shown).
+    pub fn invalidate(&mut self) {
+        self.repaint_all = true;
+        self.drawn_cursor = None;
+    }
+
     pub fn set_focused(&mut self, focused: bool) {
         self.focused = focused;
     }

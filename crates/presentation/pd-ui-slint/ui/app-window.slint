@@ -9,7 +9,7 @@
 // so UI state survives resizing and rotation. All colour comes from ui/theme/.
 
 import { PocketDevTheme, PdBrush, PdLayout, PdMetrics, PdMotion, PdType, WindowSizeClass } from "theme/tokens.slint";
-import { ColorSchemeSync, PdIconName, PocketDevTopBar } from "theme/components.slint";
+import { ColorSchemeSync, PdIconName, PocketDevTopBar, TerminalTab } from "theme/components.slint";
 import { NavDestination, PocketDevBottomNavigation, PocketDevNavigationDrawer, PocketDevNavigationRail } from "shell/navigation.slint";
 import { QuickActionsSheet } from "shell/sheet.slint";
 import { HomeScreen } from "screens/home.slint";
@@ -19,7 +19,7 @@ import { CapabilityRow, CheckRow, DiagnosticsScreen, IncidentRow } from "screens
 import { AboutScreen } from "screens/about.slint";
 
 // Rust needs these to apply tokens, settings and view models.
-export { PocketDevTheme, PdLayout, PdMetrics, PdMotion, PdType, WindowSizeClass, NavDestination, FamilyChip, CapabilityRow, CheckRow, IncidentRow }
+export { PocketDevTheme, PdLayout, PdMetrics, PdMotion, PdType, WindowSizeClass, NavDestination, FamilyChip, CapabilityRow, CheckRow, IncidentRow, TerminalTab }
 
 export component AppWindow inherits Window {
     in property <string> app-version;
@@ -38,6 +38,11 @@ export component AppWindow inherits Window {
     in property <bool> terminal-ctrl-latched;
     in property <bool> terminal-alt-latched;
     callback terminal-extra-key(string);
+    in property <[TerminalTab]> terminal-tabs;
+    in property <bool> terminal-can-open-tab;
+    callback terminal-tab-selected(int);
+    callback terminal-tab-closed(int);
+    callback terminal-new-tab();
     in property <[CapabilityRow]> capabilities;
 
     // Self-check (0.3).
@@ -199,6 +204,11 @@ export component AppWindow inherits Window {
                     terminal-ctrl-latched: root.terminal-ctrl-latched;
                     terminal-alt-latched: root.terminal-alt-latched;
                     terminal-extra-key(id) => { root.terminal-extra-key(id); }
+                    terminal-tabs: root.terminal-tabs;
+                    terminal-can-open-tab: root.terminal-can-open-tab;
+                    terminal-tab-selected(i) => { root.terminal-tab-selected(i); }
+                    terminal-tab-closed(i) => { root.terminal-tab-closed(i); }
+                    terminal-new-tab => { root.terminal-new-tab(); }
                     terminal-focus-changed(on) => { root.terminal-focus-changed(on); }
                 }
                 if root.route == 2: AppearanceScreen {

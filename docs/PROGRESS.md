@@ -921,8 +921,8 @@ The plan says: Session + `ExecutionEnvironment` trait, the trait in `pd-ports`, 
 |---|---|---|
 | 2.1 | Session domain model (`pd-session`) and the `ExecutionEnvironment` port | **Done** (full CI run 47709201475 green) |
 | 2.2 | This device as an environment (`pd-exec`): terminals through `pd-pty`, and commands run to completion with bounded output, a timeout and cancellation | **Done** (full CI run 47709201475 green, including the Android, iOS and Windows checks) |
-| 2.3 | Several sessions in the workspace: tabs to open, switch and close; the workspace talks to environments, not launchers | Next |
-| 2.4 | A real gateway in place of the S1.3 spike: a shared protocol crate, flow control, command runs, optional TLS; the web's `RemoteGateway` environment | — |
+| 2.3 | Several sessions in the workspace: tabs to open, switch and close; the workspace talks to environments, not launchers | **Done** (CI pending) |
+| 2.4 | A real gateway in place of the S1.3 spike: a shared protocol crate, flow control, command runs, optional TLS; the web's `RemoteGateway` environment | Next |
 | 2.5 | Session events in the log (redacted) and open sessions in Diagnostics | — |
 
 ### 2.1 Sessions and the environment port (2026-12-06)
@@ -978,4 +978,49 @@ The plan says: Session + `ExecutionEnvironment` trait, the trait in `pd-ports`, 
 - `pd-session` and `pd-exec` were added to the cross-target CI checks.
 - The disk allowance filled up again (41 GB of old builds in `target/debug/deps`);
   `target/debug` was rebuilt from scratch.
+
+### 2.3 Terminal tabs (2026-12-06)
+- **The workspace attaches an `ExecutionEnvironment`**, not a launcher: `LocalEnvironment` on
+  desktop and Android, and the gateway client on the web. The gateway client now implements
+  the port; it reports `commands: false` until 2.4 adds command runs to the protocol.
+- **Several sessions, as tabs** (`pd_session::Sessions`, at most 8):
+  - The front session's console is the one drawn. The others wait behind it and keep
+    reading their programs' output, so nothing is lost and no program stalls.
+  - Switching tabs redraws the whole grid (a new `TerminalRenderer::invalidate`).
+  - Resizing reaches every session, not only the front one.
+  - A tab shows its program's title (OSC 0/2, cleaned), and turns italic when the program
+    has ended ("bash 1, ended" for screen readers).
+  - Enter restarts an ended program in its own tab.
+  - Closing a tab stops its program; the tab to its right comes forward (or the one to its
+    left when it was last).
+  - After the last tab closes, a notice says so, and Enter or + opens a new session.
+- **Keys:**
+  - Ctrl+Shift+T (⌘T) opens a tab;
+  - Ctrl+Shift+W (⌘W) closes one;
+  - Ctrl+PageUp/PageDown switch tabs;
+  - Ctrl+T and Ctrl+W alone still go to the program.
+- **The tab strip** sits under the caption: tabs between 72 and 160 px wide with elided
+  titles, × to close, and + to open. It has tab-list, tab and button roles for screen
+  readers. The demo (no environment) shows no strip.
+- **Checks:**
+  - a `tabs` scenario in `tests/terminal_input.rs` with a fake environment:
+    - keys reach only the front session;
+    - a session behind gets its title and output;
+    - switching by click and by Ctrl+PageDown;
+    - a session behind ends and its tab says so;
+    - closing kills the program and the right tab comes forward;
+    - Enter restarts;
+    - closing the last tab leaves the notice, and Enter opens a new one;
+    - at most 8;
+  - tab shortcut tests in `keys.rs`;
+  - **the real desktop app with bash:**
+    - three tabs opened with Ctrl+Shift+T;
+    - `printf "\033]0;build\007"` renamed one;
+    - Ctrl+PageUp, clicking a tab and × all worked;
+    - `exit` turned the tab italic (`docs/evidence/stage2.3-desktop-tabs.png`,
+      `stage2.3-tab-ended.png`);
+  - the web e2e passes unchanged through the reworked gateway client (5/5); the tab took
+    bash's own title, "root@vm: ~".
+
+**Local gate:** `cargo xtask ci` passes (27 crates).
 

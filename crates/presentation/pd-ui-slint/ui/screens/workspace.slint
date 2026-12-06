@@ -5,7 +5,7 @@
 
 import { ScrollView } from "std-widgets.slint";
 import { PocketDevTheme, PdLayout, PdMetrics } from "../theme/tokens.slint";
-import { CardA, CodeSurface, TerminalSurface } from "../theme/components.slint";
+import { CardA, CodeSurface, TerminalSurface, TerminalTab } from "../theme/components.slint";
 import { LayoutSummary } from "home.slint";
 
 export component WorkspaceScreen inherits ScrollView {
@@ -22,6 +22,11 @@ export component WorkspaceScreen inherits ScrollView {
     in property <bool> terminal-ctrl-latched;
     in property <bool> terminal-alt-latched;
     callback terminal-extra-key(string);
+    in property <[TerminalTab]> terminal-tabs;
+    in property <bool> terminal-can-open-tab;
+    callback terminal-tab-selected(int);
+    callback terminal-tab-closed(int);
+    callback terminal-new-tab();
 
     property <int> n: PdLayout.panes;
     property <length> gap: PdMetrics.gap;
@@ -76,6 +81,11 @@ export component WorkspaceScreen inherits ScrollView {
         ctrl-latched: root.terminal-ctrl-latched;
         alt-latched: root.terminal-alt-latched;
         extra-key(id) => { root.terminal-extra-key(id); }
+        tabs: root.terminal-tabs;
+        can-open-tab: root.terminal-can-open-tab;
+        tab-selected(i) => { root.terminal-tab-selected(i); }
+        tab-closed(i) => { root.terminal-tab-closed(i); }
+        new-tab => { root.terminal-new-tab(); }
         focus-changed(on) => { root.terminal-focus-changed(on); }
     }
     inspector := CardA {

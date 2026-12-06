@@ -109,7 +109,11 @@ mod web {
     use std::collections::HashMap;
     use std::sync::Arc;
 
-    use pd_ports::{PtyError, PtyLauncher, PtyOutput, PtySession, SpawnRequest};
+    use pd_ports::{
+        CancellationToken, Capabilities, CommandOutput, CommandSpec, ExecError,
+        ExecutionEnvironment, PtyError, PtyOutput, PtySession, SpawnRequest, storage::BoxFuture,
+    };
+    use pd_session::{EnvironmentKind, EnvironmentRef};
     use wasm_bindgen::JsCast as _;
     use wasm_bindgen::prelude::*;
     use web_sys::{BinaryType, CloseEvent, MessageEvent, WebSocket};
@@ -203,8 +207,34 @@ mod web {
         }
     }
 
-    impl PtyLauncher for GatewayPty {
-        fn spawn(
+    impl ExecutionEnvironment for GatewayPty {
+        fn describe(&self) -> EnvironmentRef {
+            EnvironmentRef {
+                key: format!("gateway:{}", self.config.host()),
+                kind: EnvironmentKind::RemoteGateway,
+                name: "remote".into(),
+            }
+        }
+
+        fn capabilities(&self) -> Capabilities {
+            // Commands to completion need the protocol's exec request (2.4).
+            Capabilities {
+                terminals: true,
+                commands: false,
+            }
+        }
+
+        fn run(
+            &self,
+            _: CommandSpec,
+            _: CancellationToken,
+        ) -> BoxFuture<'static, Result<CommandOutput, ExecError>> {
+            Box::pin(std::future::ready(Err(ExecError::Unsupported(
+                "the gateway does not run commands yet".into(),
+            ))))
+        }
+
+        fn open_terminal(
             &self,
             request: SpawnRequest,
             output: Arc<dyn PtyOutput>,
@@ -269,10 +299,6 @@ mod web {
             });
             log(&format!("pd::gateway connecting to {}", self.config.host()));
             Ok(Box::new(GatewaySession { id }))
-        }
-
-        fn shell_name(&self) -> String {
-            format!("remote shell via {}", self.config.host())
         }
     }
 

@@ -78,10 +78,12 @@ pub fn run(data_dir: PathBuf) -> Result<(), Box<dyn std::error::Error>> {
         if let Err(e) = std::fs::create_dir_all(&home) {
             tracing::warn!(target: "pd::terminal", "home folder: {e}");
         }
-        pd_ui_slint::attach_terminal(Arc::new(pd_pty::NativePty {
-            shell: Some("/system/bin/sh".into()),
-            home: Some(home.to_string_lossy().into_owned()),
-        }));
+        pd_ui_slint::attach_terminal(Arc::new(pd_exec::LocalEnvironment::new(
+            pd_pty::NativePty {
+                shell: Some("/system/bin/sh".into()),
+                home: Some(home.to_string_lossy().into_owned()),
+            },
+        )));
     }
     window.run()?;
     executor.shutdown(Duration::from_secs(2));

@@ -18,6 +18,12 @@ pub enum KeyAction {
     Paste,
     /// Scroll the view by pages (Shift+PageUp/PageDown): positive is back.
     ScrollPages(i32),
+    /// A new session (Ctrl+Shift+T, or ⌘T).
+    NewTab,
+    /// Close this session (Ctrl+Shift+W, or ⌘W).
+    CloseTab,
+    /// The next (+1) or previous (-1) session (Ctrl+PageDown/PageUp).
+    SwitchTab(i32),
     /// Not for the terminal: let the window handle it (Ctrl+Tab moves focus
     /// out, modifier-only presses, the Meta key's other shortcuts).
     Pass,
@@ -62,6 +68,8 @@ pub fn map_key(text: &str, mods: Modifiers) -> KeyAction {
         match lower {
             'c' => return KeyAction::Copy,
             'v' => return KeyAction::Paste,
+            't' => return KeyAction::NewTab,
+            'w' => return KeyAction::CloseTab,
             _ => {}
         }
     }
@@ -73,6 +81,8 @@ pub fn map_key(text: &str, mods: Modifiers) -> KeyAction {
             Key::Tab if mods.ctrl => KeyAction::Pass,
             Key::PageUp if mods.shift => KeyAction::ScrollPages(1),
             Key::PageDown if mods.shift => KeyAction::ScrollPages(-1),
+            Key::PageUp if mods.ctrl => KeyAction::SwitchTab(-1),
+            Key::PageDown if mods.ctrl => KeyAction::SwitchTab(1),
             _ => KeyAction::Key(key, mods),
         };
     }
@@ -215,6 +225,32 @@ mod tests {
     #[test]
     fn input_method_text_is_sent_whole() {
         assert_eq!(map_key("日本", none()), KeyAction::Text("日本".into()));
+    }
+
+    #[test]
+    fn tab_shortcuts() {
+        assert_eq!(map_key("T", m(true, true, false, false)), KeyAction::NewTab);
+        assert_eq!(
+            map_key("W", m(true, true, false, false)),
+            KeyAction::CloseTab
+        );
+        assert_eq!(
+            map_key("t", m(false, false, false, true)),
+            KeyAction::NewTab
+        );
+        assert_eq!(
+            map_key(&s(SlintKey::PageDown), m(true, false, false, false)),
+            KeyAction::SwitchTab(1)
+        );
+        assert_eq!(
+            map_key(&s(SlintKey::PageUp), m(true, false, false, false)),
+            KeyAction::SwitchTab(-1)
+        );
+        // Ctrl+T and Ctrl+W alone belong to the program (transpose, delete word).
+        assert_eq!(
+            map_key("w", m(true, false, false, false)),
+            KeyAction::Key(Key::Char('w'), m(true, false, false, false))
+        );
     }
 
     #[test]

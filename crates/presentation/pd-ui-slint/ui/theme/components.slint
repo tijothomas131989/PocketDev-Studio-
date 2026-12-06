@@ -536,6 +536,65 @@ export component CodeSurface inherits Rectangle {
     }
 }
 
+// One open terminal session, for the tab strip.
+export struct TerminalTab {
+    title: string,
+    active: bool,
+    // The program is running (not ended or failed).
+    live: bool,
+}
+
+// One tab: a title to select it and × to close it.
+component TerminalTabButton inherits Rectangle {
+    in property <TerminalTab> tab;
+    callback selected();
+    callback closed();
+    min-width: 72px;
+    max-width: 160px;
+    horizontal-stretch: 1;
+    min-height: max(PdMetrics.touch-target, 32px);
+    border-radius: 6px;
+    background: root.tab.active ? PocketDevTheme.control-track-on
+        : select.pressed ? PocketDevTheme.control-track : PocketDevTheme.chip-background;
+    accessible-role: AccessibleRole.tab;
+    accessible-label: root.tab.title + (root.tab.live ? "" : ", ended");
+    accessible-item-selected: root.tab.active;
+    accessible-action-default => { root.selected(); }
+    select := TouchArea {
+        clicked => { root.selected(); }
+    }
+    HorizontalLayout {
+        padding-left: 8px;
+        spacing: 2px;
+        Text {
+            text: root.tab.title;
+            font-size: PdType.caption;
+            font-weight: root.tab.active ? 600 : 400;
+            font-italic: !root.tab.live;
+            color: root.tab.active ? PocketDevTheme.text-on-accent : PocketDevTheme.terminal-foreground;
+            vertical-alignment: center;
+            overflow: elide;
+            horizontal-stretch: 1;
+        }
+        Rectangle {
+            width: 28px;
+            accessible-role: button;
+            accessible-label: "Close " + root.tab.title;
+            accessible-action-default => { root.closed(); }
+            Text {
+                text: "×";
+                font-size: PdType.caption;
+                color: root.tab.active ? PocketDevTheme.text-on-accent : PocketDevTheme.terminal-foreground;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+            close := TouchArea {
+                clicked => { root.closed(); }
+            }
+        }
+    }
+}
+
 // One key of the terminal's extra-keys row. A TouchArea takes no focus, so
 // the on-screen keyboard stays up while it is pressed.
 component ExtraKeyButton inherits Rectangle {
@@ -594,6 +653,12 @@ export component TerminalSurface inherits Rectangle {
     in property <bool> ctrl-latched;
     in property <bool> alt-latched;
     callback extra-key(/* id */ string);
+    // Open sessions (empty: no strip, as for the demo).
+    in property <[TerminalTab]> tabs;
+    in property <bool> can-open-tab;
+    callback tab-selected(/* index */ int);
+    callback tab-closed(/* index */ int);
+    callback new-tab();
     background: PocketDevTheme.terminal-background;
     border-radius: PdMetrics.radius-control;
     border-width: 1px;
@@ -609,6 +674,37 @@ export component TerminalSurface inherits Rectangle {
             font-size: PdType.caption;
             font-weight: 600;
             color: PocketDevTheme.terminal-foreground;
+        }
+        if root.tabs.length > 0 || root.can-open-tab: HorizontalLayout {
+            spacing: 4px;
+            alignment: start;
+            accessible-role: AccessibleRole.tab-list;
+            accessible-label: "Terminal sessions";
+            for tab[i] in root.tabs: TerminalTabButton {
+                tab: tab;
+                selected => { root.tab-selected(i); }
+                closed => { root.tab-closed(i); }
+            }
+            if root.can-open-tab: Rectangle {
+                width: max(PdMetrics.touch-target, 32px);
+                min-height: max(PdMetrics.touch-target, 32px);
+                border-radius: 6px;
+                background: new-touch.pressed ? PocketDevTheme.control-track : PocketDevTheme.chip-background;
+                accessible-role: button;
+                accessible-label: "New terminal session";
+                accessible-action-default => { root.new-tab(); }
+                Text {
+                    text: "+";
+                    font-size: PdType.caption;
+                    font-weight: 600;
+                    color: PocketDevTheme.terminal-foreground;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+                new-touch := TouchArea {
+                    clicked => { root.new-tab(); }
+                }
+            }
         }
         grid := Rectangle {
             min-height: root.cell-height * root.preferred-lines;
