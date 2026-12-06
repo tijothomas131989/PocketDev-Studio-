@@ -12,6 +12,8 @@
 #   libproot-loader.so   <- usr/libexec/proot/loader
 #   libproot-loader32.so <- usr/libexec/proot/loader32 (when present)
 #   libtalloc.so         <- usr/lib/libtalloc.so.2
+#   libandroid-shmem.so  <- usr/lib/libandroid-shmem.so (System V shared memory
+#                           emulation; proot's other dependency)
 #
 # Usage: platforms/android/fetch-proot.sh <abi> <jniLibs dir>   (abi: arm64-v8a | x86_64)
 # Needs: curl, python3, dpkg-deb, patchelf, readelf.
@@ -56,6 +58,7 @@ fetch() {
 
 fetch proot
 fetch libtalloc
+fetch libandroid-shmem
 
 P="$WORK/root/data/data/com.termux/files/usr"
 mkdir -p "$DEST"
@@ -65,13 +68,17 @@ if [ -f "$P/libexec/proot/loader32" ]; then
   cp -L "$P/libexec/proot/loader32" "$DEST/libproot-loader32.so"
 fi
 cp -L "$P/lib/libtalloc.so.2" "$DEST/libtalloc.so"
+cp -L "$P/lib/libandroid-shmem.so" "$DEST/libandroid-shmem.so"
 
 # Load talloc by the name it has in jniLibs, from the app's own folder
 # (LD_LIBRARY_PATH), never from Termux's prefix.
 patchelf --replace-needed libtalloc.so.2 libtalloc.so "$DEST/libproot.so"
 patchelf --remove-rpath "$DEST/libproot.so"
 patchelf --set-soname libtalloc.so "$DEST/libtalloc.so"
+patchelf --remove-rpath "$DEST/libandroid-shmem.so"
 chmod 755 "$DEST"/libproot*.so
 echo "── $DEST"
 ls -l "$DEST"
-readelf -d "$DEST/libproot.so" | grep -E "NEEDED|RPATH|RUNPATH" || true
+for f in "$DEST"/libproot.so "$DEST"/libtalloc.so "$DEST"/libandroid-shmem.so; do
+  echo "$(basename "$f"): $(readelf -d "$f" | grep -oE "(NEEDED|RUNPATH|RPATH).*" | tr '\n' ' ')"
+done

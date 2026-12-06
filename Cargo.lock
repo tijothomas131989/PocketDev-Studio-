@@ -3786,6 +3786,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "pd-spike-terminal"
+version = "0.1.0"
+dependencies = [
+ "ab_glyph",
+ "png",
+ "slint",
+ "slint-build",
+ "vte",
+]
+
+[[package]]
 name = "pd-storage"
 version = "0.1.0"
 dependencies = [
@@ -5559,6 +5570,16 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.10",
+]
+
+[[package]]
+name = "vte"
+version = "0.15.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a5924018406ce0063cd67f8e008104968b74b563ee1b85dde3ed1f7cb87d3dbd"
+dependencies = [
+ "arrayvec",
+ "memchr",
 ]
 
 [[package]]

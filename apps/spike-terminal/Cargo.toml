@@ -1,0 +1,20 @@
+[package]
+name = "pd-spike-terminal"
+description = "Spike S1.2: terminal rendering in Slint, rows of text runs vs a rasterized image, measured headless."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+authors.workspace = true
+
+[dependencies]
+slint.workspace = true
+vte = "0.15"
+ab_glyph = "0.2"
+png.workspace = true
+
+[build-dependencies]
+slint-build.workspace = true
+
+[lints]
+workspace = true

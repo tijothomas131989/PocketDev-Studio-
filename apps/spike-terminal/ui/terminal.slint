@@ -1,0 +1,88 @@
+// Spike S1.2: two ways to draw a terminal screen in Slint. Every colour
+// comes from the terminal model (Rust), so there are no literals here.
+import "../assets/JetBrainsMono-Regular.ttf";
+import "../assets/JetBrainsMono-Bold.ttf";
+
+// A run of cells that share colours and weight.
+export struct Run {
+    col: int,
+    cols: int,
+    text: string,
+    fg: color,
+    bg: color,
+    bold: bool,
+}
+
+export struct TermRow {
+    runs: [Run],
+}
+
+// Renderer A: one row element per screen line, one Text per run. Only
+// changed rows are replaced in the model.
+export component RowsView inherits Window {
+    in property <[TermRow]> rows;
+    in property <length> cell-w;
+    in property <length> cell-h;
+    in property <length> font-px;
+    // cell width minus the font's advance: keeps each character on its cell.
+    in property <length> letter-spacing;
+    in property <color> screen-bg;
+    background: screen-bg;
+    default-font-family: "JetBrains Mono";
+
+    for row[i] in rows: Rectangle {
+        x: 0;
+        y: i * cell-h;
+        width: parent.width;
+        height: cell-h;
+        for run in row.runs: Rectangle {
+            x: run.col * cell-w;
+            width: run.cols * cell-w;
+            height: cell-h;
+            background: run.bg;
+            Text {
+                x: 0;
+                width: parent.width;
+                height: parent.height;
+                text: run.text;
+                color: run.fg;
+                font-size: font-px;
+                font-weight: run.bold ? 700 : 400;
+                letter-spacing: root.letter-spacing;
+                vertical-alignment: center;
+                wrap: no-wrap;
+            }
+        }
+    }
+}
+
+// Renderer B: the screen is rasterized in Rust (glyph cache, changed rows
+// only) and shown as one image.
+export component RasterView inherits Window {
+    in property <image> frame;
+    in property <color> screen-bg;
+    background: screen-bg;
+
+    Image {
+        x: 0;
+        y: 0;
+        source: frame;
+        image-rendering: pixelated;
+    }
+}
+
+// Renderer C: one rasterized image per screen row; only changed rows are
+// replaced in the model.
+export component RowImagesView inherits Window {
+    in property <[image]> rows;
+    in property <length> cell-h;
+    in property <color> screen-bg;
+    background: screen-bg;
+
+    for img[i] in rows: Image {
+        x: 0;
+        y: i * cell-h;
+        source: img;
+        image-rendering: pixelated;
+    }
+}
