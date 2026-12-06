@@ -18,6 +18,7 @@ mod controller;
 pub mod incidents;
 pub mod report;
 pub mod self_check;
+pub mod sessions;
 pub mod settings;
 mod snapshot;
 
@@ -25,6 +26,7 @@ pub use controller::{AppCommand, AppController, AppPorts};
 pub use incidents::Incident;
 pub use report::{AppInfo, HealthReport};
 pub use self_check::SelfCheckDepth;
+pub use sessions::SessionSummary;
 pub use settings::Settings;
 pub use snapshot::{
     AppSnapshot, CheckResult, ReportAction, ReportState, SelfCheckReport, SelfCheckState,

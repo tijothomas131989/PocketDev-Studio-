@@ -20,12 +20,19 @@ export struct IncidentRow {
     when: string,
 }
 
+export struct SessionRow {
+    title: string,
+    detail: string,
+    live: bool,
+}
+
 export component DiagnosticsScreen inherits Page {
     in property <[CapabilityRow]> capabilities;
     in property <string> self-check-status;
     in property <bool> self-check-running;
     in property <[CheckRow]> checks;
     in property <[IncidentRow]> incidents;
+    in property <[SessionRow]> sessions;
     in property <string> report-status;
     in property <bool> report-busy;
     callback run-self-check();
@@ -143,6 +150,42 @@ export component DiagnosticsScreen inherits Page {
                     horizontal-alignment: left;
                     wrap: word-wrap;
                     color: PocketDevTheme.text-muted;
+                }
+            }
+        }
+    }
+
+    CardA {
+        VerticalLayout {
+            padding: 12px;
+            spacing: 4px;
+            SectionTitle { text: "Open sessions"; }
+            if root.sessions.length == 0: Text {
+                text: "No terminal sessions are open.";
+                font-size: PdType.body;
+                wrap: word-wrap;
+                horizontal-alignment: center;
+                color: PocketDevTheme.text-secondary;
+            }
+            for session in root.sessions: VerticalLayout {
+                padding-top: 4px;
+                padding-bottom: 4px;
+                accessible-role: text;
+                accessible-label: session.title + ": " + session.detail;
+                Text {
+                    text: session.title;
+                    font-size: PdType.body;
+                    font-weight: 600;
+                    horizontal-alignment: left;
+                    overflow: elide;
+                    color: PocketDevTheme.text-primary;
+                }
+                Text {
+                    text: session.detail;
+                    font-size: PdType.caption;
+                    horizontal-alignment: left;
+                    wrap: word-wrap;
+                    color: session.live ? PocketDevTheme.text-secondary : PocketDevTheme.text-muted;
                 }
             }
         }

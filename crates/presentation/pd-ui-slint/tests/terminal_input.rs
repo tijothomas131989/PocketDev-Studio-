@@ -164,9 +164,14 @@ fn keys_reach_the_shell_and_output_reaches_the_screen(
 
 /// Workspace open, a fake shell attached and the terminal clicked: the
 /// app, the shell and the point clicked (the pane's centre).
-fn started(
-    screen: &Screen,
-) -> Result<(pd_ui_slint::ui::AppWindow, Arc<Shell>, LogicalPosition), Box<dyn std::error::Error>> {
+type Started = (
+    pd_ui_slint::ui::AppWindow,
+    Arc<Shell>,
+    LogicalPosition,
+    pd_app::AppController,
+);
+
+fn started(screen: &Screen) -> Result<Started, Box<dyn std::error::Error>> {
     let (app, controller) = launch(support::controller)?;
     controller.dispatch(AppCommand::Navigate(Route::Workspace));
     screen.render(1000, 800);
@@ -178,7 +183,7 @@ fn started(
     let (pos, size) = (term.absolute_position(), term.size());
     let centre = LogicalPosition::new(pos.x + size.width / 2.0, pos.y + size.height / 2.0);
     click(&app, centre);
-    Ok((app, shell, centre))
+    Ok((app, shell, centre, controller))
 }
 
 fn click(app: &pd_ui_slint::ui::AppWindow, position: LogicalPosition) {
@@ -201,7 +206,7 @@ fn take(shell: &Shell) -> Vec<u8> {
 }
 
 fn mouse_wheel_and_extra_keys(screen: &Screen) -> Result<(), Box<dyn std::error::Error>> {
-    let (app, shell, centre) = started(screen)?;
+    let (app, shell, centre, _) = started(screen)?;
     assert!(
         take(&shell).is_empty(),
         "no mouse mode: a click is not sent"
@@ -297,7 +302,7 @@ fn received(shell: &Shell, i: usize) -> Vec<u8> {
 }
 
 fn tabs(screen: &Screen) -> Result<(), Box<dyn std::error::Error>> {
-    let (app, shell, _) = started(screen)?;
+    let (app, shell, _, controller) = started(screen)?;
     let first = shell.output.lock().unwrap().clone().ok_or("no session")?;
     assert_eq!(tab_titles(&app), [("fake 1".into(), true, true)]);
     assert!(app.get_terminal_can_open_tab());
@@ -364,11 +369,22 @@ fn tabs(screen: &Screen) -> Result<(), Box<dyn std::error::Error>> {
     press(&app, &char::from(Key::Return).to_string());
     assert_eq!(tab_titles(&app).len(), 1);
 
+    // Diagnostics knows what is open (Stage 2.5). Reports reach the
+    // controller as commands; its state is read directly.
+    let sessions = controller.snapshot().sessions;
+    assert_eq!(sessions.len(), 1);
+    assert!(sessions[0].front);
+    assert_eq!(sessions[0].state, pd_session::SessionState::Running);
+
     // At most eight.
     for _ in 0..10 {
         app.invoke_terminal_new_tab();
     }
     assert_eq!(tab_titles(&app).len(), 8);
     assert!(!app.get_terminal_can_open_tab());
+    let sessions = controller.snapshot().sessions;
+    assert_eq!(sessions.len(), 8);
+    assert_eq!(sessions.iter().filter(|s| s.front).count(), 1);
+    assert!(sessions[7].front, "the newest is in front");
     Ok(())
 }

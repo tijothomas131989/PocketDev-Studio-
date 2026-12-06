@@ -15,11 +15,12 @@ use pd_theme_model::{ThemeFamily, ThemeMode};
 use crate::incidents::{self, INCIDENTS_KEY, INCIDENTS_NAMESPACE, Incident};
 use crate::report::{AppInfo, HealthReport};
 use crate::self_check::{self, SelfCheckDepth};
+use crate::sessions::SessionSummary;
 use crate::settings::{SETTINGS_KEY, SETTINGS_NAMESPACE, Settings};
 use crate::snapshot::{AppSnapshot, ReportAction, ReportState, SelfCheckState, SettingsStatus};
 
 /// Everything the UI can ask the application to do.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AppCommand {
     /// Read saved settings and incident history (once, at launch).
     RestoreSettings,
@@ -39,6 +40,8 @@ pub enum AppCommand {
     CopyReport,
     /// Save the sanitised health report as `.txt` and `.json`.
     ExportReport,
+    /// The terminal sessions now open (from the workspace), in tab order.
+    SessionsChanged(Vec<SessionSummary>),
 }
 
 /// The ports the controller depends on, supplied by the composition root.
@@ -243,6 +246,10 @@ impl AppController {
             }
             AppCommand::CopyReport => self.start_report(ReportAction::Copy),
             AppCommand::ExportReport => self.start_report(ReportAction::Export),
+            AppCommand::SessionsChanged(sessions) => {
+                let next = sessions.clone();
+                self.change(|s| s.sessions != sessions, |s| s.sessions = next);
+            }
         }
     }
 

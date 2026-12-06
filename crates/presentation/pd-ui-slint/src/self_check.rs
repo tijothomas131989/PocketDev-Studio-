@@ -1,10 +1,10 @@
 //! Diagnostics presenter: current health (the latest self-check), incident
 //! history, and the state of the last report copy or export.
 
-use pd_app::{AppSnapshot, Incident, ReportAction, ReportState, SelfCheckState};
+use pd_app::{AppSnapshot, Incident, ReportAction, ReportState, SelfCheckState, SessionSummary};
 use slint::{ModelRc, SharedString, VecModel};
 
-use crate::ui::{AppWindow, CheckRow, IncidentRow};
+use crate::ui::{AppWindow, CheckRow, IncidentRow, SessionRow};
 
 /// One rendered incident.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -41,6 +41,34 @@ impl IncidentItem {
     }
 }
 
+/// One rendered open session.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SessionItem {
+    pub title: String,
+    /// "Running · this device · in front · opened 2026-12-06 11:33 UTC".
+    pub detail: String,
+    pub live: bool,
+}
+
+impl SessionItem {
+    fn present(s: &SessionSummary) -> Self {
+        let mut state_text = s.state.to_string();
+        if let Some(first) = state_text.get_mut(..1) {
+            first.make_ascii_uppercase();
+        }
+        let front = if s.front { " · in front" } else { "" };
+        Self {
+            title: s.title.clone(),
+            detail: format!(
+                "{state_text} · {}{front} · opened {}",
+                s.environment,
+                short_time(s.opened)
+            ),
+            live: s.state.is_live(),
+        }
+    }
+}
+
 /// One rendered check row.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CheckItem {
@@ -57,6 +85,8 @@ pub struct SelfCheckViewModel {
     pub checks: Vec<CheckItem>,
     /// Newest first.
     pub incidents: Vec<IncidentItem>,
+    /// In tab order.
+    pub sessions: Vec<SessionItem>,
     pub report_status: String,
     pub report_busy: bool,
 }
@@ -88,6 +118,7 @@ impl SelfCheckViewModel {
             running,
             checks,
             incidents,
+            sessions: snapshot.sessions.iter().map(SessionItem::present).collect(),
             report_status,
             report_busy,
         }
@@ -146,6 +177,16 @@ impl SelfCheckViewModel {
             })
             .collect();
         window.set_incidents(ModelRc::new(VecModel::from(incidents)));
+        let sessions: Vec<SessionRow> = self
+            .sessions
+            .iter()
+            .map(|s| SessionRow {
+                title: SharedString::from(s.title.as_str()),
+                detail: SharedString::from(s.detail.as_str()),
+                live: s.live,
+            })
+            .collect();
+        window.set_sessions(ModelRc::new(VecModel::from(sessions)));
         window.set_report_status(SharedString::from(self.report_status.as_str()));
         window.set_report_busy(self.report_busy);
     }
@@ -172,6 +213,39 @@ mod tests {
             passed,
             detail: "d".into(),
         }
+    }
+
+    #[test]
+    fn sessions_say_what_they_are_doing() {
+        use pd_session::{EnvironmentKind, SessionState};
+        let mut s = snapshot(SelfCheckState::NotRun);
+        s.sessions = vec![
+            SessionSummary {
+                title: "bash 1".into(),
+                environment: EnvironmentKind::Local,
+                state: SessionState::Running,
+                opened: Timestamp::EPOCH,
+                front: true,
+            },
+            SessionSummary {
+                title: "build".into(),
+                environment: EnvironmentKind::RemoteGateway,
+                state: SessionState::Exited(Some(1)),
+                opened: Timestamp::EPOCH,
+                front: false,
+            },
+        ];
+        let vm = SelfCheckViewModel::present(&s);
+        assert_eq!(
+            vm.sessions[0].detail,
+            "Running · this device · in front · opened 1970-01-01 00:00 UTC"
+        );
+        assert!(vm.sessions[0].live);
+        assert_eq!(
+            vm.sessions[1].detail,
+            "Ended with code 1 · remote (gateway) · opened 1970-01-01 00:00 UTC"
+        );
+        assert!(!vm.sessions[1].live);
     }
 
     #[test]

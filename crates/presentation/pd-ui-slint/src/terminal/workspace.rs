@@ -22,6 +22,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
+use pd_app::SessionSummary;
 use pd_core::Timestamp;
 use pd_ports::{ExecutionEnvironment, PtyError, PtyLauncher, PtyOutput, PtySession, SpawnRequest};
 use pd_session::{SessionId, SessionState, Sessions};
@@ -146,6 +147,61 @@ struct State {
     latched: Modifiers,
     /// The extra-keys row is showing (the terminal was touched).
     extra_keys: bool,
+    /// Tells the application which sessions are open (for Diagnostics).
+    report: Box<dyn Fn(Vec<SessionSummary>)>,
+    /// What was last reported, and logged.
+    reported: Vec<SessionSummary>,
+    logged: Vec<(SessionId, SessionState)>,
+}
+
+/// "3" for session id 3, for the log.
+fn short(id: SessionId) -> String {
+    let s = id.to_string();
+    let t = s.trim_start_matches('0');
+    if t.is_empty() {
+        "0".into()
+    } else {
+        t.to_owned()
+    }
+}
+
+/// Logs what changed between two views of the sessions. Titles are left
+/// out: a program sets its own title, and it can hold anything.
+fn log_changes(before: &[(SessionId, SessionState)], after: &Sessions) {
+    for info in after.list() {
+        let old = before.iter().find(|(id, _)| *id == info.id).map(|(_, s)| s);
+        if old == Some(&info.state) {
+            continue;
+        }
+        let n = short(info.id);
+        if old.is_none() {
+            tracing::info!(
+                target: "pd::session",
+                "session {n} opened ({})",
+                info.environment.kind
+            );
+        }
+        match (&info.state, old) {
+            (SessionState::Starting, Some(_)) => {
+                tracing::info!(target: "pd::session", "session {n} restarting");
+            }
+            (SessionState::Running, _) => {
+                tracing::info!(target: "pd::session", "session {n} running");
+            }
+            (SessionState::Exited(_), _) => {
+                tracing::info!(target: "pd::session", "session {n} {}", info.state);
+            }
+            (SessionState::Failed(_), _) => {
+                tracing::warn!(target: "pd::session", "session {n} {}", info.state);
+            }
+            (SessionState::Starting, None) | (SessionState::Closed, _) => {}
+        }
+    }
+    for (id, _) in before {
+        if after.get(*id).is_none() {
+            tracing::info!(target: "pd::session", "session {} closed", short(*id));
+        }
+    }
 }
 
 impl State {
@@ -231,8 +287,30 @@ impl State {
         changed
     }
 
-    /// Shows the sessions as tabs.
-    fn publish_tabs(&self) {
+    /// Logs and reports what changed in the sessions.
+    fn report_sessions(&mut self) {
+        log_changes(&self.logged, &self.sessions);
+        self.logged = self
+            .sessions
+            .list()
+            .iter()
+            .map(|s| (s.id, s.state.clone()))
+            .collect();
+        let now: Vec<SessionSummary> = self
+            .sessions
+            .list()
+            .iter()
+            .map(|info| SessionSummary::of(info, Some(info.id) == self.front))
+            .collect();
+        if now != self.reported {
+            self.reported.clone_from(&now);
+            (self.report)(now);
+        }
+    }
+
+    /// Shows the sessions as tabs, and reports them.
+    fn publish_tabs(&mut self) {
+        self.report_sessions();
         let Some(w) = self.window.upgrade() else {
             return;
         };
@@ -661,7 +739,13 @@ fn wake() {
 }
 
 /// Connects the workspace terminal to the window (UI thread).
-pub(crate) fn install(window: &AppWindow, tokens: &ThemeTokens) {
+///
+/// `report` receives the open sessions whenever they change.
+pub(crate) fn install(
+    window: &AppWindow,
+    tokens: &ThemeTokens,
+    report: Box<dyn Fn(Vec<SessionSummary>)>,
+) {
     let scale = window.window().scale_factor();
     let renderer = match TerminalRenderer::new(
         DEFAULT_FONT_PX,
@@ -695,6 +779,9 @@ pub(crate) fn install(window: &AppWindow, tokens: &ThemeTokens) {
         wheel: 0.0,
         latched: Modifiers::default(),
         extra_keys: false,
+        report,
+        reported: Vec::new(),
+        logged: Vec::new(),
     }));
     state.borrow_mut().redraw();
 

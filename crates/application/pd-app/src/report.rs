@@ -50,6 +50,18 @@ pub struct ReportLog {
     pub text: String,
 }
 
+/// One open session as reported.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReportSession {
+    pub title: String,
+    /// "this device", "remote (gateway)", …
+    pub environment: String,
+    /// "running", "ended with code 0", …
+    pub state: String,
+    pub opened: Timestamp,
+    pub front: bool,
+}
+
 /// A finished, sanitised report.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HealthReport {
@@ -62,6 +74,8 @@ pub struct HealthReport {
     pub checks: Vec<ReportCheck>,
     /// Newest first.
     pub incidents: Vec<Incident>,
+    /// Open terminal sessions, in tab order.
+    pub sessions: Vec<ReportSession>,
     /// Oldest first.
     pub logs: Vec<ReportLog>,
 }
@@ -131,6 +145,17 @@ impl HealthReport {
                     ..i.clone()
                 })
                 .collect(),
+            sessions: snapshot
+                .sessions
+                .iter()
+                .map(|s| ReportSession {
+                    title: clean(&s.title),
+                    environment: s.environment.to_string(),
+                    state: clean(&s.state.to_string()),
+                    opened: s.opened,
+                    front: s.front,
+                })
+                .collect(),
             logs,
         }
     }
@@ -194,6 +219,22 @@ impl HealthReport {
                 i.detail,
                 i.occurrences,
                 i.first_seen.to_utc_string()
+            );
+        }
+        let _ = writeln!(o);
+        let _ = writeln!(o, "OPEN SESSIONS ({})", self.sessions.len());
+        if self.sessions.is_empty() {
+            let _ = writeln!(o, "  None.");
+        }
+        for s in &self.sessions {
+            let _ = writeln!(
+                o,
+                "  {} {}: {} on {}, opened {}",
+                if s.front { "*" } else { "-" },
+                s.title,
+                s.state,
+                s.environment,
+                s.opened.to_utc_string()
             );
         }
         let _ = writeln!(o);
@@ -269,6 +310,21 @@ impl HealthReport {
             })
             .collect();
         let _ = writeln!(o, "  \"incident_history\": {},", json_array(&incidents, 4));
+        let sessions: Vec<String> = self
+            .sessions
+            .iter()
+            .map(|s| {
+                format!(
+                    "{{\"title\": {}, \"environment\": {}, \"state\": {}, \"opened\": {}, \"front\": {}}}",
+                    json_str(&s.title),
+                    json_str(&s.environment),
+                    json_str(&s.state),
+                    json_str(&s.opened.to_utc_string()),
+                    s.front
+                )
+            })
+            .collect();
+        let _ = writeln!(o, "  \"open_sessions\": {},", json_array(&sessions, 4));
         let logs: Vec<String> = self
             .logs
             .iter()
@@ -322,7 +378,10 @@ fn json_array(items: &[String], indent: usize) -> String {
 mod tests {
     use pd_theme_model::Appearance;
 
+    use pd_session::{EnvironmentKind, SessionState};
+
     use super::*;
+    use crate::sessions::SessionSummary;
     use crate::snapshot::{CheckResult, SelfCheckReport};
 
     const SECRET: &str = "sk-ant-api03-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
@@ -360,6 +419,23 @@ mod tests {
                 first_seen: Timestamp::from_unix_millis(3),
                 last_seen: Timestamp::from_unix_millis(4),
                 occurrences: 2,
+            },
+        ];
+        s.sessions = vec![
+            SessionSummary {
+                // A program can put anything in its title, a token too.
+                title: format!("curl -H 'Authorization: Bearer {SECRET}'"),
+                environment: EnvironmentKind::Local,
+                state: SessionState::Running,
+                opened: Timestamp::from_unix_millis(7),
+                front: true,
+            },
+            SessionSummary {
+                title: "build".into(),
+                environment: EnvironmentKind::RemoteGateway,
+                state: SessionState::Exited(Some(2)),
+                opened: Timestamp::from_unix_millis(8),
+                front: false,
             },
         ];
         let logs = vec![
@@ -404,7 +480,15 @@ mod tests {
         let warnings = t
             .find("RECENT WARNINGS AND ERRORS (1)")
             .unwrap_or(usize::MAX);
-        assert!(current < history && history < warnings, "{t}");
+        let sessions = t.find("OPEN SESSIONS (2)").unwrap_or(usize::MAX);
+        assert!(
+            current < history && history < sessions && sessions < warnings,
+            "{t}"
+        );
+        assert!(
+            t.contains("  - build: ended with code 2 on remote (gateway), opened"),
+            "{t}"
+        );
         assert!(t.contains("Status: failed (1 of 2 checks failed)"), "{t}");
         assert!(t.contains("  FAIL  Network: "), "{t}");
         // Newest incident first.
@@ -434,6 +518,9 @@ mod tests {
         );
         assert_eq!(v["incident_history"][0]["occurrences"], 2);
         assert_eq!(v["recent_warnings"][0]["level"], "WARN");
+        assert_eq!(v["open_sessions"][0]["front"], true);
+        assert_eq!(v["open_sessions"][0]["environment"], "this device");
+        assert_eq!(v["open_sessions"][1]["state"], "ended with code 2");
 
         // An empty report is valid too.
         let empty = HealthReport::build(&AppSnapshot::initial(), r.app, &[], Timestamp::EPOCH);
@@ -441,6 +528,7 @@ mod tests {
         assert_eq!(v["current_health"]["status"], "not run");
         assert_eq!(v["current_health"]["checked_at"], serde_json::Value::Null);
         assert_eq!(v["incident_history"], serde_json::json!([]));
+        assert_eq!(v["open_sessions"], serde_json::json!([]));
     }
 
     #[test]

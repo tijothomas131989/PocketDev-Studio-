@@ -11,6 +11,7 @@ authors.workspace = true
 pd-core.workspace = true
 pd-theme-model.workspace = true
 pd-ports.workspace = true
+pd-session.workspace = true
 tracing.workspace = true
 
 [lints]

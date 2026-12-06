@@ -923,7 +923,7 @@ The plan says: Session + `ExecutionEnvironment` trait, the trait in `pd-ports`, 
 | 2.2 | This device as an environment (`pd-exec`): terminals through `pd-pty`, and commands run to completion with bounded output, a timeout and cancellation | **Done** (full CI run 47709201475 green, including the Android, iOS and Windows checks) |
 | 2.3 | Several sessions in the workspace: tabs to open, switch and close; the workspace talks to environments, not launchers | **Done** (run 47713068905, 14/14 green) |
 | 2.4 | A real gateway in place of the S1.3 spike: a shared protocol crate, flow control, command runs, optional TLS; the web's `RemoteGateway` environment | **Done** (CI pending) |
-| 2.5 | Session events in the log (redacted) and open sessions in Diagnostics | Next |
+| 2.5 | Session events in the log (redacted) and open sessions in Diagnostics | **Done** (CI pending) |
 
 ### 2.1 Sessions and the environment port (2026-12-06)
 - **`crates/domain/pd-session`** (pure):
@@ -1110,4 +1110,46 @@ happens if acknowledgements flow, and the console shows "The program ended with 
 
 **Local gate:** `cargo xtask ci` passes (30 crates; cargo-deny accepts rustls, ring and
 rcgen). `pd-gateway-protocol` was added to the cross-target CI checks.
+
+### 2.5 Sessions in the log and in Diagnostics (2026-12-06)
+- **The workspace reports the open sessions to the application.** The new command
+  `AppCommand::SessionsChanged` carries a list of `pd_app::SessionSummary`: title,
+  environment kind, state, when it opened, and whether it is in front.
+  - The snapshot keeps the list; it is not saved.
+  - The workspace sends a report only when something changed, from the same place that
+    redraws the tabs.
+  - `AppCommand` is no longer `Copy`, because it now carries a list.
+- **Diagnostics has an "Open sessions" card.** It lists each tab with its state,
+  environment, "in front" and when it opened. A session that has ended is shown muted.
+  The presenter has a test.
+- **The health report has `OPEN SESSIONS`** (text) and `open_sessions` (JSON). Titles and
+  states pass through redaction again. A program sets its own title and can put a token
+  there; the report test proves it is masked.
+- **Log lines under `pd::session`:** opened (with the environment), running, restarting,
+  ended with code N, and closed. A failure is logged as a warning, so it reaches the
+  report's "recent warnings". **Titles are never logged**, for the same reason as above.
+  Lines name sessions by number ("session 2").
+- **Checks:**
+  - pd-app's report tests cover order, content, JSON and redaction of a title holding a
+    token;
+  - the `tabs` UI scenario asserts the controller's snapshot: one session in front after
+    closing; eight after filling up, the newest in front.
+- **Real desktop app (Xvfb):**
+  - Two tabs, the second running `printf "\033]0;build\007"; exit 3`.
+  - Diagnostics then showed the running shell and "build: Ended with code 3 · this device
+    · in front" (`docs/evidence/stage2.5-diagnostics-sessions.png`).
+  - The copied report had `OPEN SESSIONS (2)`.
+  - The log had:
+    ```text
+    session 1 opened (this device)
+    session 1 running
+    session 2 opened (this device)
+    session 2 running
+    session 2 ended with code 3
+    ```
+  - The first run of this check logged "running" without "opened": the session is
+    already running when the workspace first reports it. Fixed: a new session always
+    logs "opened" first.
+
+**Local gate:** `cargo xtask ci` passes (30 crates).
 

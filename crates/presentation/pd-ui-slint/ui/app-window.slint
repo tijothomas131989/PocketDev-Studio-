@@ -15,11 +15,11 @@ import { QuickActionsSheet } from "shell/sheet.slint";
 import { HomeScreen } from "screens/home.slint";
 import { WorkspaceScreen } from "screens/workspace.slint";
 import { AppearanceScreen, FamilyChip } from "screens/appearance.slint";
-import { CapabilityRow, CheckRow, DiagnosticsScreen, IncidentRow } from "screens/diagnostics.slint";
+import { CapabilityRow, CheckRow, DiagnosticsScreen, IncidentRow, SessionRow } from "screens/diagnostics.slint";
 import { AboutScreen } from "screens/about.slint";
 
 // Rust needs these to apply tokens, settings and view models.
-export { PocketDevTheme, PdLayout, PdMetrics, PdMotion, PdType, WindowSizeClass, NavDestination, FamilyChip, CapabilityRow, CheckRow, IncidentRow, TerminalTab }
+export { PocketDevTheme, PdLayout, PdMetrics, PdMotion, PdType, WindowSizeClass, NavDestination, FamilyChip, CapabilityRow, CheckRow, IncidentRow, SessionRow, TerminalTab }
 
 export component AppWindow inherits Window {
     in property <string> app-version;
@@ -53,6 +53,8 @@ export component AppWindow inherits Window {
 
     // Diagnostics (0.8): incident history and the health report.
     in property <[IncidentRow]> incidents;
+    // Stage 2.5: the open terminal sessions.
+    in property <[SessionRow]> sessions;
     in property <string> report-status;
     in property <bool> report-busy;
     callback copy-report();
@@ -228,6 +230,7 @@ export component AppWindow inherits Window {
                     self-check-running: root.self-check-running;
                     checks: root.checks;
                     incidents: root.incidents;
+                    sessions: root.sessions;
                     report-status: root.report-status;
                     report-busy: root.report-busy;
                     run-self-check => { root.run-self-check(); }

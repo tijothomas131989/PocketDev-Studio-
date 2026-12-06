@@ -5,6 +5,7 @@ use pd_core::{Route, Timestamp};
 use pd_theme_model::Appearance;
 
 use crate::incidents::Incident;
+use crate::sessions::SessionSummary;
 
 /// Everything the UI needs to render, at one point in time.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -26,6 +27,8 @@ pub struct AppSnapshot {
     pub incidents: Vec<Incident>,
     /// The last copy or export of the health report.
     pub report: ReportState,
+    /// Open terminal sessions, in tab order (not saved).
+    pub sessions: Vec<SessionSummary>,
 }
 
 impl Default for AppSnapshot {
@@ -46,6 +49,7 @@ impl AppSnapshot {
             settings: SettingsStatus::Loading,
             incidents: Vec::new(),
             report: ReportState::Idle,
+            sessions: Vec::new(),
         }
     }
 }
