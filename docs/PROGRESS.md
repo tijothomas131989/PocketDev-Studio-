@@ -919,8 +919,8 @@ The plan says: Session + `ExecutionEnvironment` trait, the trait in `pd-ports`, 
 
 | Step | What | Status |
 |---|---|---|
-| 2.1 | Session domain model (`pd-session`) and the `ExecutionEnvironment` port | **Done** (CI pending) |
-| 2.2 | This device as an environment (`pd-exec`): terminals through `pd-pty`, and commands run to completion with bounded output, a timeout and cancellation | **Done** (CI pending) |
+| 2.1 | Session domain model (`pd-session`) and the `ExecutionEnvironment` port | **Done** (full CI run 47709201475 green) |
+| 2.2 | This device as an environment (`pd-exec`): terminals through `pd-pty`, and commands run to completion with bounded output, a timeout and cancellation | **Done** (full CI run 47709201475 green, including the Android, iOS and Windows checks) |
 | 2.3 | Several sessions in the workspace: tabs to open, switch and close; the workspace talks to environments, not launchers | Next |
 | 2.4 | A real gateway in place of the S1.3 spike: a shared protocol crate, flow control, command runs, optional TLS; the web's `RemoteGateway` environment | — |
 | 2.5 | Session events in the log (redacted) and open sessions in Diagnostics | — |
