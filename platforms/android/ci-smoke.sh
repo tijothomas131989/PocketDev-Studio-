@@ -1,0 +1,57 @@
+#!/usr/bin/env bash
+# Runs the debug APK on an emulator (CI) or a connected device and checks the
+# startup self-check in logcat. Launches twice: the second launch must reopen
+# the encrypted database created by the first (Android Keystore unwrap).
+#
+# Usage: platforms/android/ci-smoke.sh [path/to/app-debug.apk]
+set -euo pipefail
+
+APK="${1:-platforms/android/app/build/outputs/apk/debug/app-debug.apk}"
+PKG=studio.pocketdev
+ACTIVITY=android.app.NativeActivity
+OUT="${SMOKE_LOG_DIR:-.}"
+
+wait_for_self_check() {
+  for _ in $(seq 1 90); do
+    if adb logcat -d -s PocketDev:I | grep -qE "self-check (passed|found problems)"; then
+      return 0
+    fi
+    sleep 2
+  done
+  echo "timed out waiting for the self-check" >&2
+  return 1
+}
+
+launch() {
+  local run="$1"
+  adb logcat -c
+  adb shell am start -W -n "$PKG/$ACTIVITY"
+  local ok=0
+  wait_for_self_check || ok=1
+  adb logcat -d -s PocketDev:I > "$OUT/android-run-$run.log" || true
+  # Everything else the app printed (crashes appear under other tags).
+  adb logcat -d > "$OUT/android-run-$run-full.log" || true
+  echo "── run $run: PocketDev log"
+  cat "$OUT/android-run-$run.log"
+  return $ok
+}
+
+adb install -r "$APK"
+adb shell am force-stop "$PKG" || true
+adb shell pm clear "$PKG"   # first run starts from no database and no key
+
+launch 1
+grep -q "Cryptography self-test: PASS" "$OUT/android-run-1.log"
+grep -q "Encrypted storage: PASS" "$OUT/android-run-1.log"
+grep -q "key: Android Keystore" "$OUT/android-run-1.log"
+
+adb shell am force-stop "$PKG"
+launch 2
+grep -q "Encrypted storage: PASS" "$OUT/android-run-2.log"
+grep -q "key: Android Keystore" "$OUT/android-run-2.log"
+
+# The database and the wrapped key exist; the raw key is nowhere on disk.
+adb shell run-as "$PKG" ls -l files | tee "$OUT/android-files.txt"
+grep -q "pocketdev.db" "$OUT/android-files.txt"
+grep -q "pocketdev.key" "$OUT/android-files.txt"
+echo "Android smoke test passed"

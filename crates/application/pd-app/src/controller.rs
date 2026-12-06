@@ -181,6 +181,13 @@ impl AppController {
                 match with_cancellation(work, &shutdown).await {
                     Outcome::Completed(report) => {
                         let passed = report.all_passed();
+                        // One line per check: what Diagnostics shows, for
+                        // `adb logcat` and CI device runs. Details are
+                        // user-facing text, never secrets (and redacted).
+                        for c in &report.checks {
+                            let verdict = if c.passed { "PASS" } else { "FAIL" };
+                            tracing::info!(target: "pd::self_check", "{}: {verdict} ({})", c.name, c.detail);
+                        }
                         shared.update(|s| s.self_check = SelfCheckState::Finished(report));
                         if passed {
                             tracing::info!(target: "pd::app", "self-check passed");

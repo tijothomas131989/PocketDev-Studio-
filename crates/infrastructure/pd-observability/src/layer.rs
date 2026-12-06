@@ -157,6 +157,8 @@ impl Visit for TextVisitor {
 }
 
 /// `HH:MM:SS.mmm` (UTC) from Unix milliseconds, without a date library.
+// logcat adds its own time and level, so Android does not format lines.
+#[cfg_attr(target_os = "android", allow(dead_code))]
 pub(crate) fn clock_time(ms: i64) -> String {
     let day_ms = ms.rem_euclid(86_400_000);
     format!(
@@ -168,6 +170,8 @@ pub(crate) fn clock_time(ms: i64) -> String {
     )
 }
 
+// logcat adds its own time and level, so Android does not format lines.
+#[cfg_attr(target_os = "android", allow(dead_code))]
 fn level_label(level: LogLevel) -> &'static str {
     match level {
         LogLevel::Trace => "TRACE",
@@ -178,6 +182,8 @@ fn level_label(level: LogLevel) -> &'static str {
     }
 }
 
+// logcat adds its own time and level, so Android does not format lines.
+#[cfg_attr(target_os = "android", allow(dead_code))]
 fn format_line(r: &LogRecord) -> String {
     format!(
         "{} {} {}: {}",
@@ -188,7 +194,24 @@ fn format_line(r: &LogRecord) -> String {
     )
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+/// Android discards stderr: lines go to logcat (tag `PocketDev`).
+#[cfg(target_os = "android")]
+mod console {
+    use pd_platform_android::logcat::{self, Priority};
+    use pd_ports::LogLevel;
+
+    pub(super) fn write(r: &pd_ports::LogRecord) {
+        let priority = match r.level {
+            LogLevel::Error => Priority::Error,
+            LogLevel::Warn => Priority::Warn,
+            LogLevel::Info => Priority::Info,
+            _ => Priority::Debug,
+        };
+        logcat::write(priority, "PocketDev", &format!("{}: {}", r.target, r.text));
+    }
+}
+
+#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
 mod console {
     use std::io::Write as _;
 

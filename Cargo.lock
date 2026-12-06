@@ -3704,6 +3704,7 @@ version = "0.1.0"
 dependencies = [
  "pd-app",
  "pd-core",
+ "pd-platform-android",
  "pd-ports",
  "pd-runtime-exec",
  "tracing",
