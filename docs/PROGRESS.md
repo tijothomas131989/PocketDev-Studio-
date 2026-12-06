@@ -232,7 +232,7 @@ Logcat and Apple unified-logging sinks wait for the `crates/platform/*` FFI crat
   row of that width, so it is the likely trigger. Fixed in 0.5 (see below) and covered by a
   stricter test.
 
-## 0.5: Adaptive layout and navigation (complete; CI run pending for the commit)
+## 0.5: Adaptive layout and navigation (complete)
 
 **Built**
 - `pd-core::layout` (domain): `WindowSizeClass` (Compact < 600 ≤ Medium < 840 ≤ Expanded <
@@ -298,6 +298,11 @@ Logcat and Apple unified-logging sinks wait for the `crates/platform/*` FFI crat
   now top-aligned.
 - "Workspace" did not fit a 72 px bottom-bar slot at 100 % text; its navigation label is now
   "Code" (the page title stays "Workspace").
+
+**CI (commit 0c981c2)**: all 13 jobs green. This includes the Linux gate (the 0.4 overflow
+fix, tested with the runner's DejaVu Sans), the Windows and macOS gates (both headless UI
+tests), Android, the iOS simulator build, web, and the gallery job, which now also uploads
+`layout-gallery`.
 
 **Notes**
 - Rotating a physical device and changing the OS text size on a device are still unverified:
