@@ -1809,3 +1809,85 @@ the host before pushing, and printed the expected output.
   device again. Stage 8's Environment Manager is the place to record it.
 - The Runtime Manager scans one environment at a time: the device's, or the last guest
   set up.
+
+## Stage 7: Diagnostics Center
+
+The plan gives this stage one line: "Builds on the Stage 0 tracing sink", with the
+aggregator and the UI on top of it. Since Stage 0, every log record has been redacted
+before it reaches the in-memory ring of 2048 records. Read here as: a **Logs** tab in
+Diagnostics, where people find what went wrong and copy it into a bug report.
+
+| Step | What | State |
+|---|---|---|
+| 7.1 | The aggregator: records grouped into areas, counted, filtered, copied | Done (2026-12-07) |
+| 7.2 | The **Logs** tab: filters, search, live refresh, **Copy** | Done (2026-12-07) |
+
+### 7.1 The aggregator (2026-12-07)
+
+- `pd-app::logs`, a pure module. A record's target names its **area**: `pd::install` is
+  Installer, `pd::pty` belongs to the Terminal, and anything outside the app is
+  Libraries.
+- Areas are listed errors first, then warnings, then by name. Each shows its records,
+  warnings and errors.
+- **Filter:** by level (All, Info and up as the default, Warnings, Errors), by area, and
+  by text. The text search ignores case and looks in the text and the target.
+- The view lists the newest 200 matching records and counts the rest. It also reports
+  how many records the ring holds and how many were written, so it can say how many the
+  ring dropped.
+- **Copy** (`AppCommand::CopyLogs`) puts every matching record on the clipboard, oldest
+  first, as `2026-12-07T13:56:23.270Z INFO  Self-check  text`. It uses the report's
+  single-flight state, and "No log records match" is an error.
+- 5 tests: 4 for the aggregator and 1 for the controller.
+
+### 7.2 The Logs tab (2026-12-07)
+
+- **Diagnostics** has two tabs: **Overview** (everything that was there before) and
+  **Logs**. The window keeps the tab and the search text when you leave and come back.
+- **Logs** shows:
+  - level chips;
+  - area chips with counts, bordered in orange (warnings) or red (errors). They wrap
+    with Slint's `FlexboxLayout`;
+  - a search field and a status line, e.g. "8 of 19 records, newest first. Times are
+    UTC.", plus a note when the ring dropped records;
+  - **Copy these logs**, then a line saying what was copied;
+  - the records: time, level (coloured), area, and text.
+- **Live:** while the tab is on screen, a 1 s timer asks the controller for the view
+  again. It redraws only when something was written or the filter changed. The filter
+  lives on the UI side, and the controller only answers queries.
+- New components:
+  - `FilterChip`, which a screen reader announces as checkable;
+  - `TextField` gained an `edited` callback.
+- 5 presenter tests: chips and tones, a chosen area that the ring dropped stays
+  selected, UTC times, the status sentences, and copy status only in the Logs tab.
+  - The adaptive-layout test's "selected tab" helper now counts only navigation
+    destinations, since screens have tabs of their own.
+- **Fixed during the visual check:**
+  - The tab was first named "Health", the same as the navigation item, and the layout
+    test caught the duplicate. It is now "Overview".
+  - Area chips first sat in a sideways-scrolling strip that cut off "Self-che…" with no
+    hint (`stage7-logs-first-draft-overflowing-areas.png`). They now wrap.
+  - The column narrowed when few records matched, so chips reflowed while filtering.
+    It now keeps the page's full width.
+  - The level column changed width between INFO and WARN. It is now a fixed width.
+- **Real desktop app (Xvfb, release build):**
+  - `stage7-overview-tab.png`: the Overview tab.
+  - `stage7-logs-warnings.png`: **Warnings** showed 2 of 19 records, both from
+    Libraries (winit's XRandR and XSETTINGS warnings).
+  - `stage7-logs-search.png`: searching "pass" showed 8 of 19. **Copy** put exactly
+    those 8 on the clipboard, oldest first, read back with `xclip`. The self-check's
+    probe line read `password=[REDACTED]`.
+  - `stage7-logs-compact.png`: at 400 px wide (bottom navigation), the chips wrap onto
+    three rows and the lines wrap.
+  - `stage7-logs-live-after-self-check.png`: **Run self-check** from the quick-actions
+    sheet, with the Logs tab open. The view went from 19 to 28 records within a second,
+    with the new ones at the top, and no navigation needed.
+
+Full CI run 47837576189 (commit 34f4c49): **all 15 jobs green**, including Android,
+Apple, Windows, macOS and web.
+
+**Local gate:** `cargo xtask ci` passes.
+
+**Still open:**
+- Only what this run logged: the ring is in memory, and records do not survive a
+  restart.
+- Times are shown in UTC; the app has no time-zone setting yet.
