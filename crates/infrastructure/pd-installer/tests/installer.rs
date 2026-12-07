@@ -82,6 +82,14 @@ impl Tar {
 
 /// A small root file system: links, a hard link, an executable, a setuid
 /// file, a device and a read-only directory with contents.
+/// A name with a colon, as Perl's man pages have: fine on Unix, refused on
+/// Windows (see `hostile_archives_are_refused`).
+const MAN_PAGE: &str = if cfg!(windows) {
+    "./usr/share/man/man3/File-Spec.3pm.gz"
+} else {
+    "./usr/share/man/man3/File::Spec.3pm.gz"
+};
+
 fn rootfs(version: &str) -> Vec<u8> {
     Tar::new()
         .dir("./", 0o755)
@@ -94,7 +102,7 @@ fn rootfs(version: &str) -> Vec<u8> {
         .link("./etc-abs", SYM, "/etc")
         .dir("./etc/", 0o755)
         .file("./etc/version", version.as_bytes(), 0o644)
-        .file("./usr/share/man/man3/File::Spec.3pm.gz", b"man", 0o644)
+        .file(MAN_PAGE, b"man", 0o644)
         .link("./dev-null", CHAR, "")
         .dir("./ro/", 0o555)
         .file("./ro/inside", b"x", 0o444)
@@ -315,10 +323,7 @@ fn installs_a_root_file_system() {
     let env = inst.env_dir(&EnvId::new("ubuntu").unwrap());
     assert_eq!(read(&env.join("etc/version")), "v1");
     assert_eq!(read(&env.join("usr/bin/hi")), "#!/bin/sh\necho hello\n");
-    assert_eq!(
-        read(&env.join("usr/share/man/man3/File::Spec.3pm.gz")),
-        "man"
-    );
+    assert_eq!(read(&env.join(&MAN_PAGE[2..])), "man");
     assert_eq!(done.download_bytes, data.len() as u64);
     assert_eq!(
         done.path,
@@ -600,7 +605,7 @@ fn hostile_archives_are_refused() {
     let outside = root.join("outside");
     std::fs::create_dir_all(&outside).unwrap();
 
-    let cases: Vec<(&str, Vec<u8>, &str)> = vec![
+    let mut cases: Vec<(&str, Vec<u8>, &str)> = vec![
         (
             "parent",
             Tar::new().file("../../outside/pwned", b"x", 0o644).gz(),
@@ -650,6 +655,16 @@ fn hostile_archives_are_refused() {
         ),
         ("not-an-archive", b"this is not gzip".to_vec(), ""),
     ];
+    if cfg!(windows) {
+        // Links are skipped on Windows, so these archives only make a
+        // folder inside the tree: harmless, and not refused.
+        cases.retain(|(name, ..)| !name.starts_with("through-"));
+        cases.push((
+            "windows-name",
+            Tar::new().file("man/File::Spec.3pm.gz", b"x", 0o644).gz(),
+            "cannot be written on Windows",
+        ));
+    }
     for (name, data, why) in cases {
         let url = server.put(&format!("/{name}"), data.clone());
         let mut req = request("victim", &url, &data, ArchiveFormat::TarGz);

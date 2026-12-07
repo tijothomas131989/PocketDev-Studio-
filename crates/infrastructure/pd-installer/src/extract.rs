@@ -250,6 +250,8 @@ impl Unpacker<'_> {
     }
 
     #[cfg(not(unix))]
+    // Same signature as the Unix version, which can fail.
+    #[allow(clippy::unnecessary_wraps)]
     fn symlink<R: Read>(&mut self, _: &tar::Entry<'_, R>, rel: &RelPath) -> Result<(), Stop> {
         tracing::debug!(target: "pd::install", "skipped the link {rel}: links need privileges here");
         self.done.skipped += 1;
