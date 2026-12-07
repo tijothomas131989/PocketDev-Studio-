@@ -8,6 +8,7 @@
 //! installs still work, but are not recorded, and Diagnostics says why.
 
 use std::future::Future;
+use std::pin::Pin;
 use std::sync::{Arc, PoisonError};
 
 use pd_core::Timestamp;
@@ -18,6 +19,14 @@ use pd_ports::{
 };
 
 use super::{AppController, Shared};
+
+/// An install's task: `Send` on native targets, where tasks move between
+/// worker threads (WebAssembly is single-threaded, as in `BoxTask`).
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) type InstallTask = Pin<Box<dyn Future<Output = Result<(), String>> + Send>>;
+/// An install's task (WebAssembly: single-threaded, no `Send`).
+#[cfg(target_arch = "wasm32")]
+pub(super) type InstallTask = Pin<Box<dyn Future<Output = Result<(), String>>>>;
 use crate::snapshot::{Environments, InstallJob, Offer};
 
 /// The catalogue for this device's architecture (empty where there is
@@ -251,7 +260,7 @@ impl AppController {
         &self,
         request: InstallRequest,
         cancel: CancellationToken,
-    ) -> Option<impl Future<Output = Result<(), String>> + Send + 'static> {
+    ) -> Option<InstallTask> {
         let Some(installer) = self.installer() else {
             tracing::warn!(target: "pd::install", "{}: no installer on this device", request.id);
             return None;
@@ -295,7 +304,7 @@ impl AppController {
                 }
             });
         });
-        Some(async move {
+        Some(Box::pin(async move {
             let result = installer.install(request.clone(), sink, cancel).await;
             shared
                 .installs
@@ -342,7 +351,7 @@ impl AppController {
                     Err(reason)
                 }
             }
-        })
+        }))
     }
 
     pub(super) fn cancel_install(&self, id: &EnvId) {

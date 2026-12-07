@@ -84,7 +84,9 @@ pub fn run(data_dir: PathBuf) -> Result<(), Box<dyn std::error::Error>> {
         // having nothing to ask.
         #[cfg(target_os = "android")]
         {
-            let device = Arc::new(pd_platform_android::AndroidDevice);
+            let device = Arc::new(pd_platform_android::AndroidDevice::new(
+                ACTIVITY.load(std::sync::atomic::Ordering::Acquire),
+            ));
             controller.attach_device(device.clone(), device);
         }
         controller
@@ -184,6 +186,12 @@ fn start_spikes(data_dir: &std::path::Path) {
     });
 }
 
+/// The `NativeActivity` (`AndroidApp::activity_as_ptr`), for the system
+/// dialogs the first run opens. Set by `android_main` before `run`.
+#[cfg(target_os = "android")]
+static ACTIVITY: std::sync::atomic::AtomicPtr<std::ffi::c_void> =
+    std::sync::atomic::AtomicPtr::new(std::ptr::null_mut());
+
 /// Android entry point, called by `android-activity` on its own thread.
 #[cfg(target_os = "android")]
 // SAFETY: `no_mangle` exports the symbol the NativeActivity glue looks up. The
@@ -197,6 +205,7 @@ fn android_main(app: slint::android::AndroidApp) {
     // Always set on real devices; if not, storage reports the failure in
     // Diagnostics instead of guessing a shared location.
     let data_dir = app.internal_data_path().unwrap_or_else(default_data_dir);
+    ACTIVITY.store(app.activity_as_ptr(), std::sync::atomic::Ordering::Release);
     if slint::android::init(app).is_ok() {
         if let Err(e) = run(data_dir) {
             // Logged through the redacting ring; logcat output arrives with

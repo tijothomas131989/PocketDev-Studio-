@@ -16,7 +16,8 @@ import android.util.Log;
  * What the Rust app asks of Android that needs Java: permission states, the
  * system dialogs and settings pages that change them, and the foreground
  * service. Rust calls these static methods over JNI
- * (crates/platform/pd-platform-android/src/device.rs) with the NativeActivity.
+ * (crates/platform/pd-platform-android/src/device.rs): the states and the
+ * service with the app's context, the requests with the NativeActivity.
  *
  * Kinds and states are the Rust enums' order (pd_ports::PermissionKind and
  * PermissionState); keep them in step.
@@ -43,10 +44,13 @@ public final class PocketDevBridge {
 
     private PocketDevBridge() {}
 
-    /** One state per kind, in kind order. */
-    public static int[] permissionStates(Activity activity) {
+    /**
+     * One state per kind, in kind order. {@code context} is the app's
+     * context (the Application, as Rust's ndk-context holds it).
+     */
+    public static int[] permissionStates(Context context) {
         return new int[] {
-            notifications(activity), battery(activity), background(activity), childProcesses(),
+            notifications(context), battery(context), background(context), childProcesses(),
         };
     }
 

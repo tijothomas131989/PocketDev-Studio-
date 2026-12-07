@@ -2142,8 +2142,19 @@ clippy with its `cfg` pointed at Linux.
   - "Already set up" needs every package in dpkg, not only the commands.
 - **Checks:** `cargo xtask ci` passes, and the Android-only code passes clippy with its
   `cfg` pointed at Linux.
-- **U2 emulator follow-up:**
+- **U2 emulator follow-up (the APK crashed at start):**
   - The U2 emulator run restarted the app a few times right after "logging
-    initialised", with no crash record.
+    initialised".
   - The smoke script now keeps a 16 MB log, and on failure prints every line from the
-    app's processes and ActivityManager.
+    app's processes and ActivityManager. That showed the cause:
+    `JNI ERROR (app bug): attempt to pass an instance of android.app.Application as
+    argument 1 to permissionStates(android.app.Activity)`.
+  - `ndk-context`'s context is the Application, not the activity, so CheckJNI aborted
+    the app.
+  - **Fix:**
+    - the states and the service now take a `Context`;
+    - the permission dialogs use the real `NativeActivity` (`activity_as_ptr`), held
+      by a JNI global reference.
+  - The full CI also caught a wasm build error: an install's task was required to be
+    `Send`, which WebAssembly futures are not. It now uses a boxed task that is `Send`
+    only on native targets.
