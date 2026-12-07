@@ -276,6 +276,7 @@ impl LocalInstaller {
             &part,
             &request.artifact.format,
             request.artifact.strip_components,
+            &request.files,
             &staging,
             request.limits,
             track,

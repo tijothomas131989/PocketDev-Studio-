@@ -19,6 +19,7 @@ fn request(url: &str) -> InstallRequest {
             strip_components: 0,
         },
         limits: Limits::default(),
+        files: Vec::new(),
     }
 }
 
@@ -305,4 +306,35 @@ fn requests_serialise_for_manifests() {
     assert_eq!(serde_json::from_str::<InstallRequest>(&json).unwrap(), req);
     let evil = json.replace("ubuntu-24-04", "../etc");
     assert!(serde_json::from_str::<InstallRequest>(&evil).is_err());
+}
+
+#[test]
+fn guest_files_are_checked() {
+    let mut req = request("https://example.com/rootfs.tar.gz");
+    req.files = vec![GuestFile::new("etc/resolv.conf", "nameserver 1.1.1.1\n")];
+    req.validate().unwrap();
+    for bad in ["", "/etc/passwd", "../x", "etc/../../x"] {
+        req.files = vec![GuestFile::new(bad, "x")];
+        assert!(
+            matches!(req.validate(), Err(InvalidRequest::GuestFile(_))),
+            "{bad:?}"
+        );
+    }
+    req.files = vec![GuestFile::new("big", &"x".repeat(MAX_GUEST_FILE + 1))];
+    assert!(matches!(req.validate(), Err(InvalidRequest::GuestFile(_))));
+    req.files = vec![GuestFile {
+        mode: 0o4755,
+        ..GuestFile::new("suid", "x")
+    }];
+    assert!(matches!(req.validate(), Err(InvalidRequest::GuestFile(_))));
+    req.files = vec![GuestFile::new("f", "x"); MAX_GUEST_FILES + 1];
+    assert_eq!(req.validate(), Err(InvalidRequest::TooManyGuestFiles));
+    // Older requests (the desktop's manifest hook) have no `files`.
+    let json = serde_json::to_value(request("https://example.com/r.tar.gz")).unwrap();
+    let mut obj = json.as_object().unwrap().clone();
+    obj.remove("files");
+    let back: InstallRequest = serde_json::from_value(obj.into()).unwrap();
+    assert!(back.files.is_empty());
+    let mode: GuestFile = serde_json::from_str(r#"{"path":"a","contents":"b"}"#).unwrap();
+    assert_eq!(mode.mode, 0o644);
 }

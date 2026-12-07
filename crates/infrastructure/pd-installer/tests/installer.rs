@@ -15,7 +15,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use pd_install::{ArchiveFormat, Artifact, EnvId, InstallRequest, Limits, Phase, Sha256, Step};
+use pd_install::{
+    ArchiveFormat, Artifact, EnvId, GuestFile, InstallRequest, Limits, Phase, Sha256, Step,
+};
 use pd_installer::LocalInstaller;
 use pd_ports::{CancellationToken, InstallError, Installed};
 
@@ -266,6 +268,7 @@ fn request(id: &str, url: &str, data: &[u8], format: ArchiveFormat) -> InstallRe
             strip_components: 0,
         },
         limits: Limits::default(),
+        files: Vec::new(),
     }
 }
 
@@ -824,5 +827,84 @@ fn requests_are_checked_first() {
             step: Step::Download,
             ..
         })
+    ));
+}
+
+#[test]
+fn guest_files_replace_what_the_archive_has_and_never_follow_links() {
+    let server = Server::start(Behaviour::default());
+    let root = temp_root("guest-files");
+    let outside = root.join("outside");
+    std::fs::create_dir_all(&outside).unwrap();
+    std::fs::write(outside.join("resolv.conf"), "host's own").unwrap();
+    let outside_abs = std::fs::canonicalize(&outside).unwrap();
+    let target = outside_abs
+        .join("resolv.conf")
+        .to_string_lossy()
+        .into_owned();
+    // Ubuntu cloud images link resolv.conf to systemd's; here the link
+    // points at a file outside the environment.
+    let data = Tar::new()
+        .dir("./", 0o755)
+        .dir("./etc/", 0o755)
+        .file("./etc/hosts", b"archive's hosts\n", 0o600)
+        .link("./etc/resolv.conf", SYM, &target)
+        .link("./conf", SYM, &outside_abs.to_string_lossy())
+        .gz();
+    let url = server.put("/guest.tar.gz", data.clone());
+    let inst = LocalInstaller::new(&root);
+    let mut req = request("guest", &url, &data, ArchiveFormat::TarGz);
+    req.files = vec![
+        GuestFile::new("etc/resolv.conf", "nameserver 1.1.1.1\n"),
+        GuestFile::new("etc/hosts", "127.0.0.1 localhost\n"),
+        GuestFile {
+            mode: 0o755,
+            ..GuestFile::new("etc/new/hello", "#!/bin/sh\n")
+        },
+    ];
+    install(&inst, &req).0.unwrap();
+    let env = inst.env_dir(&EnvId::new("guest").unwrap());
+    assert_eq!(read(&env.join("etc/resolv.conf")), "nameserver 1.1.1.1\n");
+    assert_eq!(read(&env.join("etc/hosts")), "127.0.0.1 localhost\n");
+    assert_eq!(read(&env.join("etc/new/hello")), "#!/bin/sh\n");
+    assert_eq!(read(&outside.join("resolv.conf")), "host's own");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let meta = |p: &str| std::fs::symlink_metadata(env.join(p)).unwrap();
+        assert!(
+            meta("etc/resolv.conf").file_type().is_file(),
+            "link replaced"
+        );
+        assert_eq!(meta("etc/hosts").permissions().mode() & 0o777, 0o644);
+        assert_eq!(meta("etc/new/hello").permissions().mode() & 0o777, 0o755);
+    }
+
+    // A guest file under a link the archive made is refused: nothing is
+    // written outside, and the installed version stays.
+    #[cfg(unix)]
+    {
+        req.files = vec![GuestFile::new("conf/resolv.conf", "hostile")];
+        let (result, _) = install(&inst, &req);
+        assert!(
+            matches!(
+                result,
+                Err(InstallError::Failed {
+                    step: Step::Extract,
+                    ..
+                })
+            ),
+            "{result:?}"
+        );
+        assert_eq!(read(&outside.join("resolv.conf")), "host's own");
+        assert_eq!(read(&env.join("etc/hosts")), "127.0.0.1 localhost\n");
+        assert_eq!(leftovers(&root, "staging"), Vec::<String>::new());
+    }
+
+    // Unsafe paths are refused before anything is downloaded.
+    req.files = vec![GuestFile::new("../escape", "x")];
+    assert!(matches!(
+        install(&inst, &req).0,
+        Err(InstallError::Invalid(_))
     ));
 }

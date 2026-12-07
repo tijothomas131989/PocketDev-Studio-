@@ -22,6 +22,9 @@
 //!   on Windows. They are counted.
 //! - **Limits:** entry count and unpacked bytes, so an archive cannot fill
 //!   the device.
+//! - **Guest files** (`InstallRequest::files`) are written last, under the
+//!   same rules: they replace what the archive put at their path (a link
+//!   included) and are never written through a link.
 
 use std::collections::HashSet;
 use std::fs::{self, File, OpenOptions};
@@ -29,7 +32,7 @@ use std::io::{self, BufReader, Read, Write as _};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use pd_install::{ArchiveFormat, Limits, Phase, RelPath, archive_path};
+use pd_install::{ArchiveFormat, GuestFile, Limits, Phase, RelPath, archive_path};
 use pd_ports::CancellationToken;
 
 use crate::track::Tracker;
@@ -272,10 +275,12 @@ fn set_mode(_: &Path, _: u32) -> io::Result<()> {
 }
 
 /// Unpacks `archive` (already verified) into `dest`, an empty directory.
+#[allow(clippy::too_many_arguments)]
 pub fn extract(
     archive: &Path,
     format: &ArchiveFormat,
     strip: u32,
+    files: &[GuestFile],
     dest: &Path,
     limits: Limits,
     track: &mut Tracker,
@@ -315,6 +320,16 @@ pub fn extract(
             tar::Archive::new(flate2::read::MultiGzDecoder::new(file)),
             strip,
         )?,
+    }
+    for guest in files {
+        let rel = guest.rel_path().map_err(|e| Stop::Failed(e.to_string()))?;
+        let path = u.prepare(&rel)?;
+        u.write_file(guest.contents.as_bytes(), &path)
+            .map_err(|stop| match stop {
+                Stop::Failed(why) => Stop::Failed(format!("{rel}: {why}")),
+                Stop::Cancelled => Stop::Cancelled,
+            })?;
+        set_mode(&path, guest.mode & 0o777)?;
     }
     // Deepest first, so a read-only parent does not stop its children.
     #[cfg(unix)]

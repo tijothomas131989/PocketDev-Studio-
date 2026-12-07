@@ -13,7 +13,13 @@ use pd_install::{EnvId, EnvRecord, EnvRegistry, InstallRequest, Phase, Step};
 use pd_ports::{ExecutionEnvironment, GuestLauncher, InstallError, Installer, StorageError, boxed};
 
 use super::{AppController, Shared};
-use crate::snapshot::{Environments, InstallJob};
+use crate::snapshot::{Environments, InstallJob, Offer};
+
+/// The catalogue for this device's architecture (empty where there is
+/// none).
+fn catalogue() -> Vec<InstallRequest> {
+    pd_install::Arch::this_device().map_or_else(Vec::new, pd_install::catalogue)
+}
 
 pub const REGISTRY_NAMESPACE: &str = "environments";
 pub const REGISTRY_KEY: &str = "registry";
@@ -96,17 +102,45 @@ impl AppController {
         );
     }
 
-    /// Lets the app run installed environments on this device (proot).
+    /// Lets the app run installed environments on this device (proot), and
+    /// so offer the catalogue's (Stage 5).
     pub fn attach_guests(&self, launcher: Arc<dyn GuestLauncher>) {
         *self
             .shared
             .guests
             .lock()
             .unwrap_or_else(PoisonError::into_inner) = Some(launcher);
+        let offers: Vec<Offer> = catalogue()
+            .into_iter()
+            .map(|r| Offer {
+                id: r.id,
+                name: r.name,
+                version: r.version,
+                download_bytes: r.artifact.size,
+            })
+            .collect();
         self.change(
             |s| !s.environments.can_open,
-            |s| s.environments.can_open = true,
+            |s| {
+                s.environments.can_open = true;
+                s.environments.offers = offers;
+            },
         );
+    }
+
+    /// Installs the catalogue's `id`, where it is offered.
+    pub(super) fn install_offer(&self, id: &EnvId) {
+        let offered = self
+            .shared
+            .lock()
+            .environments
+            .offers
+            .iter()
+            .any(|o| &o.id == id);
+        match catalogue().into_iter().find(|r| &r.id == id) {
+            Some(request) if offered => self.start_install(request),
+            _ => tracing::warn!(target: "pd::install", "{id} is not offered on this device"),
+        }
     }
 
     /// The installed environment `id`, as a place to run programs.

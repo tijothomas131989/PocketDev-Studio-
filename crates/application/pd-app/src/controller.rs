@@ -56,6 +56,8 @@ pub enum AppCommand {
     ScanToolchains,
     /// Download, verify, unpack and register an environment.
     InstallEnvironment(Box<InstallRequest>),
+    /// Install an environment the catalogue offers (`Environments::offers`).
+    InstallFromCatalogue(EnvId),
     /// Stop an installation in progress (its download is kept, to resume).
     CancelInstall(EnvId),
     /// Delete an installed environment and its registry entry.
@@ -400,6 +402,7 @@ impl AppController {
             AppCommand::ExportReport => self.start_report(ReportAction::Export),
             AppCommand::ScanToolchains => self.start_toolchain_scan(),
             AppCommand::InstallEnvironment(request) => self.start_install(*request),
+            AppCommand::InstallFromCatalogue(id) => self.install_offer(&id),
             AppCommand::CancelInstall(id) => self.cancel_install(&id),
             AppCommand::RemoveEnvironment(id) => self.start_remove(id),
             AppCommand::SessionsChanged(sessions) => {
@@ -1490,6 +1493,7 @@ mod tests {
                 strip_components: 0,
             },
             limits: pd_install::Limits::default(),
+            files: Vec::new(),
         }
     }
 
@@ -1749,6 +1753,53 @@ mod tests {
         assert_eq!(
             *guests.0.lock().unwrap_or_else(PoisonError::into_inner),
             ["/data/envs/ubuntu", "/data/envs/broken"]
+        );
+    }
+
+    #[test]
+    fn the_catalogue_is_offered_once_environments_can_run() {
+        let r = rig_with(Arc::default(), Vec::new());
+        r.controller
+            .attach_installer(Arc::new(FakeInstaller::default()));
+        r.controller.dispatch(AppCommand::RestoreSettings);
+        settle(&r.executor);
+        let ubuntu = EnvId::new(pd_install::UBUNTU_ID).unwrap_or_else(|e| panic!("{e}"));
+        // Without a launcher nothing is offered, and nothing is installed.
+        assert!(r.controller.snapshot().environments.offers.is_empty());
+        r.controller
+            .dispatch(AppCommand::InstallFromCatalogue(ubuntu.clone()));
+        settle(&r.executor);
+        assert!(r.controller.snapshot().environments.jobs.is_empty());
+
+        r.controller
+            .attach_guests(Arc::new(FakeGuests(Mutex::default())));
+        let offers = r.controller.snapshot().environments.offers;
+        if pd_install::Arch::this_device().is_none() {
+            assert!(offers.is_empty());
+            return;
+        }
+        assert_eq!(offers.len(), 1);
+        assert_eq!(offers[0].id, ubuntu);
+        assert_eq!(offers[0].name, "Ubuntu 24.04 LTS");
+        assert!(offers[0].download_bytes.is_some());
+        // Something not in the catalogue is refused.
+        let other = EnvId::new("other").unwrap_or_else(|e| panic!("{e}"));
+        r.controller
+            .dispatch(AppCommand::InstallFromCatalogue(other));
+        settle(&r.executor);
+        assert!(r.controller.snapshot().environments.jobs.is_empty());
+
+        r.controller
+            .dispatch(AppCommand::InstallFromCatalogue(ubuntu.clone()));
+        settle(&r.executor);
+        let envs = r.controller.snapshot().environments;
+        assert_eq!(envs.installed.len(), 1);
+        assert_eq!(envs.installed[0].id, ubuntu);
+        assert_eq!(envs.installed[0].version, "24.04.5");
+        assert!(
+            envs.installed[0]
+                .url
+                .starts_with("https://cdimage.ubuntu.com/")
         );
     }
 }

@@ -54,6 +54,19 @@ pub struct Environments {
     pub jobs: Vec<InstallJob>,
     /// The last removal that failed, for the user.
     pub error: Option<String>,
+    /// What can be installed and run here (the catalogue for this device's
+    /// architecture), once a launcher is attached.
+    pub offers: Vec<Offer>,
+}
+
+/// An environment the catalogue offers.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Offer {
+    pub id: EnvId,
+    pub name: String,
+    pub version: String,
+    /// The download's size, when known.
+    pub download_bytes: Option<u64>,
 }
 
 /// One installation started since launch.

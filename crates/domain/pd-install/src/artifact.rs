@@ -20,7 +20,18 @@ pub enum InvalidRequest {
     FileName(String),
     #[error("the artifact's size ({size} bytes) exceeds the limit ({limit} bytes)")]
     TooLarge { size: u64, limit: u64 },
+    #[error(
+        "a guest file needs a safe relative path, at most {MAX_GUEST_FILE} bytes and a mode up to 0o777: {0:?}"
+    )]
+    GuestFile(String),
+    #[error("at most {MAX_GUEST_FILES} guest files")]
+    TooManyGuestFiles,
 }
+
+/// Largest [`GuestFile`].
+pub const MAX_GUEST_FILE: usize = 64 << 10;
+/// Most [`GuestFile`]s in one request.
+pub const MAX_GUEST_FILES: usize = 32;
 
 /// Identifies an installed environment (`ubuntu-24.04`, `node-22`). Safe as
 /// a directory name on every platform: lowercase ASCII letters, digits and
@@ -213,6 +224,48 @@ fn url_ok(url: &str) -> bool {
     })
 }
 
+/// A small file the installer writes into the environment after unpacking
+/// it, before the environment is published: configuration the archive
+/// lacks (a root file system's `/etc/resolv.conf`, say). It replaces what
+/// the archive put at that path; a link there is replaced, never written
+/// through.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct GuestFile {
+    /// Relative to the environment's root (`etc/resolv.conf`).
+    pub path: String,
+    pub contents: String,
+    /// Unix permission bits (`0o644`); ignored where there are none.
+    #[serde(default = "GuestFile::default_mode")]
+    pub mode: u32,
+}
+
+impl GuestFile {
+    const fn default_mode() -> u32 {
+        0o644
+    }
+
+    /// A file with the default mode, `0o644`.
+    #[must_use]
+    pub fn new(path: &str, contents: &str) -> Self {
+        Self {
+            path: path.into(),
+            contents: contents.into(),
+            mode: Self::default_mode(),
+        }
+    }
+
+    /// The path, checked like an archive entry's.
+    ///
+    /// # Errors
+    /// The path is empty, absolute, or leaves the root.
+    pub fn rel_path(&self) -> Result<crate::RelPath, InvalidRequest> {
+        crate::archive_path(&self.path, 0)
+            .ok()
+            .flatten()
+            .ok_or_else(|| InvalidRequest::GuestFile(self.path.chars().take(80).collect()))
+    }
+}
+
 /// Everything needed to install one environment.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct InstallRequest {
@@ -223,6 +276,9 @@ pub struct InstallRequest {
     pub artifact: Artifact,
     #[serde(default)]
     pub limits: Limits,
+    /// Written into the environment after unpacking.
+    #[serde(default)]
+    pub files: Vec<GuestFile>,
 }
 
 impl InstallRequest {
@@ -249,6 +305,17 @@ impl InstallRequest {
                 .is_some_and(|p| p.components().count() == 1);
             if !one {
                 return Err(InvalidRequest::FileName(name.chars().take(80).collect()));
+            }
+        }
+        if self.files.len() > MAX_GUEST_FILES {
+            return Err(InvalidRequest::TooManyGuestFiles);
+        }
+        for file in &self.files {
+            file.rel_path()?;
+            if file.contents.len() > MAX_GUEST_FILE || file.mode > 0o777 {
+                return Err(InvalidRequest::GuestFile(
+                    file.path.chars().take(80).collect(),
+                ));
             }
         }
         if let Some(size) = self.artifact.size

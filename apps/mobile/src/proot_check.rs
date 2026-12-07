@@ -1,12 +1,13 @@
-//! Stage 4.3 end-to-end check (feature `spikes`: CI builds only).
+//! Stage 4.3 and 5 end-to-end check (feature `spikes`: CI builds only).
 //!
-//! When `files/proot-check.request` exists, installs the root file system
-//! it names with the app's installer, opens it with the app's proot
-//! launcher (the proot built from pinned sources, in `nativeLibraryDir`),
-//! and runs a few commands in it. Each check logs one line
-//! (`proot check: <name>: PASS|FAIL …`) for `platforms/android/proot-check.sh`.
+//! When `files/proot-check.request` exists, installs the catalogue entry it
+//! names (Ubuntu, for this device's architecture) with the app's installer,
+//! opens it with the app's proot launcher (the proot built from pinned
+//! sources, in `nativeLibraryDir`), and runs commands in it, `apt` from the
+//! network included. Each check logs one line (`proot check: <name>:
+//! PASS|FAIL …`) for `platforms/android/proot-check.sh`.
 //!
-//! The request file holds one line: `ID URL SHA256 SIZE`.
+//! The request file holds one line: the catalogue id (`ubuntu-24-04`).
 
 use std::future::Future;
 use std::path::{Path, PathBuf};
@@ -14,7 +15,7 @@ use std::sync::Arc;
 use std::task::{Context, Poll, Wake, Waker};
 use std::time::{Duration, Instant};
 
-use pd_install::{ArchiveFormat, Artifact, EnvId, EnvRecord, InstallRequest, Limits, Sha256};
+use pd_install::{Arch, EnvRecord, InstallRequest};
 use pd_ports::{CancellationToken, CommandSpec, ExecError, ExecutionEnvironment, GuestLauncher};
 
 const REQUEST: &str = "proot-check.request";
@@ -40,22 +41,11 @@ fn block_on<F: Future>(fut: F) -> F::Output {
 }
 
 fn request(line: &str) -> Result<InstallRequest, String> {
-    let [id, url, sha, size] = line.split_whitespace().collect::<Vec<_>>()[..] else {
-        return Err(format!("expected `ID URL SHA256 SIZE`, got {line:?}"));
-    };
-    Ok(InstallRequest {
-        id: EnvId::new(id).map_err(|e| e.to_string())?,
-        name: "Check rootfs".into(),
-        version: "1".into(),
-        artifact: Artifact {
-            url: url.into(),
-            sha256: Sha256::from_hex(sha).map_err(|e| e.to_string())?,
-            size: Some(size.parse().map_err(|e| format!("size: {e}"))?),
-            format: ArchiveFormat::TarGz,
-            strip_components: 0,
-        },
-        limits: Limits::default(),
-    })
+    let arch = Arch::this_device().ok_or("no root file systems for this architecture")?;
+    pd_install::catalogue(arch)
+        .into_iter()
+        .find(|r| r.id.as_str() == line)
+        .ok_or_else(|| format!("{line:?} is not in the catalogue"))
 }
 
 fn log(name: &str, pass: bool, detail: &str) {
@@ -68,10 +58,10 @@ fn sh(
     env: &dyn ExecutionEnvironment,
     script: &str,
 ) -> Result<(Option<i32>, String, String), ExecError> {
-    let out = block_on(env.run(
-        CommandSpec::new("sh", &["-c", script]),
-        CancellationToken::new(),
-    ))?;
+    // Long enough for `apt-get update` and an install over the network.
+    let mut spec = CommandSpec::new("sh", &["-c", script]);
+    spec.timeout = Duration::from_mins(5);
+    let out = block_on(env.run(spec, CancellationToken::new()))?;
     Ok((
         out.code,
         String::from_utf8_lossy(&out.stdout).trim().to_owned(),
@@ -87,10 +77,20 @@ fn expect(env: &dyn ExecutionEnvironment, name: &str, script: &str, want: &str) 
             true
         }
         Ok((code, out, err)) => {
+            // The end of the output: where apt and dpkg say what went wrong.
+            let tail = |t: &str| {
+                t.chars()
+                    .rev()
+                    .take(600)
+                    .collect::<Vec<_>>()
+                    .into_iter()
+                    .rev()
+                    .collect::<String>()
+            };
             log(
                 name,
                 false,
-                &format!("code {code:?}, out {out:?}, err {err:?}"),
+                &format!("code {code:?}, out {:?}, err {:?}", tail(&out), tail(&err)),
             );
             false
         }
@@ -192,6 +192,7 @@ fn check(
         "many",
     ));
     results.push(expect(env, "apt", "apt-get --version | head -c 3", "apt"));
+    results.extend(ubuntu_checks(env));
     // A timeout stops the guest's processes.
     let mut spec = CommandSpec::new("sh", &["-c", "sleep 30"]);
     spec.timeout = Duration::from_secs(1);
@@ -211,7 +212,7 @@ fn check(
             let t = Instant::now();
             block_on(env.run(CommandSpec::new("true", &[]), CancellationToken::new()))
                 .ok()
-                .filter(|o| o.success())
+                .filter(pd_ports::CommandOutput::success)
                 .map(|_| t.elapsed().as_millis())
         })
         .collect();
@@ -228,4 +229,47 @@ fn check(
     results.push(ok);
 
     Ok((results.iter().filter(|&&r| r).count(), results.len()))
+}
+
+/// Stage 5: what the catalogue adds (name servers), and what a developer
+/// does first (`apt`).
+fn ubuntu_checks(env: &dyn ExecutionEnvironment) -> Vec<bool> {
+    let mut results = Vec::new();
+    results.push(expect(
+        env,
+        "name servers",
+        "grep -c '^nameserver ' /etc/resolv.conf",
+        "2",
+    ));
+    // proot 5.1 answered `[ -x /usr/bin/lesspipe ]` from the host, so
+    // Ubuntu's .bashrc ran a lesspipe the guest does not have.
+    results.push(expect(
+        env,
+        "no host files",
+        "[ -x /usr/bin/lesspipe ] && echo leaks || echo clean",
+        "clean",
+    ));
+    results.push(expect(
+        env,
+        "dns",
+        "getent hosts archive.ubuntu.com >/dev/null && echo resolved",
+        "resolved",
+    ));
+    let started = Instant::now();
+    results.push(expect(
+        env,
+        "apt-get update",
+        "apt-get update -qq >/dev/null && echo updated",
+        "updated",
+    ));
+    tracing::info!(target: "pd::proot", "apt-get update took {:?}", started.elapsed());
+    let started = Instant::now();
+    results.push(expect(
+        env,
+        "apt-get install",
+        "DEBIAN_FRONTEND=noninteractive apt-get install -y -qq hello >/dev/null && hello",
+        "Hello, world!",
+    ));
+    tracing::info!(target: "pd::proot", "apt-get install took {:?}", started.elapsed());
+    results
 }

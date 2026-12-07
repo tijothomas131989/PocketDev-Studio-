@@ -37,6 +37,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             strip_components: rest.first().map_or(Ok(0), |s| s.parse())?,
         },
         limits: Limits::default(),
+        files: Vec::new(),
     };
     let installer = LocalInstaller::new(root);
     let sink = Arc::new(|p: &Phase| match p {

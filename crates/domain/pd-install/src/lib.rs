@@ -16,19 +16,25 @@
 //! - [`Progress`]: the state machine. Steps happen in one order only;
 //!   anything else is a bug and is refused.
 //! - [`EnvRegistry`]: what is installed, persisted by the application.
+//! - [`catalogue`]: what PocketDev offers to install, pinned (Stage 5).
+//! - [`GuestFile`]: configuration written into an environment after
+//!   unpacking (a root file system's name servers).
 //!
 //! Pure: no I/O, no clock.
 
 #![forbid(unsafe_code)]
 
 mod artifact;
+mod catalogue;
 mod path;
 mod progress;
 mod registry;
 
 pub use artifact::{
-    ArchiveFormat, Artifact, EnvId, InstallRequest, InvalidRequest, Limits, Sha256,
+    ArchiveFormat, Artifact, EnvId, GuestFile, InstallRequest, InvalidRequest, Limits,
+    MAX_GUEST_FILE, MAX_GUEST_FILES, Sha256,
 };
+pub use catalogue::{Arch, GUEST_HOSTS, GUEST_RESOLV_CONF, UBUNTU_ID, catalogue, ubuntu};
 pub use path::{MAX_PATH, RelPath, UnsafePath, archive_path, windows_safe};
 pub use progress::{IllegalTransition, Phase, Progress, Step};
 pub use registry::{EnvRecord, EnvRegistry, REGISTRY_FORMAT, RegistryError};

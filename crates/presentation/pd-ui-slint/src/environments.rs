@@ -1,9 +1,10 @@
 //! Diagnostics presenter for installed environments (Stage 3.5): what is
-//! installed, what is being installed, and how far it has got.
+//! installed, what is being installed, and how far it has got; and, from
+//! Stage 5, what the catalogue offers to install.
 
 use std::fmt::Write as _;
 
-use pd_app::{AppCommand, AppSnapshot, InstallJob};
+use pd_app::{AppCommand, AppSnapshot, InstallJob, Offer};
 use pd_install::{EnvId, EnvRecord, Phase};
 use slint::{ModelRc, SharedString, VecModel};
 
@@ -12,6 +13,7 @@ use crate::ui::{AppWindow, EnvironmentRow};
 /// What a row's button does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EnvironmentAction {
+    Install,
     Cancel,
     Remove,
 }
@@ -19,6 +21,7 @@ pub enum EnvironmentAction {
 impl EnvironmentAction {
     const fn label(self) -> &'static str {
         match self {
+            Self::Install => "Install",
             Self::Cancel => "Cancel",
             Self::Remove => "Remove",
         }
@@ -134,6 +137,21 @@ fn installed_item(record: &EnvRecord, can_remove: bool, open: bool) -> Environme
     }
 }
 
+fn offer_item(offer: &Offer, can_install: bool) -> EnvironmentItem {
+    let detail = offer.download_bytes.map_or_else(
+        || "Not installed".to_owned(),
+        |b| format!("Not installed · {} download", size(b)),
+    );
+    EnvironmentItem {
+        name: format!("{} {}", offer.name, offer.version),
+        detail,
+        busy: false,
+        failed: false,
+        action: can_install.then_some(EnvironmentAction::Install),
+        open: false,
+    }
+}
+
 /// One row: what it shows, the command its button sends, and the
 /// environment its "Open terminal" opens.
 type Row = (EnvironmentItem, Option<AppCommand>, Option<EnvId>);
@@ -172,6 +190,18 @@ fn rows(snapshot: &AppSnapshot) -> Vec<Row> {
             .map(|_| AppCommand::RemoveEnvironment(record.id.clone()));
         rows.push((item, command, open.then(|| record.id.clone())));
     }
+    // What the catalogue offers, unless installed or being installed. A
+    // failed or cancelled install can be started again from here.
+    for offer in &envs.offers {
+        if envs.installed.iter().any(|r| r.id == offer.id) || busy(&offer.id) {
+            continue;
+        }
+        let item = offer_item(offer, envs.available);
+        let command = item
+            .action
+            .map(|_| AppCommand::InstallFromCatalogue(offer.id.clone()));
+        rows.push((item, command, None));
+    }
     rows
 }
 
@@ -187,6 +217,9 @@ impl EnvironmentsViewModel {
             "This device does not install environments.".to_owned()
         } else if !envs.loaded {
             "Reading the list of installed environments…".to_owned()
+        } else if envs.installed.is_empty() && !envs.offers.is_empty() {
+            "Nothing installed yet. Install Ubuntu to get a Linux terminal on this device."
+                .to_owned()
         } else if envs.installed.is_empty() {
             "No environments installed.".to_owned()
         } else {
@@ -378,5 +411,60 @@ mod tests {
             EnvironmentsViewModel::present(&s).status,
             "The list cannot be read"
         );
+    }
+
+    #[test]
+    fn the_catalogue_offers_what_is_not_installed() {
+        let mut s = AppSnapshot::default();
+        s.environments.available = true;
+        s.environments.loaded = true;
+        s.environments.can_open = true;
+        s.environments.offers = vec![Offer {
+            id: id("ubuntu-24-04"),
+            name: "Ubuntu 24.04 LTS".into(),
+            version: "24.04.5".into(),
+            download_bytes: Some(30_028_293),
+        }];
+        let vm = EnvironmentsViewModel::present(&s);
+        assert_eq!(
+            vm.status,
+            "Nothing installed yet. Install Ubuntu to get a Linux terminal on this device."
+        );
+        assert_eq!(vm.items.len(), 1);
+        assert_eq!(vm.items[0].name, "Ubuntu 24.04 LTS 24.04.5");
+        assert_eq!(vm.items[0].detail, "Not installed · 28.6 MiB download");
+        assert_eq!(vm.items[0].action, Some(EnvironmentAction::Install));
+        assert!(!vm.items[0].open);
+        assert_eq!(
+            EnvironmentsViewModel::action_at(&s, 0),
+            Some(AppCommand::InstallFromCatalogue(id("ubuntu-24-04")))
+        );
+
+        // While it installs, the job's row replaces the offer.
+        s.environments.jobs = vec![job("ubuntu-24-04", Phase::Verifying)];
+        let vm = EnvironmentsViewModel::present(&s);
+        assert_eq!(vm.items.len(), 1);
+        assert_eq!(vm.items[0].action, Some(EnvironmentAction::Cancel));
+
+        // After a failure, both: what went wrong, and a way to try again.
+        s.environments.jobs = vec![job(
+            "ubuntu-24-04",
+            Phase::Failed {
+                step: Step::Download,
+                reason: "no network".into(),
+                rolled_back: true,
+            },
+        )];
+        let vm = EnvironmentsViewModel::present(&s);
+        assert_eq!(vm.items.len(), 2);
+        assert_eq!(vm.items[1].action, Some(EnvironmentAction::Install));
+
+        // Once installed, it is offered no more.
+        s.environments.jobs.clear();
+        s.environments.installed = vec![record("ubuntu-24-04")];
+        let vm = EnvironmentsViewModel::present(&s);
+        assert_eq!(vm.items.len(), 1);
+        assert_eq!(vm.items[0].action, Some(EnvironmentAction::Remove));
+        assert!(vm.items[0].open);
     }
 }
