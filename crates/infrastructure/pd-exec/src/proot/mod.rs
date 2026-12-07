@@ -334,6 +334,7 @@ impl ExecutionEnvironment for ProotEnvironment {
 mod tests {
     #![allow(clippy::unwrap_used)]
 
+    #[cfg(unix)]
     use super::*;
 
     #[cfg(unix)]
