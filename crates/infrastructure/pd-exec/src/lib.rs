@@ -35,4 +35,6 @@ mod run;
 #[cfg(not(target_arch = "wasm32"))]
 pub use local::LocalEnvironment;
 #[cfg(not(target_arch = "wasm32"))]
-pub use proot::{ProotConfig, ProotEnvironment, ProotError, ProotFeatures, ProotGuest};
+pub use proot::{
+    ProotConfig, ProotEnvironment, ProotError, ProotFeatures, ProotGuest, ProotLauncher,
+};

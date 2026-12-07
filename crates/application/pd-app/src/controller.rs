@@ -118,6 +118,8 @@ struct Shared {
     environment: Mutex<Option<Arc<dyn ExecutionEnvironment>>>,
     /// Installs environments on this device (none on iOS and the web).
     installer: Mutex<Option<Arc<dyn Installer>>>,
+    /// Opens installed environments (proot), where the device can.
+    guests: Mutex<Option<Arc<dyn pd_ports::GuestLauncher>>>,
     /// Cancels each installation in progress.
     installs: Mutex<HashMap<EnvId, CancellationToken>>,
 }
@@ -265,6 +267,7 @@ impl AppController {
                 touched: AtomicBool::new(false),
                 environment: Mutex::new(None),
                 installer: Mutex::new(None),
+                guests: Mutex::new(None),
                 installs: Mutex::new(HashMap::new()),
             }),
         }
@@ -1688,5 +1691,64 @@ mod tests {
             ))));
         settle(&r.executor);
         assert_eq!(ids(&r), ["b"]);
+    }
+
+    struct FakeGuests(Mutex<Vec<String>>);
+    impl pd_ports::GuestLauncher for FakeGuests {
+        fn open(
+            &self,
+            record: &pd_install::EnvRecord,
+        ) -> Result<Arc<dyn ExecutionEnvironment>, String> {
+            self.0
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push(record.path.clone());
+            if record.id.as_str() == "broken" {
+                return Err("not a root file system".into());
+            }
+            Ok(Arc::new(GitOnly {
+                commands: true,
+                runs: std::sync::atomic::AtomicUsize::new(0),
+            }))
+        }
+    }
+
+    #[test]
+    fn installed_environments_open_only_where_a_launcher_is_attached() {
+        let r = rig_with(Arc::default(), Vec::new());
+        r.controller
+            .attach_installer(Arc::new(FakeInstaller::default()));
+        r.controller.dispatch(AppCommand::RestoreSettings);
+        settle(&r.executor);
+        for id in ["ubuntu", "broken"] {
+            r.controller
+                .dispatch(AppCommand::InstallEnvironment(Box::new(install_request(
+                    id,
+                ))));
+            settle(&r.executor);
+        }
+        let ubuntu = EnvId::new("ubuntu").unwrap_or_else(|e| panic!("{e}"));
+        assert!(!r.controller.snapshot().environments.can_open);
+        assert!(r.controller.open_guest(&ubuntu).is_err(), "no launcher yet");
+
+        let guests = Arc::new(FakeGuests(Mutex::default()));
+        r.controller.attach_guests(guests.clone());
+        assert!(r.controller.snapshot().environments.can_open);
+        assert!(r.controller.open_guest(&ubuntu).is_ok());
+        let broken = EnvId::new("broken").unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(
+            r.controller.open_guest(&broken).err().as_deref(),
+            Some("not a root file system")
+        );
+        let missing = EnvId::new("missing").unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(
+            r.controller.open_guest(&missing).err().as_deref(),
+            Some("missing is not installed")
+        );
+        // The launcher got the installed path.
+        assert_eq!(
+            *guests.0.lock().unwrap_or_else(PoisonError::into_inner),
+            ["/data/envs/ubuntu", "/data/envs/broken"]
+        );
     }
 }

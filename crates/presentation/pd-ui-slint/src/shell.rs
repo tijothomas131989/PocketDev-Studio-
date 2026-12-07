@@ -132,6 +132,20 @@ pub fn launch(
         }
     });
     let c = controller.clone();
+    window.on_environment_open(move |index| {
+        let id = usize::try_from(index)
+            .ok()
+            .and_then(|i| crate::environments::EnvironmentsViewModel::open_at(&c.snapshot(), i));
+        let Some(id) = id else {
+            return;
+        };
+        // A failure is logged by the controller; the row stays as it was.
+        if let Ok(env) = c.open_guest(&id) {
+            crate::terminal::open_in(env);
+            c.dispatch(AppCommand::Navigate(Route::Workspace));
+        }
+    });
+    let c = controller.clone();
     window.on_select_family(move |index| {
         let family = usize::try_from(index)
             .ok()

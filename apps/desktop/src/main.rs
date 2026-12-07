@@ -52,6 +52,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Reports go to Downloads when there is one, else next to the data.
     let exporter = Arc::new(FolderExporter::downloads_or(dir.join("reports")));
     let environments = dir.join("environments");
+    let proot_tmp = dir.join("proot-tmp");
     let store = Arc::new(pd_storage::open_app_store(dir, vault));
 
     let (window, controller) = pd_ui_slint::launch(|ui| {
@@ -86,6 +87,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Stage 3.5: environments are downloaded, checked and unpacked here.
     controller.attach_installer(Arc::new(pd_installer::LocalInstaller::new(environments)));
     install_from_manifest(&controller);
+    attach_dev_proot(&controller, proot_tmp);
     window.run()?;
 
     // Constitution law 7: cancel and join background work before exiting.
@@ -110,5 +112,36 @@ fn install_from_manifest(controller: &AppController) {
     match request {
         Ok(request) => controller.dispatch(AppCommand::InstallEnvironment(Box::new(request))),
         Err(e) => tracing::warn!(target: "pd::install", "POCKETDEV_INSTALL_MANIFEST: {e}"),
+    }
+}
+
+/// Developer opt-in (Stage 4): `POCKETDEV_PROOT` names a proot to open
+/// installed environments with ("Open terminal" in Diagnostics). The app
+/// itself ships proot only on Android: a system proot may be old (Debian's
+/// 5.1 leaks host file metadata through `statx`), so it is never picked up
+/// on its own.
+fn attach_dev_proot(controller: &AppController, tmp_dir: PathBuf) {
+    let Some(program) = std::env::var_os("POCKETDEV_PROOT").filter(|p| !p.is_empty()) else {
+        return;
+    };
+    let config = pd_exec::ProotConfig {
+        program: program.into(),
+        loader: None,
+        loader32: None,
+        library_dir: None,
+        tmp_dir,
+        features: pd_exec::ProotFeatures::default(),
+    }
+    .detect_features();
+    match config {
+        Ok(config) => {
+            tracing::warn!(
+                target: "pd::proot",
+                "POCKETDEV_PROOT: developer proot {}",
+                config.program.display()
+            );
+            controller.attach_guests(Arc::new(pd_exec::ProotLauncher::new(config)));
+        }
+        Err(e) => tracing::warn!(target: "pd::proot", "POCKETDEV_PROOT: {e}"),
     }
 }

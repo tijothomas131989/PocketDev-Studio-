@@ -112,7 +112,11 @@ struct State {
     /// there is none).
     console: Console,
     renderer: TerminalRenderer,
+    /// Where new tabs open (the "+" button).
     environment: Option<Arc<dyn ExecutionEnvironment>>,
+    /// Sessions opened in another environment (an installed Linux, say),
+    /// so a restart runs in the same one.
+    session_envs: HashMap<SessionId, Arc<dyn ExecutionEnvironment>>,
     sessions: Sessions,
     /// The session whose console is `console`.
     front: Option<SessionId>,
@@ -317,7 +321,15 @@ impl State {
 
     /// Starts the program of the front session (again).
     fn start_front(&mut self) {
-        let (Some(env), Some(id)) = (self.environment.clone(), self.front) else {
+        let Some(id) = self.front else {
+            return;
+        };
+        let Some(env) = self
+            .session_envs
+            .get(&id)
+            .cloned()
+            .or_else(|| self.environment.clone())
+        else {
             return;
         };
         if let Some(info) = self.sessions.get(id)
@@ -334,9 +346,14 @@ impl State {
 
     /// Opens a new session and puts it in front.
     fn open_tab(&mut self) {
-        let Some(env) = self.environment.clone() else {
-            return;
-        };
+        if let Some(env) = self.environment.clone() {
+            self.open_tab_in(env, false);
+        }
+    }
+
+    /// Opens a new session in `env` and puts it in front. `own`: `env` is
+    /// not the default environment, so the session remembers it.
+    fn open_tab_in(&mut self, env: Arc<dyn ExecutionEnvironment>, own: bool) {
         if !self.sessions.can_open() {
             return;
         }
@@ -348,6 +365,9 @@ impl State {
             .is_err()
         {
             return;
+        }
+        if own {
+            self.session_envs.insert(id, env);
         }
         let (cols, lines) = self.grid;
         let fresh = Console::new(Terminal::new(cols, lines));
@@ -395,6 +415,7 @@ impl State {
         if self.sessions.close(id).is_err() {
             return;
         }
+        self.session_envs.remove(&id);
         if self.front == Some(id) {
             let next = self.sessions.active().map(|s| s.id);
             let replacement = next
@@ -526,7 +547,10 @@ impl State {
     /// Enter with no program running: restart the front session, or open
     /// one when every session was closed. Returns whether it did.
     fn enter_starts(&mut self) -> bool {
-        if self.environment.is_none() {
+        let own = self
+            .front
+            .is_some_and(|id| self.session_envs.contains_key(&id));
+        if self.environment.is_none() && !own {
             return false;
         }
         if self.front.is_none() {
@@ -759,6 +783,7 @@ pub(crate) fn install(
         console: Console::new(terminal),
         renderer,
         environment: None,
+        session_envs: HashMap::new(),
         sessions: Sessions::new(),
         front: None,
         background: HashMap::new(),
@@ -848,6 +873,21 @@ pub fn attach(environment: Arc<dyn ExecutionEnvironment>) {
         s.console = Console::new(Terminal::new(cols, lines));
         s.environment = Some(environment);
         s.open_tab();
+    });
+}
+
+/// Opens a terminal tab running in `environment` (an installed Linux, say),
+/// next to the tabs of the default environment (UI thread).
+pub fn open_in(environment: Arc<dyn ExecutionEnvironment>) {
+    with_state(|s| {
+        let d = environment.describe();
+        tracing::info!(target: "pd::terminal", "new tab in {} ({})", d.name, d.kind);
+        if s.front.is_none() && s.environment.is_none() {
+            // The demo is not a session: leave it behind.
+            let (cols, lines) = s.grid;
+            s.console = Console::new(Terminal::new(cols, lines));
+        }
+        s.open_tab_in(environment, true);
     });
 }
 

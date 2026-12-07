@@ -6,9 +6,9 @@
 
 use std::sync::Arc;
 
-use pd_install::{EnvId, InstallRequest, InvalidRequest, Phase, Step};
+use pd_install::{EnvId, EnvRecord, InstallRequest, InvalidRequest, Phase, Step};
 
-use crate::{BoxFuture, CancellationToken};
+use crate::{BoxFuture, CancellationToken, ExecutionEnvironment};
 
 /// Receives every phase change of one installation, from a worker thread.
 pub type ProgressSink = Arc<dyn Fn(&Phase) + Send + Sync>;
@@ -61,4 +61,15 @@ pub trait Installer: Send + Sync {
     /// Removes an installed environment. Removing one that is not there is
     /// not an error.
     fn remove(&self, id: EnvId) -> BoxFuture<'static, Result<(), InstallError>>;
+}
+
+/// Opens an installed environment as a place to run programs: a root file
+/// system through proot (Stage 4). Only where a proot the app ships is
+/// available (Android); never on iOS or the web.
+pub trait GuestLauncher: Send + Sync {
+    /// The environment for `record`, ready for terminals and commands.
+    ///
+    /// # Errors
+    /// Why it cannot run here (not a root file system, say), for the user.
+    fn open(&self, record: &EnvRecord) -> Result<Arc<dyn ExecutionEnvironment>, String>;
 }

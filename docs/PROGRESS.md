@@ -1494,7 +1494,7 @@ programs from app storage (ADR 0009). Stage 5 installs Ubuntu itself.
 | Step | What | State |
 |---|---|---|
 | 4.1 | `ProotEnvironment`: the command line, commands and terminals, tested against real proot | Done (2026-12-07) |
-| 4.2 | Opening a terminal in an installed environment, in the app | Planned |
+| 4.2 | Opening a terminal in an installed environment, in the app | Done (2026-12-07) |
 | 4.3 | Android: proot and talloc built from pinned sources in CI, run end to end on the emulator | Planned |
 
 ### 4.1 The PRoot environment (2026-12-07)
@@ -1555,3 +1555,45 @@ programs from app storage (ADR 0009). Stage 5 installs Ubuntu itself.
 - Building the Termux fork locally was blocked by this session's permission rules. It is
   built in CI in 4.3.
 - Clippy is clean for `pd-exec` on Linux, Android (64- and 32-bit), Windows, iOS and wasm.
+
+### 4.2 A terminal in an installed environment (2026-12-07)
+
+- **Port `GuestLauncher`** (in `pd-ports`): opens an installed environment's record as an
+  `ExecutionEnvironment`. `pd-exec::ProotLauncher` implements it with one proot build.
+- **Controller:**
+  - `attach_guests` sets `environments.can_open`.
+  - `open_guest(id)` opens an installed environment. It refuses one that is not installed,
+    or when there is no launcher, and passes on the launcher's reason (not a root file
+    system, say).
+  - 1 new test, with a fake launcher.
+- **Diagnostics:** installed environments get an **Open terminal** button where the device
+  can run them. It is hidden while a new version is being installed.
+  - It opens a tab running the guest's login shell, and switches to the workspace.
+  - The presenter test now covers which rows can open.
+- **Workspace:** a tab remembers its environment. Restarting an ended session (Enter) runs
+  it in the same environment. The "+" button still opens the device's shell.
+- **Composition:**
+  - Android attaches the launcher in 4.3, with the proot it ships.
+  - Desktop has a developer opt-in, `POCKETDEV_PROOT=<proot>`. The app never picks up a
+    system proot on its own (see the `statx` finding in 4.1).
+- **Real desktop app (Xvfb, release build), with Ubuntu's proot:**
+  - The app installed Ubuntu 24.04.5 base from cdimage.ubuntu.com through
+    `POCKETDEV_INSTALL_MANIFEST`: 3416 entries, in 3.5 s.
+  - Diagnostics showed **Open terminal** and **Remove**
+    (`docs/evidence/stage4.2-open-terminal-button.png`).
+  - **Open terminal** opened a second tab with Ubuntu's `bash -l` as root. The screenshot
+    shows `Ubuntu 24.04.5 LTS`, `apt 2.8.3`, 91 packages, `xterm-256color /root`, and
+    Ubuntu's `/` (`docs/evidence/stage4.2-ubuntu-terminal.png`).
+  - `exit`, then Enter, restarted the session in Ubuntu, not in the device's shell.
+  - Health lists the session as "Linux (PRoot)" (`docs/evidence/stage4.2-sessions.png`).
+- **Known, for Stage 5:**
+  - Ubuntu base's `.bashrc` calls `lesspipe`, which the base image does not include, so
+    every shell starts with a "command not found" line.
+  - Both tabs are titled `root@vm: ~` because the guest uses the host's name.
+  - The guest has no DNS set up yet.
+- **Supply chain:** RUSTSEC-2026-0650 and a second `serde_json` advisory (stack use on
+  hostile input; `RawValue` validation) were published since the last run. `serde_json`
+  was updated to 1.0.157, the fixed release.
+
+**Local gate:** `cargo xtask ci` passes, with `PD_REQUIRE_PROOT=1`. The web build checks.
+

@@ -4,7 +4,7 @@
 use std::fmt::Write as _;
 
 use pd_app::{AppCommand, AppSnapshot, InstallJob};
-use pd_install::{EnvRecord, Phase};
+use pd_install::{EnvId, EnvRecord, Phase};
 use slint::{ModelRc, SharedString, VecModel};
 
 use crate::ui::{AppWindow, EnvironmentRow};
@@ -33,6 +33,8 @@ pub struct EnvironmentItem {
     pub busy: bool,
     pub failed: bool,
     pub action: Option<EnvironmentAction>,
+    /// "Open terminal": installed, and this device can run it (proot).
+    pub open: bool,
 }
 
 /// What the Environments card shows.
@@ -110,10 +112,11 @@ fn job_item(job: &InstallJob) -> EnvironmentItem {
         busy,
         failed: matches!(job.phase, Phase::Failed { .. }),
         action: busy.then_some(EnvironmentAction::Cancel),
+        open: false,
     }
 }
 
-fn installed_item(record: &EnvRecord, can_remove: bool) -> EnvironmentItem {
+fn installed_item(record: &EnvRecord, can_remove: bool, open: bool) -> EnvironmentItem {
     let when = record.installed_at.to_utc_string();
     EnvironmentItem {
         name: format!("{} {}", record.name, record.version),
@@ -127,13 +130,17 @@ fn installed_item(record: &EnvRecord, can_remove: bool) -> EnvironmentItem {
         busy: false,
         failed: false,
         action: can_remove.then_some(EnvironmentAction::Remove),
+        open,
     }
 }
 
-/// The rows in display order, each with the command its button sends.
-/// Shared by the presenter and the click handler, so an index always means
-/// the same row.
-fn rows(snapshot: &AppSnapshot) -> Vec<(EnvironmentItem, Option<AppCommand>)> {
+/// One row: what it shows, the command its button sends, and the
+/// environment its "Open terminal" opens.
+type Row = (EnvironmentItem, Option<AppCommand>, Option<EnvId>);
+
+/// The rows in display order. Shared by the presenter and the click
+/// handlers, so an index always means the same row.
+fn rows(snapshot: &AppSnapshot) -> Vec<Row> {
     let envs = &snapshot.environments;
     let mut rows = Vec::new();
     // Jobs that are running, failed or cancelled; a finished install shows
@@ -147,7 +154,7 @@ fn rows(snapshot: &AppSnapshot) -> Vec<(EnvironmentItem, Option<AppCommand>)> {
         let command = item
             .action
             .map(|_| AppCommand::CancelInstall(job.id.clone()));
-        rows.push((item, command));
+        rows.push((item, command, None));
     }
     let busy = |id| {
         envs.jobs
@@ -157,11 +164,13 @@ fn rows(snapshot: &AppSnapshot) -> Vec<(EnvironmentItem, Option<AppCommand>)> {
     for record in &envs.installed {
         // Not while it is being replaced, nor before the registry is read.
         let can_remove = envs.available && envs.loaded && !busy(&record.id);
-        let item = installed_item(record, can_remove);
+        // Not while a new version is being swapped in.
+        let open = envs.can_open && !busy(&record.id);
+        let item = installed_item(record, can_remove, open);
         let command = item
             .action
             .map(|_| AppCommand::RemoveEnvironment(record.id.clone()));
-        rows.push((item, command));
+        rows.push((item, command, open.then(|| record.id.clone())));
     }
     rows
 }
@@ -171,7 +180,7 @@ impl EnvironmentsViewModel {
     #[must_use]
     pub fn present(snapshot: &AppSnapshot) -> Self {
         let envs = &snapshot.environments;
-        let items: Vec<EnvironmentItem> = rows(snapshot).into_iter().map(|(i, _)| i).collect();
+        let items: Vec<EnvironmentItem> = rows(snapshot).into_iter().map(|(i, ..)| i).collect();
         let status = if let Some(error) = &envs.error {
             error.clone()
         } else if !envs.available {
@@ -192,7 +201,16 @@ impl EnvironmentsViewModel {
     /// The command for a click on row `index` of what `snapshot` shows.
     #[must_use]
     pub fn action_at(snapshot: &AppSnapshot, index: usize) -> Option<AppCommand> {
-        rows(snapshot).into_iter().nth(index).and_then(|(_, c)| c)
+        rows(snapshot)
+            .into_iter()
+            .nth(index)
+            .and_then(|(_, c, _)| c)
+    }
+
+    /// The environment to open for "Open terminal" on row `index`.
+    #[must_use]
+    pub fn open_at(snapshot: &AppSnapshot, index: usize) -> Option<EnvId> {
+        rows(snapshot).into_iter().nth(index).and_then(|(.., o)| o)
     }
 
     pub(crate) fn apply(&self, window: &AppWindow) {
@@ -206,6 +224,7 @@ impl EnvironmentsViewModel {
                 busy: e.busy,
                 failed: e.failed,
                 action: SharedString::from(e.action.map_or("", EnvironmentAction::label)),
+                open: e.open,
             })
             .collect();
         window.set_environments(ModelRc::new(VecModel::from(rows)));
@@ -299,6 +318,17 @@ mod tests {
             Some(AppCommand::RemoveEnvironment(id("debian")))
         );
         assert_eq!(EnvironmentsViewModel::action_at(&s, 3), None);
+        // Nothing opens without a launcher.
+        assert!(vm.items.iter().all(|i| !i.open));
+        assert_eq!(EnvironmentsViewModel::open_at(&s, 2), None);
+
+        s.environments.can_open = true;
+        let vm = EnvironmentsViewModel::present(&s);
+        assert!(!vm.items[0].open, "a job is not an environment yet");
+        assert!(!vm.items[1].open, "alpine is being replaced");
+        assert!(vm.items[2].open);
+        assert_eq!(EnvironmentsViewModel::open_at(&s, 1), None);
+        assert_eq!(EnvironmentsViewModel::open_at(&s, 2), Some(id("debian")));
     }
 
     #[test]

@@ -43,6 +43,8 @@ pub struct AppSnapshot {
 pub struct Environments {
     /// This device can install (an installer is attached).
     pub available: bool,
+    /// Installed environments can be opened as terminals here (proot).
+    pub can_open: bool,
     /// The saved registry has been read.
     pub loaded: bool,
     /// In id order.

@@ -207,6 +207,36 @@ impl ProotEnvironment {
     }
 }
 
+/// Opens installed environments through one proot build.
+#[derive(Debug, Clone)]
+pub struct ProotLauncher {
+    proot: ProotConfig,
+}
+
+impl ProotLauncher {
+    #[must_use]
+    pub fn new(proot: ProotConfig) -> Self {
+        Self { proot }
+    }
+}
+
+impl pd_ports::GuestLauncher for ProotLauncher {
+    fn open(
+        &self,
+        record: &pd_install::EnvRecord,
+    ) -> Result<Arc<dyn ExecutionEnvironment>, String> {
+        let guest = ProotGuest {
+            id: record.id.to_string(),
+            name: format!("{} {}", record.name, record.version),
+            rootfs: PathBuf::from(&record.path),
+            binds: ProotGuest::standard_binds(),
+        };
+        ProotEnvironment::new(self.proot.clone(), guest)
+            .map(|e| Arc::new(e) as Arc<dyn ExecutionEnvironment>)
+            .map_err(|e| e.to_string())
+    }
+}
+
 fn host_string(p: &Path) -> String {
     p.to_string_lossy().into_owned()
 }

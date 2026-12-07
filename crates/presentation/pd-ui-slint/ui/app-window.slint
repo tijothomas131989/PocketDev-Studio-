@@ -65,6 +65,7 @@ export component AppWindow inherits Window {
     in property <string> environments-status: "This device does not install environments.";
     in property <[EnvironmentRow]> environments;
     callback environment-action(int);
+    callback environment-open(int);
     in property <string> report-status;
     in property <bool> report-busy;
     callback copy-report();
@@ -249,6 +250,7 @@ export component AppWindow inherits Window {
                     environments-status: root.environments-status;
                     environments: root.environments;
                     environment-action(i) => { root.environment-action(i); }
+                    environment-open(i) => { root.environment-open(i); }
                     report-status: root.report-status;
                     report-busy: root.report-busy;
                     run-self-check => { root.run-self-check(); }

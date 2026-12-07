@@ -10,7 +10,7 @@
 use std::sync::{Arc, PoisonError};
 
 use pd_install::{EnvId, EnvRecord, EnvRegistry, InstallRequest, Phase, Step};
-use pd_ports::{InstallError, Installer, StorageError, boxed};
+use pd_ports::{ExecutionEnvironment, GuestLauncher, InstallError, Installer, StorageError, boxed};
 
 use super::{AppController, Shared};
 use crate::snapshot::{Environments, InstallJob};
@@ -94,6 +94,48 @@ impl AppController {
             |s| !s.environments.available,
             |s| s.environments.available = true,
         );
+    }
+
+    /// Lets the app run installed environments on this device (proot).
+    pub fn attach_guests(&self, launcher: Arc<dyn GuestLauncher>) {
+        *self
+            .shared
+            .guests
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(launcher);
+        self.change(
+            |s| !s.environments.can_open,
+            |s| s.environments.can_open = true,
+        );
+    }
+
+    /// The installed environment `id`, as a place to run programs.
+    ///
+    /// # Errors
+    /// Not installed, nothing here can run it, or why it cannot run.
+    pub fn open_guest(&self, id: &EnvId) -> Result<Arc<dyn ExecutionEnvironment>, String> {
+        let launcher = self
+            .shared
+            .guests
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+            .ok_or_else(|| "this device cannot run installed environments".to_owned())?;
+        let record = self
+            .shared
+            .lock()
+            .environments
+            .installed
+            .iter()
+            .find(|e| &e.id == id)
+            .cloned()
+            .ok_or_else(|| format!("{id} is not installed"))?;
+        let opened = launcher.open(&record);
+        match &opened {
+            Ok(_) => tracing::info!(target: "pd::install", "{id} opened"),
+            Err(e) => tracing::warn!(target: "pd::install", "{id} cannot be opened: {e}"),
+        }
+        opened
     }
 
     fn installer(&self) -> Option<Arc<dyn Installer>> {

@@ -25,7 +25,7 @@ pub use clock::Clock;
 pub use environment::{Capabilities, CommandOutput, CommandSpec, ExecError, ExecutionEnvironment};
 pub use executor::{BoxTask, Executor, boxed};
 pub use id_generator::{IdGenerator, IdGeneratorExt};
-pub use install::{InstallError, Installed, Installer, ProgressSink};
+pub use install::{GuestLauncher, InstallError, Installed, Installer, ProgressSink};
 pub use logs::{LogLevel, LogReader, LogRecord};
 pub use probe::{HealthProbe, ProbeCost, ProbeReport};
 pub use pty::{PtyError, PtyLauncher, PtyOutput, PtySession, SpawnRequest};

@@ -13,7 +13,7 @@ mod raster;
 mod tests;
 pub(crate) mod workspace;
 
-pub use workspace::{DEMO, attach, frame_summary};
+pub use workspace::{DEMO, attach, frame_summary, open_in};
 
 use std::rc::Rc;
 use std::time::Duration;

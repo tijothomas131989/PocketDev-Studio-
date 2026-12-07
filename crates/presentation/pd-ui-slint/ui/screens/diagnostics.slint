@@ -40,6 +40,8 @@ export struct EnvironmentRow {
     failed: bool,
     // "Cancel", "Remove" or empty (no button).
     action: string,
+    // Shows "Open terminal" (installed, and this device can run it).
+    open: bool,
 }
 
 export component DiagnosticsScreen inherits Page {
@@ -57,6 +59,7 @@ export component DiagnosticsScreen inherits Page {
     in property <string> environments-status;
     in property <[EnvironmentRow]> environments;
     callback environment-action(int);
+    callback environment-open(int);
     in property <string> report-status;
     in property <bool> report-busy;
     callback run-self-check();
@@ -284,6 +287,11 @@ export component DiagnosticsScreen inherits Page {
                     width: 16px;
                     height: 16px;
                     y: (parent.height - self.height) / 2;
+                }
+                if env.open: PrimaryButton {
+                    text: "Open terminal";
+                    horizontal-stretch: 0;
+                    clicked => { root.environment-open(index); }
                 }
                 if env.action != "": PrimaryButton {
                     text: env.action;

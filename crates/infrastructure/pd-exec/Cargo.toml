@@ -11,6 +11,7 @@ authors.workspace = true
 pd-ports.workspace = true
 pd-session.workspace = true
 pd-pty.workspace = true
+pd-install.workspace = true
 tracing.workspace = true
 thiserror.workspace = true
 
