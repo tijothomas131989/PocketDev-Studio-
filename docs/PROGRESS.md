@@ -1806,7 +1806,8 @@ the host before pushing, and printed the expected output.
 **Still open:**
 - A finished set-up is not remembered across restarts. After a restart the row offers
   **Set up** again (5.6 s when nothing changed), and the Runtime Manager scans the
-  device again. Stage 8's Environment Manager is the place to record it.
+  device again. Stage 8's Environment Manager is the place to record it. *(Done in
+  Stage 8.)*
 - The Runtime Manager scans one environment at a time: the device's, or the last guest
   set up.
 
@@ -1891,3 +1892,102 @@ Apple, Windows, macOS and web.
 - Only what this run logged: the ring is in memory, and records do not survive a
   restart.
 - Times are shown in UTC; the app has no time-zone setting yet.
+
+## Stage 8: Environment Manager
+
+The plan says only "Extends the 3.5 registry". Read here as: the app remembers which
+installed environment is the **default** (where new terminals open and where the
+Runtime Manager looks) and whether its developer tools were set up. This closes the
+first open item of Stage 6.
+
+| Step | What | State |
+|---|---|---|
+| 8.1 | Registry format 2: the default environment, and when tools were set up | Done (2026-12-07) |
+| 8.2 | Controller: set, restore and fall back from the default | Done (2026-12-07) |
+| 8.3 | UI: **Make default** / **Unset default**, **Update**, "+" follows the default | Done (2026-12-07) |
+
+### 8.1 Registry format 2 (2026-12-07)
+
+- `EnvRegistry` gained `default_id()` and `set_default()`. Only an installed environment
+  can be made the default. Removing it clears the default.
+- `EnvRecord.tools_at` records when the developer tools were last set up.
+- **Stored form:** a `default<TAB>id` line after the header, and a tenth field on each
+  record (empty when never set up).
+- **Older registries:** format 1 (9 fields, no default line) is still read. The visual
+  check read the real Stage 6 registry and rewrote it as format 2.
+- A default line that names nothing installed is dropped and counted as damaged.
+- 2 tests.
+
+### 8.2 Controller (2026-12-07)
+
+- **`AppCommand::SetDefaultEnvironment(Option<EnvId>)`:**
+  - saves the choice and moves the Runtime Manager to the new default;
+  - scans it at once;
+  - tells the UI, through `on_default_environment`, where new terminals should open.
+  - It is refused until the registry has been read, and refused for anything not
+    installed.
+- **The device's own environment** (`attach_environment`) is the fallback.
+- **At start-up:** the saved default is put back in use once the registry is read and a
+  launcher can open it. Until then, the device's own stays. If the default cannot be
+  opened, the card says so, and new terminals open on the device.
+- **A finished set-up** records `tools_at`. The first one makes its environment the
+  default, as Stage 6 did for the session. Removing the default falls back to the device.
+- 2 tests:
+  - a set-up makes the default, and both survive a restart with the same store;
+  - the default can be changed and unset, something not installed is refused, and
+    removing the default falls back to the device.
+
+### 8.3 UI (2026-12-07)
+
+- **Installed rows** gained **Make default** / **Unset default**. The default's detail
+  begins "Default: new terminals open here".
+- **Row layout:** rows now use a `FlexboxLayout`, so with three buttons they wrap under
+  the text on narrow screens.
+- **The Developer tools row** remembers a set-up: "Set up 2026-12-07 14:56 UTC: …", with
+  **Update**, which runs the same, idempotent, steps again.
+- **The terminal:**
+  - "+" opens in the default.
+  - Every session keeps the environment it was opened in, so changing the default never
+    moves an open tab.
+  - The tab opened at start-up comes up about 6 ms before the saved default is read. If
+    the user has not typed in it, it is replaced by one in the default.
+- 2 presenter tests: default buttons and their commands, including no change before the
+  registry is read; and the remembered set-up with **Update**.
+- **Real desktop app (Xvfb, release build, the Stage 6 data with Ubuntu installed,
+  `POCKETDEV_PROOT=/usr/bin/proot`):**
+  - `stage8-format1-registry-read.png`: the Stage 6 registry (format 1) read, with
+    **Make default** offered.
+  - `stage8-made-default-scanning.png`: **Make default** → "Default: new terminals open
+    here". The Toolchains card scanned Ubuntu at once (4 of 12 found, as in Stage 6).
+  - `stage8-new-tab-in-ubuntu.png`: "+" opened a tab in Ubuntu (`gcc 13.3.0`).
+  - **Set up** took 14 s and was recorded.
+  - `stage8-after-restart-remembered.png`: after a restart, Ubuntu was still the
+    default, the scan was in Ubuntu, and the tools row read "Set up 2026-12-07
+    14:56 UTC" with **Update**.
+  - `stage8-first-tab-in-default.png`: after a restart, the first tab is in Ubuntu
+    (`PRETTY_NAME="Ubuntu 24.04.5 LTS"`).
+  - `stage8-unset-old-tab-stays-in-ubuntu.png` and `stage8-unset-new-tab-on-device.png`:
+    after **Unset default**, the existing tab still runs in Ubuntu (no project checkout
+    there), and a new tab runs on the device (the checkout is there). The Toolchains
+    card went back to the device (12 of 12).
+  - `stage8-compact.png`: at 400 px wide the buttons wrap under the text.
+
+**Full CI run 47850145203 (commit 99d43b1): 14 of 15 jobs green. The macOS gate never
+ran.**
+- The macOS test gate was cancelled four times. Each time GitHub reported "The job was
+  not acquired by Runner of type hosted even after multiple attempts" (macOS arm64
+  capacity), so its tests never ran.
+- The macOS and iOS builds (`core (aarch64-apple-darwin)`, `core (aarch64-apple-ios)`,
+  `apple`) are green. So are the Linux and Windows gates, which run the same tests.
+- The first attempt's Android job timed out waiting for the start-up self-check. The
+  app's log was empty: not even its first line was written. The full logcat artifact
+  could not be fetched from here (its storage host is not allowed). The re-run passed
+  the smoke test and the emulator check, so it is recorded as a flake.
+
+**Local gate:** `cargo xtask ci` passes. The Android-only code (`proot_check.rs`) passes
+clippy with its `cfg` pointed at Linux.
+
+**Still open:**
+- The macOS test gate for this commit: re-run it when runners are available.
+- The Runtime Manager still scans one environment at a time: now the default.
+- An environment the catalogue does not know has no Developer tools row (unchanged).
