@@ -36,6 +36,15 @@ launch() {
   adb logcat -d > "$OUT/android-run-$run-full.log" || true
   echo "── run $run: PocketDev log"
   cat "$OUT/android-run-$run.log"
+  if [ "$ok" -ne 0 ]; then
+    # The cause of a crash is logged under other tags (the artifact holds
+    # the full log, but it is not always reachable): show it here.
+    echo "── run $run: crash buffer"
+    adb logcat -d -b crash | tail -n 120 || true
+    echo "── run $run: fatal lines"
+    grep -E "FATAL|JNI DETECTED|AndroidRuntime|F DEBUG|F libc|Abort message|panicked|ForegroundService|Exception" \
+      "$OUT/android-run-$run-full.log" | tail -n 80 || true
+  fi
   return $ok
 }
 
