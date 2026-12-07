@@ -1263,6 +1263,8 @@ and stop a command together with every process it started.
   - This is the first end-to-end test of command runs from the browser, a gap noted in
     2.4.
 
+**Full CI for 3.1–3.2:** run 47722048461 on 9f89ea3: all 14 jobs passed.
+
 ### 3.3 Stopping a command with everything it started (2026-12-07)
 
 - **Before:** a timeout or cancel killed only the command. With `sh -c make`, `sh` stopped
