@@ -5,6 +5,7 @@ members = [
     "crates/domain/pd-theme-model",
     "crates/domain/pd-terminal",
     "crates/domain/pd-session",
+    "crates/domain/pd-toolchain",
     "crates/application/pd-ports",
     "crates/application/pd-app",
     "crates/application/pd-gateway-protocol",
@@ -37,6 +38,7 @@ default-members = [
     "crates/domain/pd-theme-model",
     "crates/domain/pd-terminal",
     "crates/domain/pd-session",
+    "crates/domain/pd-toolchain",
     "crates/application/pd-ports",
     "crates/application/pd-app",
     "crates/application/pd-gateway-protocol",
@@ -74,6 +76,7 @@ pd-core = { path = "crates/domain/pd-core" }
 pd-theme-model = { path = "crates/domain/pd-theme-model" }
 pd-terminal = { path = "crates/domain/pd-terminal" }
 pd-session = { path = "crates/domain/pd-session" }
+pd-toolchain = { path = "crates/domain/pd-toolchain" }
 pd-exec = { path = "crates/infrastructure/pd-exec" }
 pd-gateway = { path = "crates/infrastructure/pd-gateway" }
 pd-ports = { path = "crates/application/pd-ports" }

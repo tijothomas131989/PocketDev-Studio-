@@ -112,11 +112,14 @@ pub fn launch(
         &window,
         theme::tokens(initial.appearance),
         Box::new(move |sessions| c.dispatch(AppCommand::SessionsChanged(sessions))),
+        controller.clock(),
     );
     ScreenUpdate::present(&initial).apply(&window);
 
     let c = controller.clone();
     window.on_run_self_check(move || c.dispatch(AppCommand::RunSelfCheck));
+    let c = controller.clone();
+    window.on_scan_toolchains(move || c.dispatch(AppCommand::ScanToolchains));
     let c = controller.clone();
     window.on_select_family(move |index| {
         let family = usize::try_from(index)

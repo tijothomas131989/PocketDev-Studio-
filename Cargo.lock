@@ -3858,6 +3858,7 @@ dependencies = [
  "pd-ports",
  "pd-session",
  "pd-theme-model",
+ "pd-toolchain",
  "serde_json",
  "tracing",
 ]
@@ -4104,6 +4105,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "pd-toolchain"
+version = "0.1.0"
+dependencies = [
+ "serde",
+]
+
+[[package]]
 name = "pd-ui-slint"
 version = "0.1.0"
 dependencies = [
@@ -4115,6 +4123,7 @@ dependencies = [
  "pd-session",
  "pd-terminal",
  "pd-theme-model",
+ "pd-toolchain",
  "png",
  "slint",
  "slint-build",

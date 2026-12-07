@@ -46,7 +46,8 @@ pub fn run(data_dir: PathBuf) -> Result<(), Box<dyn std::error::Error>> {
     let home = data_dir.join("home");
     let store = Arc::new(pd_storage::open_app_store(data_dir, vault));
 
-    let (window, _controller) = pd_ui_slint::launch(|ui| {
+    #[cfg_attr(not(target_os = "android"), allow(unused_variables))]
+    let (window, controller) = pd_ui_slint::launch(|ui| {
         AppController::new(AppPorts {
             executor: executor.clone(),
             clock,
@@ -78,12 +79,13 @@ pub fn run(data_dir: PathBuf) -> Result<(), Box<dyn std::error::Error>> {
         if let Err(e) = std::fs::create_dir_all(&home) {
             tracing::warn!(target: "pd::terminal", "home folder: {e}");
         }
-        pd_ui_slint::attach_terminal(Arc::new(pd_exec::LocalEnvironment::new(
-            pd_pty::NativePty {
+        let env: Arc<dyn pd_ports::ExecutionEnvironment> =
+            Arc::new(pd_exec::LocalEnvironment::new(pd_pty::NativePty {
                 shell: Some("/system/bin/sh".into()),
                 home: Some(home.to_string_lossy().into_owned()),
-            },
-        )));
+            }));
+        controller.attach_environment(env.clone());
+        pd_ui_slint::attach_terminal(env);
     }
     window.run()?;
     executor.shutdown(Duration::from_secs(2));

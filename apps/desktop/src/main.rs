@@ -53,7 +53,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let exporter = Arc::new(FolderExporter::downloads_or(dir.join("reports")));
     let store = Arc::new(pd_storage::open_app_store(dir, vault));
 
-    let (window, _controller) = pd_ui_slint::launch(|ui| {
+    let (window, controller) = pd_ui_slint::launch(|ui| {
         AppController::new(AppPorts {
             executor: executor.clone(),
             clock,
@@ -76,10 +76,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             ],
         })
     })?;
-    // The workspace terminal runs the user's shell ($SHELL, or %COMSPEC%).
-    pd_ui_slint::attach_terminal(Arc::new(pd_exec::LocalEnvironment::new(
-        pd_pty::NativePty::default(),
-    )));
+    // The workspace terminal runs the user's shell ($SHELL, or %COMSPEC%);
+    // the Runtime Manager scans the same environment.
+    let env: Arc<dyn pd_ports::ExecutionEnvironment> =
+        Arc::new(pd_exec::LocalEnvironment::new(pd_pty::NativePty::default()));
+    controller.attach_environment(env.clone());
+    pd_ui_slint::attach_terminal(env);
     window.run()?;
 
     // Constitution law 7: cancel and join background work before exiting.

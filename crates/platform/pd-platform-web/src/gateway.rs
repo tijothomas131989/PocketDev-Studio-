@@ -381,7 +381,8 @@ mod web {
             EnvironmentRef {
                 key: format!("gateway:{}", self.config.host()),
                 kind: EnvironmentKind::RemoteGateway,
-                name: "remote".into(),
+                // Where it is: "localhost:7681, remote (gateway)".
+                name: self.config.host().to_owned(),
             }
         }
 

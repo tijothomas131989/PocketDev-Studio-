@@ -10,6 +10,7 @@ use slint::SharedString;
 use crate::navigation::RouteViewModel;
 use crate::self_check::SelfCheckViewModel;
 use crate::theme::{self, AppearanceViewModel};
+use crate::toolchains::ToolchainsViewModel;
 use crate::ui::AppWindow;
 
 /// Everything derived from one snapshot, computed on the publishing thread so
@@ -17,6 +18,7 @@ use crate::ui::AppWindow;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ScreenUpdate {
     self_check: SelfCheckViewModel,
+    toolchains: ToolchainsViewModel,
     appearance: AppearanceViewModel,
     route: RouteViewModel,
 }
@@ -25,6 +27,7 @@ impl ScreenUpdate {
     pub(crate) fn present(snapshot: &AppSnapshot) -> Self {
         Self {
             self_check: SelfCheckViewModel::present(snapshot),
+            toolchains: ToolchainsViewModel::present(snapshot),
             appearance: AppearanceViewModel::present(snapshot),
             route: RouteViewModel::present(snapshot),
         }
@@ -33,6 +36,7 @@ impl ScreenUpdate {
     /// UI thread only.
     pub(crate) fn apply(&self, window: &AppWindow) {
         self.self_check.apply(window);
+        self.toolchains.apply(window);
         self.appearance.apply(window);
         self.route.apply(window);
         theme::animate_to(

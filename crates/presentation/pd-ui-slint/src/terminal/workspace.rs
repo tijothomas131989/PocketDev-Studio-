@@ -23,8 +23,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use pd_app::SessionSummary;
-use pd_core::Timestamp;
-use pd_ports::{ExecutionEnvironment, PtyError, PtyLauncher, PtyOutput, PtySession, SpawnRequest};
+use pd_ports::{
+    Clock, ExecutionEnvironment, PtyError, PtyLauncher, PtyOutput, PtySession, SpawnRequest,
+};
 use pd_session::{SessionId, SessionState, Sessions};
 use pd_terminal::input::{
     Key, Modifiers, MouseAction, MouseButton, encode_focus, encode_key, encode_mouse, encode_paste,
@@ -71,22 +72,6 @@ impl PtyLauncher for Launch<'_> {
 
     fn shell_name(&self) -> String {
         self.0.describe().name
-    }
-}
-
-/// Wall-clock time for session records (zero on the web, where
-/// `SystemTime` is not available; it is only shown, never compared).
-fn now() -> Timestamp {
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        let ms = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX));
-        Timestamp::from_unix_millis(ms)
-    }
-    #[cfg(target_arch = "wasm32")]
-    {
-        Timestamp::from_unix_millis(0)
     }
 }
 
@@ -149,6 +134,8 @@ struct State {
     extra_keys: bool,
     /// Tells the application which sessions are open (for Diagnostics).
     report: Box<dyn Fn(Vec<SessionSummary>)>,
+    /// The application's clock (session records).
+    clock: Arc<dyn Clock>,
     /// What was last reported, and logged.
     reported: Vec<SessionSummary>,
     logged: Vec<(SessionId, SessionState)>,
@@ -355,7 +342,11 @@ impl State {
         }
         self.next_id += 1;
         let id = SessionId::from_u128(self.next_id);
-        if self.sessions.open(id, env.describe(), now()).is_err() {
+        if self
+            .sessions
+            .open(id, env.describe(), self.clock.now())
+            .is_err()
+        {
             return;
         }
         let (cols, lines) = self.grid;
@@ -745,6 +736,7 @@ pub(crate) fn install(
     window: &AppWindow,
     tokens: &ThemeTokens,
     report: Box<dyn Fn(Vec<SessionSummary>)>,
+    clock: Arc<dyn Clock>,
 ) {
     let scale = window.window().scale_factor();
     let renderer = match TerminalRenderer::new(
@@ -780,6 +772,7 @@ pub(crate) fn install(
         latched: Modifiers::default(),
         extra_keys: false,
         report,
+        clock,
         reported: Vec::new(),
         logged: Vec::new(),
     }));

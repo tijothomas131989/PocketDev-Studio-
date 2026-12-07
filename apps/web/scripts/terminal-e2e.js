@@ -45,6 +45,20 @@ function check(ok, what) {
   await page.waitForTimeout(1200);
   await page.screenshot({ path: `${outDir}/stage1.4-web-terminal.png` });
 
+  // Health: the first visit scans the toolchains, each probe a command run
+  // through the gateway (Stage 3.2).
+  await page.mouse.click(86, 248);
+  for (let i = 0; i < 60 && !logs.some((l) => l.includes('toolchains in')); i++) {
+    await page.waitForTimeout(500);
+  }
+  await page.mouse.move(600, 400);
+  await page.mouse.wheel(0, 450);
+  await page.waitForTimeout(800);
+  await page.screenshot({ path: `${outDir}/stage3.2-web-toolchains.png` });
+  const scan = logs.find((l) => l.includes('toolchains in'));
+  const found = scan && /: (\d+) of (\d+) found/.exec(scan);
+  check(found && Number(found[1]) >= 1, `the browser scanned toolchains through the gateway (${scan})`);
+
   const connects = logs.filter((l) => l.includes('pd::gateway connecting')).length;
   check(connects === 2, `two sessions were opened (${connects})`);
   check(logs.some((l) => l.includes('pd::gateway connected: bash')), 'the gateway welcomed the client');

@@ -20,7 +20,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     let logs = pd_observability::init(ObservabilityConfig::default(), Arc::clone(&clock))?;
     let executor = Arc::new(WasmExecutor::new());
 
-    let (window, _controller) = pd_ui_slint::launch(|ui| {
+    let (window, controller) = pd_ui_slint::launch(|ui| {
         AppController::new(AppPorts {
             executor,
             clock,
@@ -47,7 +47,10 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     // gateway named in the page's `#token=…&gw=…` fragment. Without one the
     // workspace keeps its demo transcript.
     if let Some(gateway) = pd_platform_web::gateway::take_from_location() {
-        pd_ui_slint::attach_terminal(Arc::new(pd_platform_web::RemoteGateway::new(gateway)));
+        let env: Arc<dyn pd_ports::ExecutionEnvironment> =
+            Arc::new(pd_platform_web::RemoteGateway::new(gateway));
+        controller.attach_environment(env.clone());
+        pd_ui_slint::attach_terminal(env);
     }
     window.run()?;
     Ok(())

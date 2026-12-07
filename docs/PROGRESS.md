@@ -1160,3 +1160,93 @@ the iOS simulator.
 **Stage 2 is complete** (full CI runs 47709201475, 47713068905, 47714993944, 47715946415).
 Still open on devices: the Android phone checks and the iPhone (see Stage 1).
 
+
+## Stage 3: Runtime Manager
+
+The scope: find out which toolchains an environment has and their versions, show them,
+and stop a command together with every process it started.
+
+| Step | What | State |
+|---|---|---|
+| 3.1 | `pd-toolchain`: the catalogue and version parsing | Done |
+| 3.2 | The scan through `ExecutionEnvironment::run`, and the Diagnostics card | Done (2026-12-07) |
+| 3.3 | Stopping a command's whole process group (Unix), or its Job Object (Windows) | Next |
+
+### 3.1 The toolchain catalogue (2026-12-07)
+
+- **New domain crate `pd-toolchain`** (pure, no I/O):
+  - `CATALOGUE` lists 12 toolchains in display order: Git, Python, Node.js, Rust, Go,
+    Java, pip, npm, Cargo, C compiler, Make and CMake.
+  - Each toolchain lists the programs to try, in order. For example:
+    - `python3`, then `python`, then `py`;
+    - `npm`, then `npm.cmd` (Windows does not find `.cmd` files without a shell);
+    - `cc`, then `gcc`, then `clang`;
+    - `go version`;
+    - `java -version`, which answers on standard error.
+  - `Version::parse` finds the first `major.minor[.patch]` in output as different as:
+    - `v20.11.1`
+    - `go version go1.22.1 linux/amd64`
+    - `openjdk version "21.0.2" 2024-01-16`
+    - `java version "1.8.0_392"`
+    - `gcc (Ubuntu 13.2.0-4ubuntu3) 13.2.0`
+
+    A date or year never counts as a version.
+  - `Toolchain::interpret` turns a probe's exit code and output into one of three results:
+    - **Found**: with the program and version, and the first output line, cleaned and
+      cut to 120 characters.
+    - **Failed**: with the reason. The Windows Store's stand-in `python`, which exits with
+      9009, is reported as failed rather than found.
+    - **Missing**: no program on the list exists.
+- 5 tests.
+
+### 3.2 The scan and the Diagnostics card (2026-12-07)
+
+- **`pd-app::toolchains::scan`** runs the probes as commands in the attached environment:
+  - each with a 10 s timeout and at most 4 KiB of output per stream;
+  - 4 toolchains at a time, so a gateway with limited connections still has room for
+    the terminal;
+  - results keep catalogue order.
+- **How results are classified:**
+  - A program that cannot be started means "try the next name".
+  - A timeout or a non-zero exit is reported as failed, with the reason.
+  - When the environment itself fails (gateway unreachable, unsupported), the whole scan
+    fails and says why. Twelve false "missing" results would hide the real problem.
+- **Controller:**
+  - `attach_environment` gives the Runtime Manager the same environment the terminal uses:
+    - desktop: the local shell;
+    - Android: `/system/bin/sh`;
+    - web: the gateway named in the page's fragment;
+    - iOS: none, so the card says that no environment here can run programs.
+  - The first visit to Diagnostics starts a scan; **Scan again** (`AppCommand::ScanToolchains`)
+    repeats it.
+  - Each scan logs `pd::runtime toolchains in <environment>: n of m found in t ms`. A
+    failed scan logs a warning.
+- **Diagnostics:** a Toolchains card with:
+  - one row per toolchain: ✓ with its version and the program that answered, – "Not found",
+    or ! with the reason in the warning colour;
+  - a busy indicator while scanning.
+- **The web gateway's environment** is now named after its host. Logs and the card read
+  "127.0.0.1:7681, remote (gateway)", not "remote, remote (gateway)".
+- **Fix (from 2.5):** on the web, every session showed "opened 1970-01-01".
+  - Cause: the workspace kept its own clock, which returned zero on wasm.
+  - Fix: the workspace now uses the application's clock (`AppController::clock`), which
+    works on every platform.
+- **Tests:**
+  - scan: found, missing, failed, Windows fall-through and an environment that fails
+    under the scan (fake environment);
+  - controller: the first visit to Diagnostics scans, and an environment without commands
+    is never scanned;
+  - presenter: a finished scan, scanning, and a failed scan.
+- **Real desktop app (Xvfb):**
+  - This container: "12 of 12 found in bash, this device", in 1.4 s
+    (`docs/evidence/stage3.2-toolchains-found.png`).
+  - With `PATH` cut down to `git`, `python3`, `node` and a `make` that fails with exit 2:
+    - the card shows 3 found, 8 "Not found", and "make exited with code 2: make: broken
+      install" in the warning colour (`docs/evidence/stage3.2-toolchains-missing-failed.png`);
+    - **Scan again** logged a second scan.
+- **Web, end to end** (`apps/web/scripts/terminal-e2e.sh`, now 7 checks, all passing):
+  - Opening Health in headless Chromium scanned through `pd-gateway`: "12 of 12 found in
+    127.0.0.1:7681, remote (gateway)", in about 1 s (`docs/evidence/stage3.2-web-toolchains.png`,
+    which also shows the session's real open time after the clock fix).
+  - This is the first end-to-end test of command runs from the browser, a gap noted in
+    2.4.

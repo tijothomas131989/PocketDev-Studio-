@@ -21,6 +21,7 @@ pub mod self_check;
 pub mod sessions;
 pub mod settings;
 mod snapshot;
+pub mod toolchains;
 
 pub use controller::{AppCommand, AppController, AppPorts};
 pub use incidents::Incident;
@@ -32,3 +33,4 @@ pub use snapshot::{
     AppSnapshot, CheckResult, ReportAction, ReportState, SelfCheckReport, SelfCheckState,
     SettingsStatus,
 };
+pub use toolchains::{ToolchainScan, ToolchainState, ToolchainStatus};

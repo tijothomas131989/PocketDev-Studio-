@@ -4,11 +4,12 @@
 use std::fmt;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
 
 use pd_core::Route;
 use pd_ports::{
-    Clipboard, Clock, Executor, ExportFile, HealthProbe, KeyValueStore, LogReader, Outcome,
-    ReportExporter, SnapshotSink, boxed, with_cancellation,
+    Clipboard, Clock, ExecutionEnvironment, Executor, ExportFile, HealthProbe, KeyValueStore,
+    LogReader, Outcome, ReportExporter, SnapshotSink, boxed, with_cancellation,
 };
 use pd_theme_model::{ThemeFamily, ThemeMode};
 
@@ -18,6 +19,7 @@ use crate::self_check::{self, SelfCheckDepth};
 use crate::sessions::SessionSummary;
 use crate::settings::{SETTINGS_KEY, SETTINGS_NAMESPACE, Settings};
 use crate::snapshot::{AppSnapshot, ReportAction, ReportState, SelfCheckState, SettingsStatus};
+use crate::toolchains::{self, ToolchainScan, ToolchainState};
 
 /// Everything the UI can ask the application to do.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -42,6 +44,8 @@ pub enum AppCommand {
     ExportReport,
     /// The terminal sessions now open (from the workspace), in tab order.
     SessionsChanged(Vec<SessionSummary>),
+    /// Find the toolchains in the attached environment (again).
+    ScanToolchains,
 }
 
 /// The ports the controller depends on, supplied by the composition root.
@@ -88,6 +92,8 @@ struct Shared {
     /// The user changed a setting before saved settings were read: their
     /// choice wins over the saved one. Set and read under the state lock.
     touched: AtomicBool,
+    /// Where programs run; the Runtime Manager scans it.
+    environment: Mutex<Option<Arc<dyn ExecutionEnvironment>>>,
 }
 
 /// Single entry point for the UI. Cheap to clone (shared state).
@@ -212,6 +218,7 @@ impl AppController {
                 state: Mutex::new(AppSnapshot::initial()),
                 writes: Mutex::new(PendingWrites::default()),
                 touched: AtomicBool::new(false),
+                environment: Mutex::new(None),
             }),
         }
     }
@@ -220,6 +227,94 @@ impl AppController {
     #[must_use]
     pub fn snapshot(&self) -> AppSnapshot {
         self.shared.lock().clone()
+    }
+
+    /// The wall clock the application uses (for records made elsewhere in
+    /// the app, such as when a terminal session opened).
+    #[must_use]
+    pub fn clock(&self) -> Arc<dyn Clock> {
+        Arc::clone(&self.shared.ports.clock)
+    }
+
+    /// Gives the Runtime Manager the environment where programs run (the
+    /// one the terminal uses). Its toolchains are scanned when Diagnostics
+    /// is first opened, or on [`AppCommand::ScanToolchains`].
+    pub fn attach_environment(&self, environment: Arc<dyn ExecutionEnvironment>) {
+        let can_run = environment.capabilities().commands;
+        *self
+            .shared
+            .environment
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = can_run.then_some(environment);
+        let next = if can_run {
+            ToolchainState::NotScanned
+        } else {
+            ToolchainState::NoEnvironment
+        };
+        let check = next.clone();
+        self.change(|s| s.toolchains != check, |s| s.toolchains = next);
+    }
+
+    fn start_toolchain_scan(&self) {
+        let env = self
+            .shared
+            .environment
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        let Some(env) = env else {
+            return;
+        };
+        let d = env.describe();
+        let label = format!("{}, {}", d.name, d.kind);
+        {
+            let mut state = self.shared.lock();
+            if matches!(state.toolchains, ToolchainState::Scanning { .. }) {
+                return; // one at a time
+            }
+            state.toolchains = ToolchainState::Scanning {
+                environment: label.clone(),
+            };
+        }
+        self.shared.update(|_| {});
+        let shared = Arc::clone(&self.shared);
+        let shutdown = shared.ports.executor.shutdown_token();
+        self.shared.ports.executor.spawn(
+            "toolchain-scan",
+            boxed(async move {
+                let started = shared.ports.clock.now();
+                let outcome = with_cancellation(toolchains::scan(&*env, &shutdown), &shutdown).await;
+                let finished_at = shared.ports.clock.now();
+                let next = match outcome {
+                    Outcome::Completed(Ok(list)) => {
+                        let scan = ToolchainScan {
+                            environment: label,
+                            finished_at,
+                            elapsed: Duration::from_millis(finished_at.millis_since(started)),
+                            toolchains: list,
+                        };
+                        tracing::info!(
+                            target: "pd::runtime",
+                            "toolchains in {}: {} of {} found in {} ms",
+                            scan.environment,
+                            scan.found(),
+                            scan.toolchains.len(),
+                            scan.elapsed.as_millis()
+                        );
+                        ToolchainState::Done(scan)
+                    }
+                    Outcome::Completed(Err(reason)) => {
+                        tracing::warn!(target: "pd::runtime", "toolchain scan in {label} failed: {reason}");
+                        ToolchainState::Failed {
+                            environment: label,
+                            reason,
+                        }
+                    }
+                    Outcome::Cancelled => return,
+                };
+                shared.update(|s| s.toolchains = next);
+            }),
+        );
     }
 
     /// Handles a command. **Never blocks**: work is spawned on the executor
@@ -243,9 +338,16 @@ impl AppController {
             }
             AppCommand::Navigate(route) => {
                 self.change(|s| s.route != route, |s| s.route = route);
+                // Diagnostics shows the toolchains: find them on the first
+                // visit.
+                let unscanned = matches!(self.shared.lock().toolchains, ToolchainState::NotScanned);
+                if route == Route::Diagnostics && unscanned {
+                    self.start_toolchain_scan();
+                }
             }
             AppCommand::CopyReport => self.start_report(ReportAction::Copy),
             AppCommand::ExportReport => self.start_report(ReportAction::Export),
+            AppCommand::ScanToolchains => self.start_toolchain_scan(),
             AppCommand::SessionsChanged(sessions) => {
                 let next = sessions.clone();
                 self.change(|s| s.sessions != sessions, |s| s.sessions = next);
@@ -1151,5 +1253,110 @@ mod tests {
             SelfCheckState::Running { .. }
         ));
         assert_eq!(sink.0.lock().map_or(0, |v| v.len()), 1);
+    }
+
+    /// Has Git and nothing else.
+    struct GitOnly {
+        commands: bool,
+        runs: std::sync::atomic::AtomicUsize,
+    }
+    impl ExecutionEnvironment for GitOnly {
+        fn describe(&self) -> pd_session::EnvironmentRef {
+            pd_session::EnvironmentRef {
+                key: "local".into(),
+                kind: pd_session::EnvironmentKind::Local,
+                name: "sh".into(),
+            }
+        }
+        fn capabilities(&self) -> pd_ports::Capabilities {
+            pd_ports::Capabilities {
+                terminals: true,
+                commands: self.commands,
+            }
+        }
+        fn open_terminal(
+            &self,
+            _: pd_ports::SpawnRequest,
+            _: Arc<dyn pd_ports::PtyOutput>,
+        ) -> Result<Box<dyn pd_ports::PtySession>, pd_ports::PtyError> {
+            Err(pd_ports::PtyError::Unsupported("test".into()))
+        }
+        fn run(
+            &self,
+            spec: pd_ports::CommandSpec,
+            _: CancellationToken,
+        ) -> BoxFuture<'static, Result<pd_ports::CommandOutput, pd_ports::ExecError>> {
+            self.runs.fetch_add(1, Ordering::SeqCst);
+            let answer = if spec.program == "git" {
+                Ok(pd_ports::CommandOutput {
+                    code: Some(0),
+                    stdout: b"git version 2.43.0".to_vec(),
+                    stderr: Vec::new(),
+                    truncated: false,
+                    elapsed: Duration::ZERO,
+                })
+            } else {
+                Err(pd_ports::ExecError::Spawn("not found".into()))
+            };
+            Box::pin(std::future::ready(answer))
+        }
+    }
+
+    #[test]
+    fn toolchains_are_scanned_on_the_first_visit_to_diagnostics() {
+        let (controller, executor, _) = setup();
+        assert_eq!(
+            controller.snapshot().toolchains,
+            ToolchainState::NoEnvironment
+        );
+        let env = Arc::new(GitOnly {
+            commands: true,
+            runs: std::sync::atomic::AtomicUsize::new(0),
+        });
+        controller.attach_environment(env.clone());
+        assert_eq!(controller.snapshot().toolchains, ToolchainState::NotScanned);
+
+        controller.dispatch(AppCommand::Navigate(Route::Diagnostics));
+        assert_eq!(
+            controller.snapshot().toolchains,
+            ToolchainState::Scanning {
+                environment: "sh, this device".into()
+            }
+        );
+        // A second request while scanning is ignored.
+        controller.dispatch(AppCommand::ScanToolchains);
+        executor.run_all();
+        let ToolchainState::Done(scan) = controller.snapshot().toolchains else {
+            panic!("{:?}", controller.snapshot().toolchains)
+        };
+        assert_eq!(scan.found(), 1);
+        assert_eq!(scan.toolchains.len(), pd_toolchain::CATALOGUE.len());
+        let probes: usize = pd_toolchain::CATALOGUE.iter().map(|t| t.probes.len()).sum();
+        assert_eq!(env.runs.load(Ordering::SeqCst), probes, "one scan only");
+
+        // Visiting again does not rescan; asking does.
+        controller.dispatch(AppCommand::Navigate(Route::Home));
+        controller.dispatch(AppCommand::Navigate(Route::Diagnostics));
+        assert!(matches!(
+            controller.snapshot().toolchains,
+            ToolchainState::Done(_)
+        ));
+        controller.dispatch(AppCommand::ScanToolchains);
+        executor.run_all();
+        assert_eq!(env.runs.load(Ordering::SeqCst), 2 * probes);
+    }
+
+    #[test]
+    fn an_environment_without_commands_is_not_scanned() {
+        let (controller, _, _) = setup();
+        controller.attach_environment(Arc::new(GitOnly {
+            commands: false,
+            runs: std::sync::atomic::AtomicUsize::new(0),
+        }));
+        controller.dispatch(AppCommand::Navigate(Route::Diagnostics));
+        assert_eq!(
+            controller.snapshot().toolchains,
+            ToolchainState::NoEnvironment
+        );
     }
 }

@@ -6,6 +6,7 @@ use pd_theme_model::Appearance;
 
 use crate::incidents::Incident;
 use crate::sessions::SessionSummary;
+use crate::toolchains::ToolchainState;
 
 /// Everything the UI needs to render, at one point in time.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -29,6 +30,8 @@ pub struct AppSnapshot {
     pub report: ReportState,
     /// Open terminal sessions, in tab order (not saved).
     pub sessions: Vec<SessionSummary>,
+    /// The Runtime Manager's view of the environment's toolchains.
+    pub toolchains: ToolchainState,
 }
 
 impl Default for AppSnapshot {
@@ -50,6 +53,7 @@ impl AppSnapshot {
             incidents: Vec::new(),
             report: ReportState::Idle,
             sessions: Vec::new(),
+            toolchains: ToolchainState::NoEnvironment,
         }
     }
 }
