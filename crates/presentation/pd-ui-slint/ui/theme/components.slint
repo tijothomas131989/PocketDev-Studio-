@@ -96,20 +96,25 @@ export component PocketDevTopBar inherits Rectangle {
     in property <bool> has-trailing;
     in property <PdIconName> trailing-icon: PdIconName.more;
     in property <string> trailing-label;
+    // The system status bar's height (Android, iPhone notch): the bar's
+    // colour runs under it, its content starts below it.
+    in property <length> inset-top;
     callback leading-clicked();
     callback trailing-clicked();
 
     property <length> side: max(PdMetrics.touch-target, 44px) + 8px;
-    background: PdBrush.top-bar;
     // Grows for a title that wraps to two lines at large text sizes.
-    height: max(56px, title-text.preferred-height + 16px);
+    property <length> bar: max(56px, title-text.preferred-height + 16px);
+    background: PdBrush.top-bar;
+    height: root.bar + root.inset-top;
     accessible-role: groupbox;
     accessible-label: "Top bar";
 
     title-text := Text {
         x: root.side;
+        y: root.inset-top;
         width: root.width - 2 * root.side;
-        height: root.height;
+        height: root.bar;
         text: root.title;
         font-size: PdType.title;
         font-weight: 700;
@@ -123,14 +128,14 @@ export component PocketDevTopBar inherits Rectangle {
     }
     if root.has-leading: IconButton {
         x: 6px;
-        y: (root.height - self.height) / 2;
+        y: root.inset-top + (root.bar - self.height) / 2;
         icon: root.leading-icon;
         label: root.leading-label;
         clicked => { root.leading-clicked(); }
     }
     if root.has-trailing: IconButton {
         x: root.width - self.width - 6px;
-        y: (root.height - self.height) / 2;
+        y: root.inset-top + (root.bar - self.height) / 2;
         icon: root.trailing-icon;
         label: root.trailing-label;
         clicked => { root.trailing-clicked(); }

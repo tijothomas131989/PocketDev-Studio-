@@ -157,6 +157,18 @@ export component AppWindow inherits Window {
     changed platform-rem => { PdType.platform-body = root.platform-rem; }
     changed route => { root.quick-actions-open = false; }
 
+    // Safe area: space the system's bars (Android's status and navigation
+    // bars, the iPhone's notch) draw over. Tests and the desktop can
+    // simulate it with `simulated-inset-top` / `-bottom`.
+    in property <length> simulated-inset-top;
+    in property <length> simulated-inset-bottom;
+    out property <Edges> insets: {
+        left: root.safe-area-insets.left,
+        top: max(root.safe-area-insets.top, root.simulated-inset-top),
+        right: root.safe-area-insets.right,
+        bottom: max(root.safe-area-insets.bottom, root.simulated-inset-bottom),
+    };
+
     title: "PocketDev Studio";
     icon: @image-url("../../../../assets/icon/web/icon-512.png");
     min-width: 320px;
@@ -184,7 +196,13 @@ export component AppWindow inherits Window {
     }
 
     VerticalLayout {
+        // Sideways (landscape) the system bars sit at the sides; without a
+        // bottom navigation, the content keeps clear of the bottom one.
+        padding-left: root.insets.left;
+        padding-right: root.insets.right;
+        padding-bottom: PdLayout.uses-bottom-bar ? 0 : root.insets.bottom;
         PocketDevTopBar {
+            inset-top: root.insets.top;
             title: root.page-title;
             has-leading: PdLayout.uses-drawer;
             leading-icon: PdIconName.menu;
@@ -297,6 +315,7 @@ export component AppWindow inherits Window {
             destinations: root.destinations;
             current: root.route;
             widest-label: root.widest-label;
+            inset-bottom: root.insets.bottom;
             navigate(i) => { root.navigate(i); }
         }
     }
@@ -305,6 +324,8 @@ export component AppWindow inherits Window {
         width: root.width;
         height: root.height;
         dark-mode: root.dark-mode;
+        inset-top: root.insets.top;
+        inset-bottom: root.insets.bottom;
         close => { root.quick-actions-open = false; }
         toggle-dark-mode => { root.set-dark-mode(!root.dark-mode); }
         run-self-check => { root.run-self-check(); }

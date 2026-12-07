@@ -53,6 +53,9 @@ component SheetAction inherits Rectangle {
 
 export component QuickActionsSheet inherits Rectangle {
     in property <bool> dark-mode;
+    // Kept clear of the system bars.
+    in property <length> inset-top;
+    in property <length> inset-bottom;
     callback close();
     callback toggle-dark-mode();
     callback run-self-check();
@@ -78,7 +81,7 @@ export component QuickActionsSheet inherits Rectangle {
         property <length> w: min(root.width, 520px);
         x: (root.width - self.w) / 2;
         width: self.w;
-        height: min(content.preferred-height, root.height - 24px);
+        height: min(content.preferred-height, root.height - 24px - root.inset-top);
         y: root.height - self.height;
         background: PocketDevTheme.surface-elevated;
         border-top-left-radius: PdMetrics.radius-card;
@@ -91,7 +94,7 @@ export component QuickActionsSheet inherits Rectangle {
         TouchArea { }
         content := VerticalLayout {
             padding: 12px;
-            padding-bottom: 20px;
+            padding-bottom: 20px + root.inset-bottom;
             spacing: 4px;
             Rectangle {
                 height: 4px;

@@ -137,6 +137,8 @@ export component PocketDevBottomNavigation inherits Rectangle {
     in property <[NavDestination]> destinations;
     in property <int> current;
     in property <string> widest-label;
+    // The system navigation bar's height: the bar's colour runs under it.
+    in property <length> inset-bottom;
     callback navigate(int);
 
     property <length> slot: root.width / max(1, root.destinations.length);
@@ -159,7 +161,7 @@ export component PocketDevBottomNavigation inherits Rectangle {
     }
     HorizontalLayout {
         padding-top: 4px;
-        padding-bottom: 4px;
+        padding-bottom: 4px + root.inset-bottom;
         for d in root.destinations: NavItem {
             horizontal-stretch: 1;
             min-width: 0;

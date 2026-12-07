@@ -84,6 +84,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         Arc::new(pd_exec::LocalEnvironment::new(pd_pty::NativePty::default()));
     controller.attach_environment(env.clone());
     pd_ui_slint::attach_terminal(env);
+    simulate_insets(&window);
     // Stage 3.5: environments are downloaded, checked and unpacked here.
     controller.attach_installer(Arc::new(pd_installer::LocalInstaller::new(environments)));
     install_from_manifest(&controller);
@@ -94,6 +95,27 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     executor.shutdown(Duration::from_secs(2));
     tracing::info!(target: "pd::app", "exited cleanly");
     Ok(())
+}
+
+/// Developer hook: `POCKETDEV_SIMULATE_INSETS="top,bottom"` (logical
+/// pixels) draws the window as a phone with system bars over it would, to
+/// check the safe area without a device.
+fn simulate_insets(window: &pd_ui_slint::ui::AppWindow) {
+    let Some(spec) = std::env::var_os("POCKETDEV_SIMULATE_INSETS") else {
+        return;
+    };
+    let parts: Vec<f32> = spec
+        .to_string_lossy()
+        .split(',')
+        .filter_map(|p| p.trim().parse().ok())
+        .collect();
+    if let [top, bottom] = parts[..] {
+        tracing::warn!(target: "pd::ui", "POCKETDEV_SIMULATE_INSETS: top {top}, bottom {bottom}");
+        window.set_simulated_inset_top(top);
+        window.set_simulated_inset_bottom(bottom);
+    } else {
+        tracing::warn!(target: "pd::ui", "POCKETDEV_SIMULATE_INSETS: expected \"top,bottom\"");
+    }
 }
 
 /// Developer hook until the environment catalogue exists (Stage 4):
