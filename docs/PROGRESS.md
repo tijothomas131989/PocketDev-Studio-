@@ -1495,7 +1495,7 @@ programs from app storage (ADR 0009). Stage 5 installs Ubuntu itself.
 |---|---|---|
 | 4.1 | `ProotEnvironment`: the command line, commands and terminals, tested against real proot | Done (2026-12-07) |
 | 4.2 | Opening a terminal in an installed environment, in the app | Done (2026-12-07) |
-| 4.3 | Android: proot and talloc built from pinned sources in CI, run end to end on the emulator | Planned |
+| 4.3 | Android: proot and talloc built from pinned sources in CI, run end to end on the emulator | Done (2026-12-07) |
 
 ### 4.1 The PRoot environment (2026-12-07)
 
@@ -1615,3 +1615,45 @@ programs from app storage (ADR 0009). Stage 5 installs Ubuntu itself.
   - The gate no longer installs proot. It builds the same pinned sources the app ships,
     for the runner (`build-proot.sh host`), and runs the tests with that build.
 
+### 4.3 Android: proot from pinned sources, end to end on the emulator (2026-12-07)
+
+- **The build** (`platforms/android/build-proot.sh`):
+  - Termux's proot, tag `v5.1.107.104` (commit pinned and checked). talloc 2.5.0 (SHA-256
+    checked), linked statically together with its libreplace objects.
+  - NDK clang, API 26, for `arm64-v8a` and `x86_64`. Output: `libproot.so` and
+    `libproot-loader.so` in `jniLibs`, so Android installs them into `nativeLibraryDir`,
+    the one place an app may execute from (ADR 0009). The loader is unbundled: proot
+    finds it through `PROOT_LOADER` and never writes a copy into app storage.
+  - One source change: `#include <string.h>` in Termux's ashmem extension, which the
+    NDK's clang refuses without it. It is recorded in `THIRD_PARTY_SOURCES.md`, the
+    source offer for both licences.
+  - `host` mode builds the same sources for Linux. The CI gate's proot tests now use that
+    build instead of the runner's package (see the 4.1 notes).
+- **CI:** a `proot-android` job builds both ABIs and uploads them. The `android` job puts
+  them in the APK and, on the emulator, runs `platforms/android/proot-check.sh`.
+- **The app** (`apps/mobile`): `android_proot()` attaches `ProotLauncher` with the shipped
+  build, so **Open terminal** works on Android. The manifest now asks for `INTERNET`,
+  which the installer needs.
+- **The emulator check** (`apps/mobile/src/proot_check.rs`, CI builds only): the app
+  installs Ubuntu 24.04.5 base (amd64) from cdimage.ubuntu.com with its own installer,
+  then opens it through its own launcher. Result: **9/9 passed** (run 47803163204):
+  - install: 3416 entries, 82 MB unpacked, in 7.0 s;
+  - Ubuntu's `/etc/os-release`; `id -u` is 0; the guest does not see `ANDROID_DATA`;
+  - `stat` returns the guest's file (the `statx` leak of proot 5.1 is gone);
+  - hard links work (`--link2symlink`); `dpkg` lists more than 50 packages; `apt` runs;
+  - a 1 s timeout stops `sleep 30` in 1.04 s;
+  - start-up: median 54 ms per command.
+  - The S1.1 spike's proot checks (E3, E4) now pass with this build too: median 124 ms.
+- **Problems on the way:**
+  - The ashmem extension's missing include. Forcing `<string.h>` into every file broke
+    the loader (its own `basename`) and the assembly files, so only that file is patched.
+  - talloc needs libreplace's `rep_memset_explicit` on Bionic.
+  - The gate's host proot was built inside `target/`, which the Rust cache step restores
+    over. It is built in the runner's temp folder now.
+  - The `serde_json` update in 4.2 had moved `bindgen` to `syn` 2 in `Cargo.lock`, while
+    its `prettyplease` 0.3 uses `syn` 3. That broke the Skia bindings build (Android,
+    Apple). The lock entry is restored.
+  - Windows: an import used only by a Unix test.
+  - The app had no `INTERNET` permission: the first emulator check failed at the DNS
+    lookup.
+- **Full CI (run 47803163204, a66e072):** every job passed except Apple, which GitHub cancelled (no macOS runner was free); its re-run is pending. Apple passed on 6f14ece, and only the Android manifest changed since.
