@@ -54,6 +54,12 @@ impl Terminal {
         self.parser.advance(&mut Performer(&mut self.screen), bytes);
     }
 
+    /// Clears the screen and its history, as `clear` does: the program is
+    /// not told, and its next output starts at the top.
+    pub fn clear_all(&mut self) {
+        self.feed(b"\x1b[3J\x1b[2J\x1b[H");
+    }
+
     #[must_use]
     pub fn screen(&self) -> &Screen {
         &self.screen
@@ -345,6 +351,7 @@ impl vte::Perform for Performer<'_> {
             ('q', [b' ']) => {
                 let style = raw(params, 0);
                 s.cursor_shape = match style {
+                    0 => s.default_cursor_shape,
                     3 | 4 => CursorShape::Underline,
                     5 | 6 => CursorShape::Bar,
                     _ => CursorShape::Block,

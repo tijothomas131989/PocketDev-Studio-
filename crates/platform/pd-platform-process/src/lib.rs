@@ -104,6 +104,62 @@ impl ProcessTree {
     }
 }
 
+/// A signal for [`signal_group`] and [`signal_process`] (U4: the
+/// Terminal's Pause, Resume and Stop, and the Inspector's kill button).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Signal {
+    /// `SIGSTOP`.
+    Stop,
+    /// `SIGCONT`.
+    Continue,
+    /// `SIGINT`.
+    Interrupt,
+    /// `SIGTERM`.
+    Terminate,
+    /// `SIGKILL`.
+    Kill,
+}
+
+/// Sends `signal` to process group `pgid` (a terminal session's shell
+/// leads its own). A group that has already ended is not an error.
+///
+/// # Errors
+/// On platforms without process groups (Windows, the web), and when the
+/// operating system refuses.
+pub fn signal_group(pgid: u32, signal: Signal) -> io::Result<()> {
+    #[cfg(unix)]
+    {
+        unix::signal(-unix::pid(pgid)?, signal)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (pgid, signal);
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "no signals here",
+        ))
+    }
+}
+
+/// Sends `signal` to one process.
+///
+/// # Errors
+/// As [`signal_group`].
+pub fn signal_process(pid: u32, signal: Signal) -> io::Result<()> {
+    #[cfg(unix)]
+    {
+        unix::signal(unix::pid(pid)?, signal)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (pid, signal);
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "no signals here",
+        ))
+    }
+}
+
 #[cfg(all(test, unix))]
 mod tests;
 #[cfg(all(test, windows))]

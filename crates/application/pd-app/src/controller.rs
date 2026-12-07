@@ -125,6 +125,8 @@ struct PendingWrites {
     incidents: Option<Vec<Incident>>,
     /// The environment registry, encoded.
     registry: Option<Vec<u8>>,
+    /// The Terminal's records (U5), newest value per key.
+    terminal: Vec<(&'static str, Vec<u8>)>,
     /// A writer task is running (or queued).
     writing: bool,
     /// Saved data has been read. Nothing is written before that, so a write
@@ -134,7 +136,10 @@ struct PendingWrites {
 
 impl PendingWrites {
     const fn has_pending(&self) -> bool {
-        self.settings.is_some() || self.incidents.is_some() || self.registry.is_some()
+        self.settings.is_some()
+            || self.incidents.is_some()
+            || self.registry.is_some()
+            || !self.terminal.is_empty()
     }
 }
 
@@ -159,6 +164,8 @@ struct Shared {
     installer: Mutex<Option<Arc<dyn Installer>>>,
     /// Opens installed environments (proot), where the device can.
     guests: Mutex<Option<Arc<dyn pd_ports::GuestLauncher>>>,
+    /// Downloads scripts (U5), where the device can.
+    fetcher: Mutex<Option<Arc<dyn pd_ports::TextFetch>>>,
     /// Cancels each installation in progress.
     installs: Mutex<HashMap<EnvId, CancellationToken>>,
     /// Cancels each developer-tool set-up in progress.
@@ -270,13 +277,18 @@ impl Shared {
             "save",
             boxed(async move {
                 loop {
-                    let (settings, incidents, registry) = {
+                    let (settings, incidents, registry, terminal) = {
                         let mut w = shared.writes();
                         if !w.has_pending() {
                             w.writing = false;
                             return;
                         }
-                        (w.settings.take(), w.incidents.take(), w.registry.take())
+                        (
+                            w.settings.take(),
+                            w.incidents.take(),
+                            w.registry.take(),
+                            std::mem::take(&mut w.terminal),
+                        )
                     };
                     let store = &shared.ports.store;
                     let mut failure = None;
@@ -298,6 +310,14 @@ impl Shared {
                         && let Err(e) = store.put(REGISTRY_NAMESPACE, REGISTRY_KEY, r).await
                     {
                         failure = Some(e.to_string());
+                    }
+                    for (key, value) in terminal {
+                        if let Err(e) = store
+                            .put(crate::terminal::TERMINAL_NAMESPACE, key, value)
+                            .await
+                        {
+                            failure = Some(e.to_string());
+                        }
                     }
                     if let Some(e) = failure {
                         shared.mark_not_saved(e);
@@ -334,6 +354,7 @@ impl AppController {
                 default_listener: Mutex::new(None),
                 installer: Mutex::new(None),
                 guests: Mutex::new(None),
+                fetcher: Mutex::new(None),
                 setups: Mutex::new(HashMap::new()),
                 installs: Mutex::new(HashMap::new()),
                 device: Mutex::new(device::Device::default()),
@@ -353,6 +374,112 @@ impl AppController {
     #[must_use]
     pub fn clock(&self) -> Arc<dyn Clock> {
         Arc::clone(&self.shared.ports.clock)
+    }
+
+    /// Lets the Terminal import scripts from GitHub (U5).
+    pub fn attach_fetcher(&self, fetcher: Arc<dyn pd_ports::TextFetch>) {
+        *self
+            .shared
+            .fetcher
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(fetcher);
+    }
+
+    /// Whether scripts can be fetched here.
+    #[must_use]
+    pub fn can_fetch(&self) -> bool {
+        self.shared
+            .fetcher
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .is_some()
+    }
+
+    /// Fetches a script from a GitHub address on a worker thread; `done`
+    /// gets its address's file name and bytes, or a reason.
+    pub fn fetch_script(
+        &self,
+        address: &str,
+        done: impl FnOnce(Result<(String, Vec<u8>), String>) + Send + 'static,
+    ) {
+        let url = match crate::terminal::github_raw_url(address) {
+            Ok(u) => u,
+            Err(e) => return done(Err(e)),
+        };
+        let fetcher = self
+            .shared
+            .fetcher
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
+        let Some(fetcher) = fetcher else {
+            return done(Err("Downloading is not available on this device".into()));
+        };
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let spawned = std::thread::Builder::new()
+                .name("pd-fetch-script".into())
+                .spawn(move || {
+                    tracing::info!(target: "pd::terminal", "fetching a script from {url}");
+                    let result = fetcher
+                        .fetch_text(&url, crate::terminal::MAX_SCRIPT_BYTES)
+                        .map(|bytes| (crate::terminal::script_name(&url), bytes));
+                    done(result);
+                });
+            if let Err(e) = spawned {
+                tracing::warn!(target: "pd::terminal", "cannot start the download: {e}");
+            }
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _ = (fetcher, url);
+            done(Err("Downloading is not available on this device".into()));
+        }
+    }
+
+    /// Reads one of the Terminal's records (U5) on a worker; `done` gets
+    /// it, or `None` when it was never saved or cannot be read.
+    pub fn load_terminal(
+        &self,
+        key: &'static str,
+        done: impl FnOnce(Option<Vec<u8>>) + Send + 'static,
+    ) {
+        let shared = Arc::clone(&self.shared);
+        self.shared.ports.executor.spawn(
+            "load-terminal",
+            boxed(async move {
+                let value = match shared
+                    .ports
+                    .store
+                    .get(crate::terminal::TERMINAL_NAMESPACE, key)
+                    .await
+                {
+                    Ok(v) => v,
+                    Err(e) => {
+                        tracing::warn!(target: "pd::settings", "terminal {key} cannot be read: {e}");
+                        None
+                    }
+                };
+                done(value);
+            }),
+        );
+    }
+
+    /// Saves one of the Terminal's records (U5). Only the newest value of
+    /// each record is written; nothing is written before saved settings
+    /// were read.
+    pub fn save_terminal(&self, key: &'static str, value: Vec<u8>) {
+        let start = {
+            let mut w = self.shared.writes();
+            w.terminal.retain(|(k, _)| *k != key);
+            w.terminal.push((key, value));
+            let start = w.restored && !w.writing;
+            w.writing |= start;
+            start
+        };
+        if start {
+            self.shared.spawn_writer();
+        }
     }
 
     /// Gives the app the device's own environment, where programs run

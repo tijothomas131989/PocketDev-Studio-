@@ -188,6 +188,27 @@ impl Fetch for HttpFetch {
     }
 }
 
+impl pd_ports::TextFetch for HttpFetch {
+    fn fetch_text(&self, url: &str, max_bytes: usize) -> Result<Vec<u8>, String> {
+        if !url.starts_with("https://") {
+            return Err("only https:// addresses can be fetched".into());
+        }
+        let body = self.open(url, 0).map_err(|e| e.to_string())?;
+        let mut out = Vec::new();
+        let limit = u64::try_from(max_bytes)
+            .unwrap_or(u64::MAX)
+            .saturating_add(1);
+        body.reader
+            .take(limit)
+            .read_to_end(&mut out)
+            .map_err(|e| e.to_string())?;
+        if out.len() > max_bytes {
+            return Err(format!("the file is larger than {} KB", max_bytes / 1024));
+        }
+        Ok(out)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::content_range;

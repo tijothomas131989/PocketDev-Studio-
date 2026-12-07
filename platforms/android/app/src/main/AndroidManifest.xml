@@ -45,6 +45,14 @@
             </intent-filter>
         </activity>
 
+        <!-- Import script: shows the system's document picker and copies the
+             chosen file for the app (PocketDevBridge.pickFile). -->
+        <activity
+            android:name=".PickerActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
         <!-- studio.pocketdev.PocketDevService: see PocketDevBridge.setWork. -->
         <service
             android:name=".PocketDevService"

@@ -12,6 +12,7 @@ use crate::guided::GuidedViewModel;
 use crate::navigation::RouteViewModel;
 use crate::permissions::PermissionsViewModel;
 use crate::self_check::SelfCheckViewModel;
+use crate::terminal::tiles::TilesViewModel;
 use crate::theme::{self, AppearanceViewModel};
 use crate::toolchains::ToolchainsViewModel;
 use crate::ui::AppWindow;
@@ -27,6 +28,7 @@ pub(crate) struct ScreenUpdate {
     route: RouteViewModel,
     permissions: PermissionsViewModel,
     guided: GuidedViewModel,
+    tiles: TilesViewModel,
 }
 
 impl ScreenUpdate {
@@ -39,6 +41,7 @@ impl ScreenUpdate {
             route: RouteViewModel::present(snapshot),
             permissions: PermissionsViewModel::present(snapshot),
             guided: GuidedViewModel::present(snapshot),
+            tiles: TilesViewModel::present(snapshot),
         }
     }
 
@@ -51,6 +54,7 @@ impl ScreenUpdate {
         self.route.apply(window);
         self.permissions.apply(window);
         self.guided.apply(window);
+        self.tiles.apply(window);
         theme::animate_to(
             self.appearance.appearance,
             self.appearance.reduced_motion,

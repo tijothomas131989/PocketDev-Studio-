@@ -1,0 +1,821 @@
+// The Terminal (U4): tabs, a toolbar, the terminal card with its command
+// line, and an inspector strip. Everything about it that Rust drives lives
+// in the `PdTerminal` global, so the window does not relay each property.
+// The sheets (U5) are in terminal-sheets.slint.
+
+import { PocketDevTheme, PdLayout, PdMetrics, PdMotion, PdType } from "../theme/tokens.slint";
+import { IconButton, PdIcon, PdIconName, PrimaryButton, TerminalSurface, TerminalTab, TextField } from "../theme/components.slint";
+
+// A tile of the New terminal sheet: an environment terminals can open in.
+export struct TerminalEnvTile {
+    name: string,
+    detail: string,
+    // 0 this device, 1 a Linux environment, 2 a remote machine.
+    kind: int,
+}
+
+// A name and a value (the Inspector's facts, environment variables).
+export struct TerminalFact {
+    name: string,
+    value: string,
+}
+
+// One process of the front terminal.
+export struct TerminalProcessRow {
+    pid: int,
+    name: string,
+    detail: string,
+    // The session's first process: killing it ends the terminal.
+    leader: bool,
+}
+
+// An imported script.
+export struct TerminalScriptRow {
+    name: string,
+    detail: string,
+}
+
+// A command from the history.
+export struct TerminalHistoryRow {
+    command: string,
+    detail: string,
+}
+
+export global PdTerminal {
+    // ── The front terminal ──
+    // 0 none, 1 running, 2 paused, 3 stopped, 4 failed, 5 starting, 6 stopping.
+    in property <int> run-state;
+    // "Running · 00:03:12"
+    in property <string> run-label;
+    // "sh · aarch64 · 80×24"
+    in property <string> info;
+    // Pause and Stop work here (a local or Linux terminal).
+    in property <bool> can-control;
+    // ── Inspector strip ──
+    in property <string> cpu: "–";
+    in property <string> memory: "–";
+    in property <string> pid: "–";
+    in property <string> uptime: "–";
+    in property <float> cpu-fraction;
+    in property <float> memory-fraction;
+    // ── Search ──
+    in-out property <bool> searching;
+    in-out property <string> search-text;
+    in property <string> search-summary;
+    // ── Feedback ──
+    in property <string> toast;
+    // ── Full screen: only the tabs, the terminal and its keys ──
+    in-out property <bool> expanded;
+    // ── Dialogs: 0 none, 1 close a running tab, 2 rename ──
+    in-out property <int> dialog;
+    in-out property <int> dialog-tab;
+    in-out property <string> rename-text;
+    // ── Sheets: 0 none, 1 New terminal, 2 Import, 3 Inspector, 4 Settings,
+    // 5 History ──
+    in-out property <int> sheet;
+    // ── Command line ──
+    in-out property <string> command-text;
+    // ── Colours (Terminal settings) ──
+    in property <bool> custom-colours;
+    in property <color> screen-background;
+    in property <color> screen-foreground;
+
+    callback pause-resume();
+    callback stop();
+    callback copy-all();
+    callback clear();
+    callback search(/* query */ string);
+    callback search-step(/* +1 next, -1 previous */ int);
+    callback search-closed();
+    callback command(/* text */ string);
+    callback renamed(/* tab */ int, /* name */ string);
+    callback key-feedback();
+    callback sheet-opened(/* sheet */ int);
+
+    // ── New terminal ──
+    in property <[TerminalEnvTile]> env-tiles;
+    in-out property <int> new-env;
+    in-out property <string> new-name;
+    in-out property <string> new-folder;
+    callback create(/* tile */ int, /* name */ string, /* folder */ string);
+
+    // ── Import script ──
+    in property <[TerminalScriptRow]> scripts;
+    in property <string> import-status;
+    in property <bool> import-busy;
+    // 0 device, 1 paste, 2 GitHub
+    in-out property <int> import-source;
+    in-out property <string> import-url;
+    in-out property <string> import-path;
+    in-out property <string> import-name;
+    in-out property <bool> import-executable: true;
+    in-out property <bool> import-run;
+    // The system's file picker is available (Android).
+    in property <bool> can-pick;
+    // Downloads are available.
+    in property <bool> can-fetch;
+    callback import-pick();
+    callback import-path-read(/* path */ string);
+    callback import-paste(/* name */ string);
+    callback import-fetch(/* address */ string);
+    callback script-run(/* index */ int);
+    callback script-delete(/* index */ int);
+
+    // ── Inspector ──
+    in property <[TerminalFact]> facts;
+    in property <[TerminalProcessRow]> processes;
+    in property <[TerminalFact]> env-vars;
+    in property <string> cwd;
+    callback kill-process(/* pid */ int);
+
+    // ── Settings ──
+    in property <int> font-px: 14;
+    // 0 follow theme, 1 Midnight, 2 Matrix, 3 Sunset
+    in property <int> colours;
+    // 0 block, 1 bar, 2 underline
+    in property <int> cursor;
+    in property <bool> haptics: true;
+    in property <bool> keep-awake;
+    in property <bool> follow-output: true;
+    // Index into 1 000, 5 000, 10 000, 50 000.
+    in property <int> scrollback: 2;
+    // Where new terminals open (an index into env-tiles).
+    in property <int> default-env;
+    callback setting(/* name */ string, /* value */ int);
+    callback default-env-selected(/* tile */ int);
+
+    // ── History ──
+    in property <[TerminalHistoryRow]> history;
+    in-out property <string> history-query;
+    in-out property <bool> history-all: true;
+    callback history-changed(/* query */ string, /* all */ bool);
+    callback history-copy(/* index */ int);
+    callback history-run(/* index */ int);
+    callback history-clear();
+}
+
+// A small coloured dot for a run state.
+export component StateDot inherits Rectangle {
+    in property <int> state;
+    width: 8px;
+    height: 8px;
+    border-radius: 4px;
+    background: root.state == 1 ? PocketDevTheme.status-success
+        : root.state == 2 || root.state == 5 || root.state == 6 ? PocketDevTheme.status-warning
+        : root.state == 4 ? PocketDevTheme.status-error : PocketDevTheme.text-muted;
+}
+
+global TermText {
+    public pure function kind-icon(kind: int) -> PdIconName {
+        return kind == 1 ? PdIconName.box : kind == 2 ? PdIconName.globe : PdIconName.terminal;
+    }
+    public pure function state-name(state: int) -> string {
+        return state == 1 ? "running" : state == 2 ? "paused" : state == 4 ? "failed"
+            : state == 0 ? "starting" : "stopped";
+    }
+}
+
+// One tab: environment icon, state dot, name and shell, and ×. A long press
+// renames it.
+component TabChip inherits Rectangle {
+    in property <TerminalTab> tab;
+    in property <color> ink: root.tab.active ? PocketDevTheme.text-on-accent : PocketDevTheme.text-primary;
+    callback selected();
+    callback closed();
+    callback rename();
+    property <bool> long-pressed;
+
+    min-width: 112px;
+    max-width: 200px;
+    height: max(PdMetrics.touch-target, 44px);
+    border-radius: 10px;
+    background: root.tab.active ? PocketDevTheme.control-track-on
+        : touch.pressed ? PocketDevTheme.chip-selected-background : PocketDevTheme.chip-background;
+    border-width: 1px;
+    border-color: root.tab.active ? PocketDevTheme.control-track-on : PocketDevTheme.divider;
+    animate background { duration: PdMotion.quick; }
+    accessible-role: AccessibleRole.tab;
+    accessible-label: root.tab.title + ", " + root.tab.shell + ", " + TermText.state-name(root.tab.state);
+    accessible-item-selected: root.tab.active;
+    accessible-action-default => { root.selected(); }
+
+    hold := Timer {
+        interval: 550ms;
+        running: touch.pressed;
+        triggered => {
+            self.running = false;
+            root.long-pressed = true;
+            root.rename();
+        }
+    }
+    touch := TouchArea {
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.down {
+                root.long-pressed = false;
+            }
+        }
+        clicked => {
+            if !root.long-pressed {
+                root.selected();
+            }
+        }
+    }
+    HorizontalLayout {
+        padding-left: 10px;
+        spacing: 6px;
+        PdIcon {
+            name: TermText.kind-icon(root.tab.kind);
+            tint: root.ink;
+            width: 18px;
+            height: 18px;
+            y: (parent.height - self.height) / 2;
+        }
+        StateDot {
+            state: root.tab.state;
+            y: (parent.height - self.height) / 2;
+        }
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 1;
+            Text {
+                text: root.tab.title;
+                font-size: PdType.caption;
+                font-weight: root.tab.active ? 700 : 500;
+                overflow: elide;
+                color: root.ink;
+            }
+            if root.tab.shell != "": Text {
+                text: root.tab.shell;
+                font-size: PdType.caption * 0.85;
+                overflow: elide;
+                color: root.ink;
+                opacity: 0.75;
+            }
+        }
+        Rectangle {
+            width: 32px;
+            accessible-role: button;
+            accessible-label: "Close " + root.tab.title;
+            accessible-action-default => { root.closed(); }
+            PdIcon {
+                name: PdIconName.close;
+                tint: root.ink;
+                width: 14px;
+                height: 14px;
+            }
+            TouchArea {
+                clicked => { root.closed(); }
+            }
+        }
+    }
+}
+
+// A toolbar button: an icon over a short label.
+component ToolButton inherits Rectangle {
+    in property <PdIconName> icon;
+    in property <string> text;
+    in property <bool> enabled: true;
+    in property <bool> highlighted;
+    callback clicked();
+
+    width: max(60px, label.preferred-width + 12px);
+    height: max(PdMetrics.touch-target, 56px);
+    border-radius: 10px;
+    background: root.highlighted ? PocketDevTheme.chip-selected-background
+        : touch.pressed ? PocketDevTheme.chip-selected-background
+        : touch.has-hover ? PocketDevTheme.chip-background : transparent;
+    opacity: root.enabled ? 1.0 : 0.4;
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-enabled: root.enabled;
+    accessible-action-default => { if root.enabled { root.clicked(); } }
+    touch := TouchArea {
+        enabled: root.enabled;
+        clicked => { root.clicked(); }
+    }
+    VerticalLayout {
+        alignment: center;
+        spacing: 2px;
+        HorizontalLayout {
+            alignment: center;
+            PdIcon {
+                name: root.icon;
+                width: 20px;
+                height: 20px;
+            }
+        }
+        label := Text {
+            text: root.text;
+            font-size: PdType.caption * 0.9;
+            horizontal-alignment: center;
+            color: PocketDevTheme.text-secondary;
+        }
+    }
+}
+
+// One figure of the inspector strip.
+component Stat inherits VerticalLayout {
+    in property <string> name;
+    in property <string> value;
+    in property <float> fraction: -1;
+    horizontal-stretch: 1;
+    spacing: 2px;
+    accessible-role: AccessibleRole.text;
+    accessible-label: root.name + " " + root.value;
+    Text {
+        text: root.name;
+        font-size: PdType.caption * 0.85;
+        font-weight: 600;
+        color: PocketDevTheme.text-muted;
+    }
+    Text {
+        text: root.value;
+        font-size: PdType.caption;
+        font-weight: 600;
+        overflow: elide;
+        color: PocketDevTheme.text-primary;
+    }
+    if root.fraction >= 0: Rectangle {
+        height: 3px;
+        border-radius: 1.5px;
+        background: PocketDevTheme.control-track;
+        Rectangle {
+            x: 0;
+            width: parent.width * clamp(root.fraction, 0, 1);
+            border-radius: 1.5px;
+            background: PocketDevTheme.accent-text;
+        }
+    }
+}
+
+// A small centred dialog over the terminal.
+component Dialog inherits Rectangle {
+    in property <string> title;
+    callback dismissed();
+    background: PocketDevTheme.glass-overlay;
+    TouchArea {
+        clicked => { root.dismissed(); }
+    }
+    panel := Rectangle {
+        property <length> w: min(root.width - 32px, 420px);
+        x: (root.width - self.w) / 2;
+        y: max(16px, (root.height - self.height) / 3);
+        width: self.w;
+        height: body.preferred-height;
+        background: PocketDevTheme.surface-elevated;
+        border-radius: PdMetrics.radius-card;
+        drop-shadow-color: PocketDevTheme.card-b-glow;
+        drop-shadow-blur: 24px;
+        accessible-role: groupbox;
+        accessible-label: root.title;
+        TouchArea { }
+        body := VerticalLayout {
+            padding: 20px;
+            spacing: 14px;
+            Text {
+                text: root.title;
+                font-size: PdType.section;
+                font-weight: 700;
+                wrap: word-wrap;
+                color: PocketDevTheme.text-heading;
+            }
+            @children
+        }
+    }
+}
+
+// A text button for dialogs and rows.
+export component TextAction inherits Rectangle {
+    in property <string> text;
+    in property <bool> danger;
+    in property <bool> enabled: true;
+    callback clicked();
+    min-width: max(64px, label.preferred-width + 24px);
+    min-height: max(PdMetrics.touch-target, 40px);
+    border-radius: PdMetrics.radius-control;
+    background: touch.pressed ? PocketDevTheme.chip-selected-background
+        : touch.has-hover ? PocketDevTheme.chip-background : transparent;
+    opacity: root.enabled ? 1.0 : 0.4;
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-enabled: root.enabled;
+    accessible-action-default => { if root.enabled { root.clicked(); } }
+    touch := TouchArea {
+        enabled: root.enabled;
+        clicked => { root.clicked(); }
+    }
+    label := Text {
+        text: root.text;
+        font-size: PdType.body;
+        font-weight: 600;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        color: root.danger ? PocketDevTheme.status-error : PocketDevTheme.accent-text;
+    }
+}
+
+export component TerminalScreen inherits Rectangle {
+    in property <[image]> rows;
+    in property <length> cell-height;
+    in property <string> text;
+    in property <bool> extra-keys;
+    in property <bool> ctrl-latched;
+    in property <bool> alt-latched;
+    in property <[TerminalTab]> tabs;
+    in property <bool> can-open-tab;
+    callback grid-resized(length, length);
+    callback key(string, bool, bool, bool, bool) -> bool;
+    callback pointer(int, int, length, length, int, bool);
+    callback scroll(float, length, length, int);
+    callback focus-changed(bool);
+    callback extra-key(string);
+    callback tab-selected(int);
+    callback tab-closed(int);
+    callback new-tab();
+
+    property <length> pad: PdTerminal.expanded ? 6px : PdLayout.page-padding;
+    property <bool> stopped: PdTerminal.run-state == 3 || PdTerminal.run-state == 4 || PdTerminal.run-state == 0;
+
+    function send-command() {
+        PdTerminal.command(PdTerminal.command-text);
+        PdTerminal.command-text = "";
+    }
+
+    VerticalLayout {
+        padding: root.pad;
+        padding-top: PdTerminal.expanded ? 4px : root.pad;
+        spacing: PdTerminal.expanded ? 4px : 8px;
+
+        // Search: find in the output, matches selected one at a time.
+        if PdTerminal.searching: HorizontalLayout {
+            spacing: 6px;
+            search-field := TextField {
+                horizontal-stretch: 1;
+                placeholder: "Find in output";
+                text <=> PdTerminal.search-text;
+                edited(t) => { PdTerminal.search(t); }
+                init => { self.focus-input(); }
+            }
+            Text {
+                text: PdTerminal.search-summary;
+                font-size: PdType.caption;
+                vertical-alignment: center;
+                color: PocketDevTheme.text-secondary;
+            }
+            IconButton {
+                icon: PdIconName.back;
+                label: "Previous match";
+                clicked => { PdTerminal.search-step(-1); }
+            }
+            IconButton {
+                icon: PdIconName.chevron;
+                label: "Next match";
+                clicked => { PdTerminal.search-step(1); }
+            }
+            IconButton {
+                icon: PdIconName.close;
+                label: "Close search";
+                clicked => {
+                    PdTerminal.searching = false;
+                    PdTerminal.search-closed();
+                }
+            }
+        }
+
+        // Tabs, + and the screen actions (Search, Expand).
+        HorizontalLayout {
+            spacing: 6px;
+            tabs-view := Flickable {
+                horizontal-stretch: 1;
+                height: tab-row.preferred-height;
+                content-width: max(self.width, tab-row.preferred-width);
+                interactive: true;
+                accessible-role: AccessibleRole.tab-list;
+                accessible-label: "Terminal sessions";
+                tab-row := HorizontalLayout {
+                    spacing: 6px;
+                    alignment: start;
+                    for tab[i] in root.tabs: TabChip {
+                        tab: tab;
+                        selected => { root.tab-selected(i); }
+                        closed => {
+                            if tab.live {
+                                PdTerminal.dialog-tab = i;
+                                PdTerminal.dialog = 1;
+                            } else {
+                                root.tab-closed(i);
+                            }
+                        }
+                        rename => {
+                            PdTerminal.dialog-tab = i;
+                            PdTerminal.rename-text = tab.title;
+                            PdTerminal.dialog = 2;
+                        }
+                    }
+                }
+            }
+            if root.can-open-tab: IconButton {
+                icon: PdIconName.plus;
+                label: "New terminal";
+                clicked => {
+                    PdTerminal.sheet = 1;
+                    PdTerminal.sheet-opened(1);
+                }
+            }
+            IconButton {
+                icon: PdIconName.search;
+                label: "Find in output";
+                clicked => {
+                    PdTerminal.searching = !PdTerminal.searching;
+                    if !PdTerminal.searching {
+                        PdTerminal.search-closed();
+                    }
+                }
+            }
+            IconButton {
+                icon: PdTerminal.expanded ? PdIconName.collapse : PdIconName.expand;
+                label: PdTerminal.expanded ? "Exit full screen" : "Full screen";
+                clicked => { PdTerminal.expanded = !PdTerminal.expanded; }
+            }
+        }
+
+        // Toolbar, in the mock-up's order; it scrolls on a narrow phone.
+        if !PdTerminal.expanded: Flickable {
+            height: tools.preferred-height;
+            content-width: max(self.width, tools.preferred-width);
+            accessible-role: groupbox;
+            accessible-label: "Terminal actions";
+            tools := HorizontalLayout {
+                spacing: 2px;
+                alignment: start;
+                ToolButton {
+                    icon: root.stopped ? PdIconName.play
+                        : PdTerminal.run-state == 2 ? PdIconName.play : PdIconName.pause;
+                    text: root.stopped ? "Start" : PdTerminal.run-state == 2 ? "Resume" : "Pause";
+                    enabled: root.stopped ? root.tabs.length > 0 || root.can-open-tab
+                        : PdTerminal.can-control && PdTerminal.run-state != 6;
+                    highlighted: PdTerminal.run-state == 2;
+                    clicked => { PdTerminal.pause-resume(); }
+                }
+                ToolButton {
+                    icon: PdIconName.stop;
+                    text: PdTerminal.run-state == 6 ? "Stopping" : "Stop";
+                    enabled: !root.stopped && PdTerminal.run-state != 6;
+                    clicked => { PdTerminal.stop(); }
+                }
+                ToolButton {
+                    icon: PdIconName.plus;
+                    text: "Add";
+                    enabled: root.can-open-tab;
+                    clicked => {
+                        PdTerminal.sheet = 1;
+                        PdTerminal.sheet-opened(1);
+                    }
+                }
+                ToolButton {
+                    icon: PdIconName.copy;
+                    text: "Copy all";
+                    clicked => { PdTerminal.copy-all(); }
+                }
+                ToolButton {
+                    icon: PdIconName.upload;
+                    text: "Import";
+                    clicked => {
+                        PdTerminal.sheet = 2;
+                        PdTerminal.sheet-opened(2);
+                    }
+                }
+                ToolButton {
+                    icon: PdIconName.inspect;
+                    text: "Inspect";
+                    clicked => {
+                        PdTerminal.sheet = 3;
+                        PdTerminal.sheet-opened(3);
+                    }
+                }
+                ToolButton {
+                    icon: PdIconName.gear;
+                    text: "Settings";
+                    clicked => {
+                        PdTerminal.sheet = 4;
+                        PdTerminal.sheet-opened(4);
+                    }
+                }
+                ToolButton {
+                    icon: PdIconName.history;
+                    text: "History";
+                    clicked => {
+                        PdTerminal.sheet = 5;
+                        PdTerminal.sheet-opened(5);
+                    }
+                }
+                ToolButton {
+                    icon: PdIconName.clear;
+                    text: "Clear";
+                    clicked => { PdTerminal.clear(); }
+                }
+            }
+        }
+
+        // The terminal card.
+        card := Rectangle {
+            vertical-stretch: 1;
+            min-height: 160px;
+            background: PdTerminal.custom-colours ? PdTerminal.screen-background : PocketDevTheme.terminal-background;
+            border-radius: PdMetrics.radius-control;
+            border-width: 1px;
+            border-color: PocketDevTheme.card-c-border;
+            clip: true;
+            accessible-role: groupbox;
+            accessible-label: "Terminal";
+            VerticalLayout {
+                // Header: state and uptime; shell, architecture and size.
+                if !PdTerminal.expanded: HorizontalLayout {
+                    padding-left: 12px;
+                    padding-right: 12px;
+                    padding-top: 8px;
+                    spacing: 8px;
+                    StateDot {
+                        state: PdTerminal.run-state;
+                        y: (parent.height - self.height) / 2;
+                    }
+                    Text {
+                        text: PdTerminal.run-label;
+                        font-size: PdType.caption;
+                        font-weight: 600;
+                        overflow: elide;
+                        color: PdTerminal.custom-colours ? PdTerminal.screen-foreground : PocketDevTheme.terminal-foreground;
+                    }
+                    Text {
+                        horizontal-stretch: 1;
+                        text: PdTerminal.info;
+                        font-size: PdType.caption;
+                        horizontal-alignment: right;
+                        overflow: elide;
+                        color: PdTerminal.custom-colours ? PdTerminal.screen-foreground : PocketDevTheme.terminal-foreground;
+                        opacity: 0.75;
+                    }
+                }
+                TerminalSurface {
+                    vertical-stretch: 1;
+                    caption: "";
+                    border-width: 0px;
+                    inner-padding: PdTerminal.expanded ? 6px : 10px;
+                    screen-background: PdTerminal.custom-colours ? PdTerminal.screen-background : PocketDevTheme.terminal-background;
+                    screen-foreground: PdTerminal.custom-colours ? PdTerminal.screen-foreground : PocketDevTheme.terminal-foreground;
+                    rows: root.rows;
+                    cell-height: root.cell-height;
+                    text: root.text;
+                    preferred-lines: 12;
+                    grid-resized(w, h) => { root.grid-resized(w, h); }
+                    key(text, ctrl, alt, shift, meta) => { root.key(text, ctrl, alt, shift, meta) }
+                    pointer(kind, button, x, y, mods, touch) => { root.pointer(kind, button, x, y, mods, touch); }
+                    scroll(rows, x, y, mods) => { root.scroll(rows, x, y, mods); }
+                    focus-changed(on) => { root.focus-changed(on); }
+                    show-extra-keys: root.extra-keys;
+                    ctrl-latched: root.ctrl-latched;
+                    alt-latched: root.alt-latched;
+                    extra-key(id) => { root.extra-key(id); }
+                    key-tapped => { PdTerminal.key-feedback(); }
+                }
+                // The command line: comfortable typing on a phone.
+                HorizontalLayout {
+                    padding-left: 10px;
+                    padding-right: 10px;
+                    padding-bottom: 10px;
+                    spacing: 6px;
+                    command := TextField {
+                        horizontal-stretch: 1;
+                        placeholder: root.stopped ? "Press Enter to start a shell" : "Type a command";
+                        text <=> PdTerminal.command-text;
+                        label: "Command line";
+                        accepted => { root.send-command(); }
+                    }
+                    IconButton {
+                        icon: PdIconName.enter;
+                        label: "Run command";
+                        clicked => { root.send-command(); }
+                    }
+                }
+            }
+        }
+
+        // Inspector strip: what the front terminal's programs use.
+        if !PdTerminal.expanded: Rectangle {
+            height: strip.preferred-height;
+            border-radius: PdMetrics.radius-control;
+            background: PocketDevTheme.chip-background;
+            accessible-role: groupbox;
+            accessible-label: "Resource use";
+            TouchArea {
+                clicked => {
+                    PdTerminal.sheet = 3;
+                    PdTerminal.sheet-opened(3);
+                }
+            }
+            strip := HorizontalLayout {
+                padding: 10px;
+                spacing: 12px;
+                Stat {
+                    name: "CPU";
+                    value: PdTerminal.cpu;
+                    fraction: PdTerminal.cpu-fraction;
+                }
+                Stat {
+                    name: "MEMORY";
+                    value: PdTerminal.memory;
+                    fraction: PdTerminal.memory-fraction;
+                }
+                Stat {
+                    name: "PID";
+                    value: PdTerminal.pid;
+                }
+                Stat {
+                    name: "UPTIME";
+                    value: PdTerminal.uptime;
+                }
+            }
+        }
+    }
+
+    // A toast for short confirmations ("Output copied · 120 lines").
+    if PdTerminal.toast != "": Rectangle {
+        x: (root.width - self.width) / 2;
+        y: root.height - self.height - 24px;
+        width: min(root.width - 32px, toast-text.preferred-width + 32px);
+        height: toast-text.preferred-height + 20px;
+        border-radius: self.height / 2;
+        background: PocketDevTheme.surface-elevated;
+        border-width: 1px;
+        border-color: PocketDevTheme.divider;
+        drop-shadow-color: PocketDevTheme.card-b-glow;
+        drop-shadow-blur: 12px;
+        accessible-role: AccessibleRole.text;
+        accessible-label: PdTerminal.toast;
+        toast-text := Text {
+            text: PdTerminal.toast;
+            font-size: PdType.caption;
+            font-weight: 600;
+            wrap: word-wrap;
+            horizontal-alignment: center;
+            color: PocketDevTheme.text-primary;
+        }
+    }
+
+    if PdTerminal.dialog == 1: Dialog {
+        title: "Close a running terminal?";
+        dismissed => { PdTerminal.dialog = 0; }
+        Text {
+            text: "Its programs are still running. Closing the tab stops them.";
+            font-size: PdType.body;
+            wrap: word-wrap;
+            color: PocketDevTheme.text-secondary;
+        }
+        HorizontalLayout {
+            alignment: end;
+            spacing: 8px;
+            TextAction {
+                text: "Cancel";
+                clicked => { PdTerminal.dialog = 0; }
+            }
+            TextAction {
+                text: "Close and stop";
+                danger: true;
+                clicked => {
+                    PdTerminal.dialog = 0;
+                    root.tab-closed(PdTerminal.dialog-tab);
+                }
+            }
+        }
+    }
+
+    if PdTerminal.dialog == 2: Dialog {
+        title: "Rename terminal";
+        dismissed => { PdTerminal.dialog = 0; }
+        rename-field := TextField {
+            placeholder: "Name";
+            text <=> PdTerminal.rename-text;
+            label: "Terminal name";
+            init => { self.focus-input(); }
+            accepted => {
+                PdTerminal.dialog = 0;
+                PdTerminal.renamed(PdTerminal.dialog-tab, PdTerminal.rename-text);
+            }
+        }
+        HorizontalLayout {
+            alignment: end;
+            spacing: 8px;
+            TextAction {
+                text: "Cancel";
+                clicked => { PdTerminal.dialog = 0; }
+            }
+            TextAction {
+                text: "Rename";
+                clicked => {
+                    PdTerminal.dialog = 0;
+                    PdTerminal.renamed(PdTerminal.dialog-tab, PdTerminal.rename-text);
+                }
+            }
+        }
+    }
+}

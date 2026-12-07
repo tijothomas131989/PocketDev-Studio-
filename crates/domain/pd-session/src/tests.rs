@@ -148,3 +148,14 @@ fn states_serialise_with_a_tag() {
     let back: SessionState = serde_json::from_str(&json).unwrap();
     assert_eq!(back, SessionState::Exited(Some(2)));
 }
+
+#[test]
+fn a_running_session_pauses_and_resumes_and_can_end_while_paused() {
+    use SessionState::{Exited, Paused, Running, Starting};
+    assert!(Running.can_transition_to(&Paused));
+    assert!(Paused.can_transition_to(&Running));
+    assert!(Paused.can_transition_to(&Exited(None)));
+    assert!(!Starting.can_transition_to(&Paused));
+    assert!(Paused.is_live());
+    assert_eq!(Paused.to_string(), "paused");
+}

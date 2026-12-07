@@ -25,7 +25,7 @@ pub use cancel::{CancellationToken, Cancelled, Outcome, with_cancellation};
 pub use clock::Clock;
 pub use device::{
     BackgroundWork, DevicePermissions, NothingToAsk, PermissionKind, PermissionState,
-    PermissionStatus, WorkNotice,
+    PermissionStatus, TerminalDevice, TextFetch, WorkNotice,
 };
 pub use environment::{Capabilities, CommandOutput, CommandSpec, ExecError, ExecutionEnvironment};
 pub use executor::{BoxTask, Executor, boxed};
@@ -33,7 +33,10 @@ pub use id_generator::{IdGenerator, IdGeneratorExt};
 pub use install::{GuestLauncher, InstallError, Installed, Installer, ProgressSink};
 pub use logs::{LogLevel, LogReader, LogRecord};
 pub use probe::{HealthProbe, ProbeCost, ProbeReport};
-pub use pty::{PtyError, PtyLauncher, PtyOutput, PtySession, SpawnRequest};
+pub use pty::{
+    ProcessEntry, ProcessSignal, ProcessStats, PtyError, PtyLauncher, PtyOutput, PtySession,
+    SpawnRequest,
+};
 pub use report::{Clipboard, ExportFile, ReportExporter};
 pub use sink::SnapshotSink;
 pub use storage::{BoxFuture, KeyValueStore, StorageError};

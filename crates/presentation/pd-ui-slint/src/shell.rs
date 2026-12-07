@@ -93,6 +93,7 @@ pub struct UiPorts {
 /// and the clipboard) and returns the controller wired to the platform's
 /// adapters; this keeps the composition root in charge of which adapters
 /// are used.
+#[allow(clippy::too_many_lines)] // the composition of every screen's callbacks
 pub fn launch(
     make_controller: impl FnOnce(UiPorts) -> AppController,
 ) -> Result<(AppWindow, AppController), slint::PlatformError> {
@@ -153,6 +154,41 @@ pub fn launch(
             .and_then(|i| crate::environments::EnvironmentsViewModel::default_at(&c.snapshot(), i));
         if let Some(command) = command {
             c.dispatch(command);
+        }
+    });
+    // U5: the Terminal's saved data, and its New terminal sheet.
+    crate::terminal::workspace::connect_app(controller.clone());
+    let c = controller.clone();
+    let terminal = window.global::<crate::ui::PdTerminal<'_>>();
+    terminal.on_create(move |tile, name, folder| {
+        use crate::terminal::tiles::{TileTarget, TilesViewModel};
+        let device = crate::terminal::workspace::device_environment();
+        let tiles = TilesViewModel::present(&c.snapshot());
+        let target = usize::try_from(tile)
+            .ok()
+            .and_then(|i| tiles.target(i, device.is_some()));
+        let env = match target {
+            Some(TileTarget::Device) => device,
+            Some(TileTarget::Guest(id)) => c.open_guest(&id).ok(),
+            None => None,
+        };
+        if let Some(env) = env {
+            crate::terminal::workspace::create(env, &name, &folder);
+        } else {
+            tracing::warn!(target: "pd::terminal", "that environment cannot open a terminal now");
+        }
+    });
+    let c = controller.clone();
+    terminal.on_default_env_selected(move |tile| {
+        use crate::terminal::tiles::{TileTarget, TilesViewModel};
+        let has_device = crate::terminal::workspace::device_environment().is_some();
+        let target = usize::try_from(tile)
+            .ok()
+            .and_then(|i| TilesViewModel::present(&c.snapshot()).target(i, has_device));
+        match target {
+            Some(TileTarget::Device) => c.dispatch(AppCommand::SetDefaultEnvironment(None)),
+            Some(TileTarget::Guest(id)) => c.dispatch(AppCommand::SetDefaultEnvironment(Some(id))),
+            None => {}
         }
     });
     // Stage 8: new terminal tabs open in the default environment.

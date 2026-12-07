@@ -1,7 +1,10 @@
 use std::io::{Read as _, Write};
 use std::sync::Arc;
 
-use pd_ports::{PtyError, PtyLauncher, PtyOutput, PtySession, SpawnRequest};
+use pd_platform_process::Signal;
+use pd_ports::{
+    ProcessSignal, ProcessStats, PtyError, PtyLauncher, PtyOutput, PtySession, SpawnRequest,
+};
 use portable_pty::{ChildKiller, CommandBuilder, MasterPty, PtySize, native_pty_system};
 
 /// Bytes read from the PTY at a time.
@@ -52,6 +55,19 @@ struct Session {
     master: Box<dyn MasterPty + Send>,
     writer: Box<dyn Write + Send>,
     killer: Box<dyn ChildKiller + Send + Sync>,
+    /// The program's process ID; it leads its own session and process
+    /// group (the PTY's controlling terminal), so the group ID is the same.
+    pid: Option<u32>,
+}
+
+fn os_signal(signal: ProcessSignal) -> Signal {
+    match signal {
+        ProcessSignal::Pause => Signal::Stop,
+        ProcessSignal::Resume => Signal::Continue,
+        ProcessSignal::Interrupt => Signal::Interrupt,
+        ProcessSignal::Terminate => Signal::Terminate,
+        ProcessSignal::Kill => Signal::Kill,
+    }
 }
 
 impl PtySession for Session {
@@ -71,6 +87,52 @@ impl PtySession for Session {
     fn kill(&mut self) {
         // Already gone is fine.
         let _ = self.killer.kill();
+    }
+
+    fn signal(&mut self, signal: ProcessSignal) -> Result<(), PtyError> {
+        let pid = self
+            .pid
+            .ok_or_else(|| PtyError::Unsupported("no process ID".into()))?;
+        let sig = os_signal(signal);
+        // Every process of the terminal, not only the shell's group: a
+        // shell with job control runs each job in a group of its own. The
+        // shell goes last, so a job is stopped before its parent notices.
+        let mut pids = crate::procfs::member_pids(pid);
+        if pids.is_empty() {
+            return pd_platform_process::signal_group(pid, sig)
+                .map_err(|e| PtyError::Closed(e.to_string()));
+        }
+        pids.retain(|p| *p != pid);
+        pids.push(pid);
+        if signal == ProcessSignal::Resume {
+            pids.reverse();
+        }
+        for p in pids {
+            // A process that ended meanwhile is fine.
+            let _ = pd_platform_process::signal_process(p, sig);
+        }
+        Ok(())
+    }
+
+    fn signal_process(&mut self, pid: u32, signal: ProcessSignal) -> Result<(), PtyError> {
+        let leader = self
+            .pid
+            .ok_or_else(|| PtyError::Unsupported("no process ID".into()))?;
+        if !crate::procfs::in_session(leader, pid) {
+            return Err(PtyError::Closed(format!(
+                "process {pid} is not in this terminal"
+            )));
+        }
+        pd_platform_process::signal_process(pid, os_signal(signal))
+            .map_err(|e| PtyError::Closed(e.to_string()))
+    }
+
+    fn pid(&self) -> Option<u32> {
+        self.pid
+    }
+
+    fn stats(&self) -> Option<ProcessStats> {
+        crate::procfs::stats(self.pid?)
     }
 }
 
@@ -116,6 +178,7 @@ impl PtyLauncher for NativePty {
         let mut reader = pair.master.try_clone_reader().map_err(|e| spawn_err(&e))?;
         let writer = pair.master.take_writer().map_err(|e| spawn_err(&e))?;
         let killer = child.clone_killer();
+        let pid = child.process_id();
         tracing::info!(target: "pd::pty", "started {program}");
 
         std::thread::Builder::new()
@@ -144,6 +207,7 @@ impl PtyLauncher for NativePty {
             master: pair.master,
             writer,
             killer,
+            pid,
         }))
     }
 

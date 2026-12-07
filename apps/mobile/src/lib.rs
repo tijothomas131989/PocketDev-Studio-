@@ -50,6 +50,9 @@ pub fn run(data_dir: PathBuf) -> Result<(), Box<dyn std::error::Error>> {
     let environments = data_dir.join("environments");
     #[cfg(target_os = "android")]
     let proot_tmp = data_dir.join("proot-tmp");
+    // U5: where the system's file picker leaves a chosen script.
+    #[cfg(target_os = "android")]
+    let picked = data_dir.join("picked");
     #[cfg(all(target_os = "android", feature = "spikes"))]
     let check_dir = data_dir.clone();
     let store = Arc::new(pd_storage::open_app_store(data_dir, vault));
@@ -95,7 +98,12 @@ pub fn run(data_dir: PathBuf) -> Result<(), Box<dyn std::error::Error>> {
     })?;
     // Back on Home sends the app to the background instead of closing it.
     #[cfg(target_os = "android")]
-    window.on_minimize_app(move || device.move_to_back());
+    {
+        // U5: haptics, keeping the screen on, and the file picker.
+        pd_ui_slint::attach_terminal_device(device.clone(), picked);
+        controller.attach_fetcher(Arc::new(pd_installer::HttpFetch::new()));
+        window.on_minimize_app(move || device.move_to_back());
+    }
     // Android: the system shell, running from the app's own folder (Stage
     // 1.3). The Ubuntu rootfs through proot comes with Stage 4. iOS has no
     // local terminal; the workspace keeps its demo there.

@@ -1,0 +1,583 @@
+// The Terminal's sheets (U5): New terminal, Import script, Inspector,
+// Settings and History. Their content comes from `PdTerminal`; which one is
+// open is `PdTerminal.sheet` (presentation state, never saved).
+
+import { PocketDevTheme, PdMetrics, PdMotion, PdType } from "../theme/tokens.slint";
+import { CaptionText, FilterChip, IconButton, LabeledSwitch, PdIcon, PdIconName, PrimaryButton, ProgressBar, TextField } from "../theme/components.slint";
+import { BottomSheet } from "../shell/sheet.slint";
+import { PdTerminal, TerminalEnvTile, TextAction } from "terminal.slint";
+
+// A small heading inside a sheet.
+component SheetLabel inherits Text {
+    font-size: PdType.caption;
+    font-weight: 700;
+    color: PocketDevTheme.text-muted;
+    wrap: word-wrap;
+}
+
+// A list that scrolls inside a sheet, at most `max-height` tall.
+component SheetList inherits Flickable {
+    in property <length> limit: 280px;
+    height: min(list.preferred-height, root.limit);
+    content-height: list.preferred-height;
+    list := VerticalLayout {
+        width: root.width;
+        spacing: 2px;
+        @children
+    }
+}
+
+// An environment to open a terminal in.
+component EnvTile inherits Rectangle {
+    in property <TerminalEnvTile> tile;
+    in property <bool> selected;
+    callback clicked();
+    min-width: 120px;
+    horizontal-stretch: 1;
+    height: max(PdMetrics.touch-target, 72px);
+    border-radius: PdMetrics.radius-control;
+    border-width: root.selected ? 2px : 1px;
+    border-color: root.selected ? PocketDevTheme.card-a-selected-border : PocketDevTheme.divider;
+    background: root.selected ? PocketDevTheme.chip-selected-background
+        : touch.pressed ? PocketDevTheme.control-track : PocketDevTheme.chip-background;
+    animate background { duration: PdMotion.quick; }
+    accessible-role: button;
+    accessible-label: root.tile.name + ", " + root.tile.detail;
+    accessible-checkable: true;
+    accessible-checked: root.selected;
+    accessible-action-default => { root.clicked(); }
+    touch := TouchArea {
+        clicked => { root.clicked(); }
+    }
+    HorizontalLayout {
+        padding: 10px;
+        spacing: 10px;
+        PdIcon {
+            name: root.tile.kind == 1 ? PdIconName.box : root.tile.kind == 2 ? PdIconName.globe : PdIconName.terminal;
+            y: (parent.height - self.height) / 2;
+        }
+        VerticalLayout {
+            alignment: center;
+            Text {
+                text: root.tile.name;
+                font-size: PdType.body;
+                font-weight: 600;
+                overflow: elide;
+                color: root.selected ? PocketDevTheme.text-on-accent : PocketDevTheme.text-primary;
+            }
+            Text {
+                text: root.tile.detail;
+                font-size: PdType.caption;
+                overflow: elide;
+                color: root.selected ? PocketDevTheme.text-on-accent : PocketDevTheme.text-secondary;
+            }
+        }
+    }
+}
+
+// The environment tiles, two to a row.
+component EnvTiles inherits VerticalLayout {
+    in property <int> selected;
+    callback picked(int);
+    spacing: 8px;
+    for row-index in Math.ceil(PdTerminal.env-tiles.length / 2): HorizontalLayout {
+        spacing: 8px;
+        for col in 2: Rectangle {
+            horizontal-stretch: 1;
+            min-height: max(PdMetrics.touch-target, 72px);
+            if row-index * 2 + col < PdTerminal.env-tiles.length: EnvTile {
+                width: parent.width;
+                height: parent.height;
+                tile: PdTerminal.env-tiles[row-index * 2 + col];
+                selected: root.selected == row-index * 2 + col;
+                clicked => { root.picked(row-index * 2 + col); }
+            }
+        }
+    }
+}
+
+export component NewTerminalSheet inherits BottomSheet {
+    title: "New terminal";
+    VerticalLayout {
+        padding-left: 8px;
+        padding-right: 8px;
+        spacing: 10px;
+        SheetLabel { text: "ENVIRONMENT"; }
+        EnvTiles {
+            selected: PdTerminal.new-env;
+            picked(i) => { PdTerminal.new-env = i; }
+        }
+        SheetLabel { text: "NAME"; }
+        TextField {
+            placeholder: "Optional, for example Build";
+            label: "Terminal name";
+            text <=> PdTerminal.new-name;
+        }
+        SheetLabel { text: "START FOLDER"; }
+        TextField {
+            placeholder: "~ (home)";
+            label: "Start folder";
+            text <=> PdTerminal.new-folder;
+        }
+        CaptionText {
+            text: "A folder in the environment, such as ~/projects/app or /tmp. Leave it empty for home.";
+        }
+        PrimaryButton {
+            text: "Create terminal";
+            enabled: PdTerminal.env-tiles.length > 0;
+            clicked => {
+                PdTerminal.create(PdTerminal.new-env, PdTerminal.new-name, PdTerminal.new-folder);
+                root.close();
+            }
+        }
+    }
+}
+
+export component ImportSheet inherits BottomSheet {
+    title: "Import script";
+    VerticalLayout {
+        padding-left: 8px;
+        padding-right: 8px;
+        spacing: 10px;
+        HorizontalLayout {
+            spacing: 6px;
+            alignment: start;
+            FilterChip {
+                text: "Device";
+                selected: PdTerminal.import-source == 0;
+                clicked => { PdTerminal.import-source = 0; }
+            }
+            FilterChip {
+                text: "Paste";
+                selected: PdTerminal.import-source == 1;
+                clicked => { PdTerminal.import-source = 1; }
+            }
+            FilterChip {
+                text: "GitHub";
+                selected: PdTerminal.import-source == 2;
+                clicked => { PdTerminal.import-source = 2; }
+            }
+        }
+        if PdTerminal.import-source == 0 && PdTerminal.can-pick: PrimaryButton {
+            text: "Choose a file";
+            enabled: !PdTerminal.import-busy;
+            clicked => { PdTerminal.import-pick(); }
+        }
+        if PdTerminal.import-source == 0 && !PdTerminal.can-pick: HorizontalLayout {
+            spacing: 6px;
+            TextField {
+                horizontal-stretch: 1;
+                placeholder: "Path to a file on this computer";
+                label: "Script path";
+                text <=> PdTerminal.import-path;
+                accepted(t) => { PdTerminal.import-path-read(t); }
+            }
+            TextAction {
+                text: "Import";
+                enabled: PdTerminal.import-path != "" && !PdTerminal.import-busy;
+                clicked => { PdTerminal.import-path-read(PdTerminal.import-path); }
+            }
+        }
+        if PdTerminal.import-source == 1: HorizontalLayout {
+            spacing: 6px;
+            TextField {
+                horizontal-stretch: 1;
+                placeholder: "File name, for example setup.sh";
+                label: "Script name";
+                text <=> PdTerminal.import-name;
+            }
+            TextAction {
+                text: "Paste";
+                enabled: !PdTerminal.import-busy;
+                clicked => { PdTerminal.import-paste(PdTerminal.import-name); }
+            }
+        }
+        if PdTerminal.import-source == 2: HorizontalLayout {
+            spacing: 6px;
+            TextField {
+                horizontal-stretch: 1;
+                placeholder: "github.com/owner/repo/blob/main/run.sh";
+                label: "GitHub file address";
+                text <=> PdTerminal.import-url;
+                accepted(t) => { PdTerminal.import-fetch(t); }
+            }
+            TextAction {
+                text: "Fetch";
+                enabled: PdTerminal.can-fetch && PdTerminal.import-url != "" && !PdTerminal.import-busy;
+                clicked => { PdTerminal.import-fetch(PdTerminal.import-url); }
+            }
+        }
+        LabeledSwitch {
+            spread: true;
+            label: "Make executable";
+            checked: PdTerminal.import-executable;
+            toggled(on) => { PdTerminal.import-executable = on; }
+        }
+        LabeledSwitch {
+            spread: true;
+            label: "Run after import";
+            checked: PdTerminal.import-run;
+            toggled(on) => { PdTerminal.import-run = on; }
+        }
+        if PdTerminal.import-status != "": CaptionText {
+            text: PdTerminal.import-status;
+        }
+        SheetLabel { text: PdTerminal.scripts.length == 0 ? "NO SCRIPTS YET" : "SCRIPTS · copied to ~/scripts when run"; }
+        SheetList {
+            limit: 220px;
+            for script[i] in PdTerminal.scripts: HorizontalLayout {
+                spacing: 6px;
+                min-height: max(PdMetrics.touch-target, 44px);
+                accessible-role: groupbox;
+                accessible-label: script.name;
+                VerticalLayout {
+                    alignment: center;
+                    horizontal-stretch: 1;
+                    Text {
+                        text: script.name;
+                        font-size: PdType.body;
+                        font-weight: 600;
+                        overflow: elide;
+                        color: PocketDevTheme.text-primary;
+                    }
+                    Text {
+                        text: script.detail;
+                        font-size: PdType.caption;
+                        overflow: elide;
+                        color: PocketDevTheme.text-secondary;
+                    }
+                }
+                TextAction {
+                    text: "Run";
+                    accessible-label: "Run " + script.name;
+                    clicked => {
+                        PdTerminal.script-run(i);
+                        root.close();
+                    }
+                }
+                IconButton {
+                    icon: PdIconName.clear;
+                    label: "Delete " + script.name;
+                    clicked => { PdTerminal.script-delete(i); }
+                }
+            }
+        }
+    }
+}
+
+// A labelled bar (CPU, memory).
+component Meter inherits VerticalLayout {
+    in property <string> name;
+    in property <string> value;
+    in property <float> fraction;
+    spacing: 4px;
+    HorizontalLayout {
+        Text {
+            text: root.name;
+            font-size: PdType.caption;
+            font-weight: 600;
+            color: PocketDevTheme.text-secondary;
+            horizontal-stretch: 1;
+        }
+        Text {
+            text: root.value;
+            font-size: PdType.caption;
+            font-weight: 600;
+            color: PocketDevTheme.text-primary;
+        }
+    }
+    ProgressBar {
+        value: root.fraction;
+        label: root.name;
+    }
+}
+
+// A name and a value on one line.
+component FactRow inherits HorizontalLayout {
+    in property <string> name;
+    in property <string> value;
+    spacing: 12px;
+    min-height: 24px;
+    accessible-role: AccessibleRole.text;
+    accessible-label: root.name + ": " + root.value;
+    Text {
+        text: root.name;
+        width: 96px;
+        font-size: PdType.caption;
+        color: PocketDevTheme.text-secondary;
+        overflow: elide;
+    }
+    Text {
+        horizontal-stretch: 1;
+        text: root.value;
+        font-size: PdType.caption;
+        font-family: "monospace";
+        wrap: word-wrap;
+        color: PocketDevTheme.text-primary;
+    }
+}
+
+export component InspectorSheet inherits BottomSheet {
+    title: "Inspector";
+    SheetList {
+        limit: 520px;
+        VerticalLayout {
+            padding-left: 8px;
+            padding-right: 8px;
+            spacing: 8px;
+            for fact in PdTerminal.facts: FactRow {
+                name: fact.name;
+                value: fact.value;
+            }
+            Meter {
+                name: "CPU";
+                value: PdTerminal.cpu;
+                fraction: PdTerminal.cpu-fraction;
+            }
+            Meter {
+                name: "Memory";
+                value: PdTerminal.memory;
+                fraction: PdTerminal.memory-fraction;
+            }
+            SheetLabel { text: "PROCESSES"; }
+            if PdTerminal.processes.length == 0: CaptionText {
+                text: "No process information here.";
+            }
+            for p in PdTerminal.processes: HorizontalLayout {
+                spacing: 8px;
+                min-height: max(PdMetrics.touch-target, 40px);
+                accessible-role: groupbox;
+                accessible-label: p.name + " " + p.pid;
+                Text {
+                    text: p.pid;
+                    width: 64px;
+                    font-size: PdType.caption;
+                    font-family: "monospace";
+                    vertical-alignment: center;
+                    color: PocketDevTheme.text-secondary;
+                }
+                VerticalLayout {
+                    alignment: center;
+                    horizontal-stretch: 1;
+                    Text {
+                        text: p.name;
+                        font-size: PdType.body;
+                        overflow: elide;
+                        color: PocketDevTheme.text-primary;
+                    }
+                    Text {
+                        text: p.detail;
+                        font-size: PdType.caption;
+                        overflow: elide;
+                        color: PocketDevTheme.text-secondary;
+                    }
+                }
+                TextAction {
+                    text: "Kill";
+                    danger: true;
+                    accessible-label: "Kill " + p.name + " " + p.pid;
+                    clicked => { PdTerminal.kill-process(p.pid); }
+                }
+            }
+            SheetLabel { text: "WORKING FOLDER"; }
+            FactRow {
+                name: "cwd";
+                value: PdTerminal.cwd;
+            }
+            SheetLabel { text: "ENVIRONMENT VARIABLES · secrets hidden"; }
+            if PdTerminal.env-vars.length == 0: CaptionText {
+                text: "Not readable here.";
+            }
+            for v in PdTerminal.env-vars: FactRow {
+                name: v.name;
+                value: v.value;
+            }
+        }
+    }
+}
+
+// Pick one of several choices.
+component ChoiceRow inherits VerticalLayout {
+    in property <string> label;
+    in property <[string]> choices;
+    in property <int> selected;
+    callback picked(int);
+    spacing: 6px;
+    SheetLabel { text: root.label; }
+    Flickable {
+        height: chips.preferred-height;
+        content-width: max(self.width, chips.preferred-width);
+        chips := HorizontalLayout {
+            spacing: 6px;
+            alignment: start;
+            for c[i] in root.choices: FilterChip {
+                text: c;
+                selected: root.selected == i;
+                clicked => { root.picked(i); }
+            }
+        }
+    }
+}
+
+export component TerminalSettingsSheet inherits BottomSheet {
+    title: "Terminal settings";
+    SheetList {
+        limit: 520px;
+        VerticalLayout {
+            padding-left: 8px;
+            padding-right: 8px;
+            spacing: 10px;
+            SheetLabel { text: "FONT SIZE"; }
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: start;
+                TextAction {
+                    text: "A−";
+                    accessible-label: "Smaller text";
+                    enabled: PdTerminal.font-px > 10;
+                    clicked => { PdTerminal.setting("font", PdTerminal.font-px - 1); }
+                }
+                Text {
+                    text: PdTerminal.font-px + " px";
+                    font-size: PdType.body;
+                    font-weight: 600;
+                    vertical-alignment: center;
+                    color: PocketDevTheme.text-primary;
+                    min-width: 56px;
+                    horizontal-alignment: center;
+                }
+                TextAction {
+                    text: "A+";
+                    accessible-label: "Larger text";
+                    enabled: PdTerminal.font-px < 24;
+                    clicked => { PdTerminal.setting("font", PdTerminal.font-px + 1); }
+                }
+            }
+            ChoiceRow {
+                label: "COLOURS";
+                choices: ["App theme", "Midnight", "Matrix", "Sunset"];
+                selected: PdTerminal.colours;
+                picked(i) => { PdTerminal.setting("colours", i); }
+            }
+            ChoiceRow {
+                label: "CURSOR";
+                choices: ["Block", "Bar", "Underline"];
+                selected: PdTerminal.cursor;
+                picked(i) => { PdTerminal.setting("cursor", i); }
+            }
+            ChoiceRow {
+                label: "SCROLLBACK LINES";
+                choices: ["1 000", "5 000", "10 000", "50 000"];
+                selected: PdTerminal.scrollback;
+                picked(i) => { PdTerminal.setting("scrollback", i); }
+            }
+            LabeledSwitch {
+                spread: true;
+                label: "Haptic key feedback";
+                checked: PdTerminal.haptics;
+                toggled(on) => { PdTerminal.setting("haptics", on ? 1 : 0); }
+            }
+            LabeledSwitch {
+                spread: true;
+                label: "Keep the screen awake";
+                checked: PdTerminal.keep-awake;
+                toggled(on) => { PdTerminal.setting("keep-awake", on ? 1 : 0); }
+            }
+            LabeledSwitch {
+                spread: true;
+                label: "Scroll to new output";
+                checked: PdTerminal.follow-output;
+                toggled(on) => { PdTerminal.setting("follow-output", on ? 1 : 0); }
+            }
+            SheetLabel { text: "NEW TERMINALS OPEN IN"; }
+            EnvTiles {
+                selected: PdTerminal.default-env;
+                picked(i) => { PdTerminal.default-env-selected(i); }
+            }
+        }
+    }
+}
+
+export component HistorySheet inherits BottomSheet {
+    title: "History";
+    VerticalLayout {
+        padding-left: 8px;
+        padding-right: 8px;
+        spacing: 8px;
+        TextField {
+            placeholder: "Search commands";
+            text <=> PdTerminal.history-query;
+            edited(t) => { PdTerminal.history-changed(t, PdTerminal.history-all); }
+        }
+        HorizontalLayout {
+            spacing: 6px;
+            alignment: start;
+            FilterChip {
+                text: "This terminal";
+                selected: !PdTerminal.history-all;
+                clicked => {
+                    PdTerminal.history-all = false;
+                    PdTerminal.history-changed(PdTerminal.history-query, false);
+                }
+            }
+            FilterChip {
+                text: "All terminals";
+                selected: PdTerminal.history-all;
+                clicked => {
+                    PdTerminal.history-all = true;
+                    PdTerminal.history-changed(PdTerminal.history-query, true);
+                }
+            }
+        }
+        if PdTerminal.history.length == 0: CaptionText {
+            text: "No commands yet. Commands from the command line and the screen's prompt appear here; ones that look like they hold a password or key are not kept.";
+        }
+        SheetList {
+            limit: 320px;
+            for h[i] in PdTerminal.history: HorizontalLayout {
+                spacing: 4px;
+                min-height: max(PdMetrics.touch-target, 44px);
+                accessible-role: groupbox;
+                accessible-label: h.command;
+                VerticalLayout {
+                    alignment: center;
+                    horizontal-stretch: 1;
+                    Text {
+                        text: h.command;
+                        font-size: PdType.body;
+                        font-family: "monospace";
+                        overflow: elide;
+                        color: PocketDevTheme.text-primary;
+                    }
+                    Text {
+                        text: h.detail;
+                        font-size: PdType.caption;
+                        overflow: elide;
+                        color: PocketDevTheme.text-secondary;
+                    }
+                }
+                IconButton {
+                    icon: PdIconName.copy;
+                    label: "Copy " + h.command;
+                    clicked => { PdTerminal.history-copy(i); }
+                }
+                TextAction {
+                    text: "Run";
+                    accessible-label: "Run " + h.command;
+                    clicked => {
+                        PdTerminal.history-run(i);
+                        root.close();
+                    }
+                }
+            }
+        }
+        if PdTerminal.history.length > 0: HorizontalLayout {
+            alignment: end;
+            TextAction {
+                text: "Clear history";
+                danger: true;
+                clicked => { PdTerminal.history-clear(); }
+            }
+        }
+    }
+}

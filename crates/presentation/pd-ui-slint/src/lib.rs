@@ -21,6 +21,7 @@ pub use guided::{GuidedViewModel, SetupItemView};
 pub use self_check::{CheckItem, IncidentItem, SelfCheckViewModel};
 pub use shell::{CapabilityItem, ShellViewModel, UiPorts, launch};
 pub use terminal::attach as attach_terminal;
+pub use terminal::workspace::attach_terminal_device;
 pub use theme::{AppearanceViewModel, FamilyOption};
 pub use toolchains::{ToolchainItem, ToolchainsViewModel};
 

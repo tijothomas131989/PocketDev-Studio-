@@ -44,6 +44,55 @@ pub trait PtyOutput: Send + Sync {
     fn exited(&self, code: Option<i32>);
 }
 
+/// What the Terminal's toolbar and Inspector send to a session's programs
+/// (U4). Sent to the whole process group: the shell and what it runs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProcessSignal {
+    /// `SIGSTOP`: freeze it.
+    Pause,
+    /// `SIGCONT`.
+    Resume,
+    /// `SIGINT`, as Ctrl+C.
+    Interrupt,
+    /// `SIGTERM`.
+    Terminate,
+    /// `SIGKILL`.
+    Kill,
+}
+
+/// One process of a session.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProcessEntry {
+    pub pid: u32,
+    /// Its command name (`bash`, `python3`).
+    pub name: String,
+    /// Resident memory, bytes.
+    pub memory: u64,
+    /// The kernel's one-letter state (`R` running, `S` sleeping, `T`
+    /// stopped).
+    pub state: char,
+}
+
+/// A session's processes, read at one moment.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ProcessStats {
+    /// The session's first process (its shell, or proot).
+    pub pid: u32,
+    /// CPU time used so far by all of its processes, in milliseconds. Two
+    /// readings a second apart give the CPU use.
+    pub cpu_ms: u64,
+    /// Resident memory of all of them, bytes.
+    pub memory: u64,
+    /// The device's memory, bytes (for a bar), when known.
+    pub memory_total: Option<u64>,
+    pub processes: Vec<ProcessEntry>,
+    /// The first process's working folder, when readable.
+    pub cwd: Option<String>,
+    /// The shell's environment variables, sorted by name, when readable.
+    /// Values are as the program has them: the UI masks secrets.
+    pub env: Vec<(String, String)>,
+}
+
 /// A running session. Dropping it ends the program.
 pub trait PtySession: Send {
     /// Input for the program (keys, paste, replies).
@@ -51,6 +100,29 @@ pub trait PtySession: Send {
     fn resize(&mut self, cols: u16, rows: u16) -> Result<(), PtyError>;
     /// Ends the program now.
     fn kill(&mut self);
+
+    /// Sends `signal` to the session's process group.
+    fn signal(&mut self, signal: ProcessSignal) -> Result<(), PtyError> {
+        let _ = signal;
+        Err(PtyError::Unsupported("signals".into()))
+    }
+
+    /// Sends `signal` to one of the session's processes (the Inspector's
+    /// kill button). Refused for a process outside the session.
+    fn signal_process(&mut self, pid: u32, signal: ProcessSignal) -> Result<(), PtyError> {
+        let _ = (pid, signal);
+        Err(PtyError::Unsupported("signals".into()))
+    }
+
+    /// The first process's id, when the platform has one.
+    fn pid(&self) -> Option<u32> {
+        None
+    }
+
+    /// The session's processes now, where the platform can read them.
+    fn stats(&self) -> Option<ProcessStats> {
+        None
+    }
 }
 
 /// Starts sessions.

@@ -120,3 +120,35 @@ impl DevicePermissions for NothingToAsk {
 impl BackgroundWork for NothingToAsk {
     fn set(&self, _notice: Option<WorkNotice>) {}
 }
+
+/// What the Terminal asks of the device itself (U5). Every method has a
+/// default that does nothing, for platforms without the feature.
+pub trait TerminalDevice: Send + Sync {
+    /// A short tap of feedback for an on-screen key.
+    fn haptic(&self) {}
+
+    /// Keeps the screen on (while the Terminal is shown) or lets it sleep.
+    fn keep_screen_on(&self, on: bool) {
+        let _ = on;
+    }
+
+    /// Opens the system's file picker for a script. Returns at once: the
+    /// chosen file is copied into `into` (a folder the app reads).
+    ///
+    /// # Errors
+    /// The picker could not be opened, or this device has none.
+    fn pick_file(&self, into: &str) -> Result<(), String> {
+        let _ = into;
+        Err("this device has no file picker".into())
+    }
+}
+
+/// Downloads a small text file (U5: a script from GitHub).
+pub trait TextFetch: Send + Sync {
+    /// Fetches `url` (blocking: call it on a worker thread).
+    ///
+    /// # Errors
+    /// Network failures, an error status, or a body over `max_bytes`, with
+    /// a reason for the user.
+    fn fetch_text(&self, url: &str, max_bytes: usize) -> Result<Vec<u8>, String>;
+}

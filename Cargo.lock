@@ -4051,6 +4051,7 @@ dependencies = [
 name = "pd-pty"
 version = "0.1.0"
 dependencies = [
+ "pd-platform-process",
  "pd-ports",
  "portable-pty",
  "tracing",

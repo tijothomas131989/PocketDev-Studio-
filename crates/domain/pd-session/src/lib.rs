@@ -69,15 +69,18 @@ pub struct EnvironmentRef {
 ///
 /// ```text
 /// Starting ─▶ Running ─▶ Exited ─┐
-///    │           │                ├─▶ Starting (restart)
+///    │         ▲  │               ├─▶ Starting (restart)
+///    │  Paused ◀──┘ (and back)    │
 ///    └───────────┴──▶ Failed ─────┘
-/// any ─▶ Closed (final)
+/// any ─▶ Closed (final); Paused ─▶ Exited / Failed
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case", tag = "state", content = "detail")]
 pub enum SessionState {
     Starting,
     Running,
+    /// Its programs are frozen (`SIGSTOP`, U4's Pause) until Resume.
+    Paused,
     /// The program ended; the code is unknown when it was killed by a
     /// signal or the connection closed.
     Exited(Option<i32>),
@@ -91,12 +94,13 @@ impl SessionState {
     /// Whether `self → to` is allowed.
     #[must_use]
     pub fn can_transition_to(&self, to: &Self) -> bool {
-        use SessionState::{Closed, Exited, Failed, Running, Starting};
+        use SessionState::{Closed, Exited, Failed, Paused, Running, Starting};
         match (self, to) {
             (Closed, _) => false,
             (_, Closed)
             | (Starting, Running | Failed(_))
-            | (Running, Exited(_) | Failed(_))
+            | (Running, Exited(_) | Failed(_) | Paused)
+            | (Paused, Running | Exited(_) | Failed(_))
             | (Exited(_) | Failed(_), Starting) => true,
             _ => false,
         }
@@ -105,7 +109,7 @@ impl SessionState {
     /// The program is alive (or about to be).
     #[must_use]
     pub fn is_live(&self) -> bool {
-        matches!(self, Self::Starting | Self::Running)
+        matches!(self, Self::Starting | Self::Running | Self::Paused)
     }
 }
 
@@ -114,6 +118,7 @@ impl fmt::Display for SessionState {
         match self {
             Self::Starting => f.write_str("starting"),
             Self::Running => f.write_str("running"),
+            Self::Paused => f.write_str("paused"),
             Self::Exited(Some(c)) => write!(f, "ended with code {c}"),
             Self::Exited(None) => f.write_str("ended"),
             Self::Failed(why) => write!(f, "failed: {why}"),

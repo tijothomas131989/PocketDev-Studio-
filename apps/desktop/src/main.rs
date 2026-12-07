@@ -87,6 +87,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     simulate_insets(&window);
     // Stage 3.5: environments are downloaded, checked and unpacked here.
     controller.attach_installer(Arc::new(pd_installer::LocalInstaller::new(environments)));
+    // U5: the Terminal imports scripts from GitHub.
+    controller.attach_fetcher(Arc::new(pd_installer::HttpFetch::new()));
     install_from_manifest(&controller);
     attach_dev_proot(&controller, proot_tmp);
     window.run()?;

@@ -55,3 +55,30 @@ fn a_command_that_already_ended_is_not_an_error() {
     tree.kill().unwrap();
     child.wait().unwrap();
 }
+
+#[test]
+fn a_group_can_be_paused_resumed_and_stopped() {
+    use std::process::Command;
+    let mut cmd = Command::new("sleep");
+    cmd.arg("30");
+    prepare(&mut cmd);
+    let mut child = cmd.spawn().expect("sleep starts");
+    let pid = child.id();
+    let state = || {
+        std::fs::read_to_string(format!("/proc/{pid}/stat"))
+            .ok()
+            .and_then(|s| s.rsplit_once(") ").map(|(_, r)| r.chars().next()))
+            .flatten()
+    };
+    signal_group(pid, Signal::Stop).expect("stop");
+    std::thread::sleep(std::time::Duration::from_millis(100));
+    if cfg!(target_os = "linux") {
+        assert_eq!(state(), Some('T'), "stopped");
+    }
+    signal_group(pid, Signal::Continue).expect("continue");
+    signal_group(pid, Signal::Interrupt).expect("interrupt");
+    let status = child.wait().expect("waits");
+    assert!(!status.success(), "interrupted");
+    assert!(signal_group(0, Signal::Kill).is_err(), "never group 0");
+    assert!(signal_process(1, Signal::Kill).is_err(), "never init");
+}

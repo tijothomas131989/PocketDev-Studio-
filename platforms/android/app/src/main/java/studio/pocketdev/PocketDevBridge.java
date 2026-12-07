@@ -14,6 +14,9 @@ import android.os.Looper;
 import android.os.PowerManager;
 import android.provider.Settings;
 import android.util.Log;
+import android.view.HapticFeedbackConstants;
+import android.view.View;
+import android.view.WindowManager;
 import java.io.IOException;
 import java.io.InputStream;
 import java.util.List;
@@ -109,6 +112,53 @@ public final class PocketDevBridge {
                     @Override
                     public void run() {
                         activity.moveTaskToBack(true);
+                    }
+                });
+    }
+
+    /** A short tap on a terminal key, when the user turned haptics on. */
+    public static void haptic(final Activity activity) {
+        MAIN.post(
+                new Runnable() {
+                    @Override
+                    public void run() {
+                        View view = activity.getWindow().getDecorView();
+                        view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+                    }
+                });
+    }
+
+    /** Keeps the screen on while a terminal is in front, when asked to. */
+    public static void keepScreenOn(final Activity activity, final boolean on) {
+        MAIN.post(
+                new Runnable() {
+                    @Override
+                    public void run() {
+                        if (on) {
+                            activity.getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                        } else {
+                            activity.getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                        }
+                    }
+                });
+    }
+
+    /**
+     * Opens the system's file picker; the chosen file is copied into
+     * {@code dir} (see PickerActivity), where Rust picks it up.
+     */
+    public static void pickFile(final Activity activity, final String dir) {
+        MAIN.post(
+                new Runnable() {
+                    @Override
+                    public void run() {
+                        Intent intent = new Intent(activity, PickerActivity.class);
+                        intent.putExtra(PickerActivity.EXTRA_DIR, dir);
+                        try {
+                            activity.startActivity(intent);
+                        } catch (RuntimeException e) {
+                            Log.w(TAG, "file picker: " + e);
+                        }
                     }
                 });
     }

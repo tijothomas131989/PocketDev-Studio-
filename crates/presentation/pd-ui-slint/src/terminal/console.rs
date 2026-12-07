@@ -10,7 +10,9 @@
 use std::collections::VecDeque;
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 
-use pd_ports::{PtyLauncher, PtyOutput, PtySession, SpawnRequest};
+use pd_ports::{
+    ProcessSignal, ProcessStats, PtyError, PtyLauncher, PtyOutput, PtySession, SpawnRequest,
+};
 use pd_terminal::Terminal;
 
 /// Output bytes kept before the reader is made to wait.
@@ -138,6 +140,8 @@ pub struct Console {
     session: Option<Box<dyn PtySession>>,
     inbox: Option<Arc<Inbox>>,
     status: Status,
+    /// Its programs are frozen (Pause).
+    paused: bool,
 }
 
 impl std::fmt::Debug for Console {
@@ -160,6 +164,7 @@ impl Console {
             session: None,
             inbox: None,
             status: Status::Idle,
+            paused: false,
         }
     }
 
@@ -199,14 +204,80 @@ impl Console {
         }
     }
 
+    /// Whether its programs are frozen.
+    #[must_use]
+    pub fn paused(&self) -> bool {
+        self.paused
+    }
+
+    /// Sends `signal` to every program of the session. Pause and Resume
+    /// are remembered; the others leave the session to end by itself.
+    ///
+    /// # Errors
+    /// No running session, or the platform cannot signal it (the web).
+    pub fn signal(&mut self, signal: ProcessSignal) -> Result<(), PtyError> {
+        let session = self
+            .session
+            .as_mut()
+            .ok_or_else(|| PtyError::Closed("no program is running".into()))?;
+        // A frozen program cannot act on Ctrl+C or a stop request: let it
+        // run first.
+        if self.paused && signal != ProcessSignal::Pause {
+            session.signal(ProcessSignal::Resume)?;
+            self.paused = false;
+        }
+        if signal != ProcessSignal::Resume {
+            session.signal(signal)?;
+        }
+        self.paused = signal == ProcessSignal::Pause;
+        Ok(())
+    }
+
+    /// Sends `signal` to one of the session's processes.
+    ///
+    /// # Errors
+    /// No running session, the process is not the session's, or the
+    /// platform cannot signal it.
+    pub fn signal_process(&mut self, pid: u32, signal: ProcessSignal) -> Result<(), PtyError> {
+        self.session
+            .as_mut()
+            .ok_or_else(|| PtyError::Closed("no program is running".into()))?
+            .signal_process(pid, signal)
+    }
+
+    /// The session's first process, where the platform has one.
+    #[must_use]
+    pub fn pid(&self) -> Option<u32> {
+        self.session.as_ref()?.pid()
+    }
+
+    /// The session's processes now, where the platform can read them.
+    #[must_use]
+    pub fn stats(&self) -> Option<ProcessStats> {
+        self.session.as_ref()?.stats()
+    }
+
     /// Ends the session, if any.
     pub fn stop(&mut self) {
+        self.paused = false;
         if let Some(inbox) = self.inbox.take() {
             inbox.close();
         }
         if let Some(mut s) = self.session.take() {
             s.kill();
         }
+    }
+
+    /// Ends the session here and now (its programs are killed), as if it
+    /// had ended by itself with no code.
+    pub fn force_end(&mut self) {
+        if self.session.is_none() {
+            return;
+        }
+        if let Some(mut s) = self.session.take() {
+            s.kill();
+        }
+        self.ended(None);
     }
 
     /// Applies waiting output (UI thread). Returns true if anything changed.
@@ -234,6 +305,7 @@ impl Console {
             inbox.close();
         }
         self.session = None;
+        self.paused = false;
         // No code: killed by a signal, or (on the web) the gateway's
         // connection closed.
         let how = code.map_or_else(

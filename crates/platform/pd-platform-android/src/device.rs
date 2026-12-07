@@ -11,7 +11,7 @@ use jni::JNIEnv;
 use jni::objects::{GlobalRef, JClass, JIntArray, JObject, JString, JValue, JValueGen};
 use pd_ports::{
     BackgroundWork, DevicePermissions, PermissionKind, PermissionState, PermissionStatus,
-    WorkNotice,
+    TerminalDevice, WorkNotice,
 };
 
 use crate::jni_util::{JResult, with_env};
@@ -77,6 +77,73 @@ impl AndroidDevice {
         if let Err(e) = result {
             tracing::warn!(target: "pd::android", "cannot go to the background: {e}");
         }
+    }
+}
+
+fn activity_call(
+    device: &AndroidDevice,
+    what: &str,
+    call: impl FnOnce(&mut JNIEnv<'_>, &JClass<'_>, &JObject<'_>) -> JResult<()>,
+) -> Result<(), String> {
+    let activity = device
+        .activity
+        .as_ref()
+        .ok_or_else(|| "no activity".to_owned())?;
+    with_env(|env| {
+        let class = bridge(env, &context())?;
+        call(env, &class, activity.as_obj())
+    })
+    .map_err(|e| {
+        tracing::warn!(target: "pd::android", "{what}: {e}");
+        e.clone()
+    })
+}
+
+impl TerminalDevice for AndroidDevice {
+    fn haptic(&self) {
+        let _ = activity_call(self, "haptic feedback", |env, class, activity| {
+            jtry!(
+                env,
+                env.call_static_method(
+                    class,
+                    "haptic",
+                    "(Landroid/app/Activity;)V",
+                    &[JValue::Object(activity)]
+                )
+            );
+            Ok(())
+        });
+    }
+
+    fn keep_screen_on(&self, on: bool) {
+        let _ = activity_call(self, "keeping the screen on", |env, class, activity| {
+            jtry!(
+                env,
+                env.call_static_method(
+                    class,
+                    "keepScreenOn",
+                    "(Landroid/app/Activity;Z)V",
+                    &[JValue::Object(activity), JValue::Bool(u8::from(on))],
+                )
+            );
+            Ok(())
+        });
+    }
+
+    fn pick_file(&self, into: &str) -> Result<(), String> {
+        activity_call(self, "the file picker", |env, class, activity| {
+            let dir = jtry!(env, env.new_string(into));
+            jtry!(
+                env,
+                env.call_static_method(
+                    class,
+                    "pickFile",
+                    "(Landroid/app/Activity;Ljava/lang/String;)V",
+                    &[JValue::Object(activity), JValue::Object(&dir)],
+                )
+            );
+            Ok(())
+        })
     }
 }
 

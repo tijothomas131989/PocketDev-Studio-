@@ -146,3 +146,62 @@ fn the_default_shell_is_a_real_program() {
     };
     assert_eq!(custom.default_shell(), "/bin/sh");
 }
+
+/// U4: Pause and Resume reach the program the shell runs (the whole group),
+/// the Inspector sees its processes, and Stop (SIGINT, then SIGTERM) ends
+/// it.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_session_pauses_resumes_reports_its_processes_and_stops() {
+    use pd_ports::ProcessSignal;
+    let out = Arc::new(Collect::default());
+    let mut session = NativePty::default()
+        .spawn(
+            SpawnRequest {
+                program: Some("/bin/sh".into()),
+                args: vec!["-c".into(), "echo ready; sleep 30; echo after".into()],
+                cols: 80,
+                rows: 24,
+                ..SpawnRequest::default()
+            },
+            out.clone(),
+        )
+        .expect("starts");
+    out.wait_for("ready");
+    let pid = session.pid().expect("a process ID");
+    std::thread::sleep(Duration::from_millis(200));
+    let stats = session.stats().expect("readable /proc");
+    assert_eq!(stats.pid, pid);
+    assert!(
+        stats.processes.iter().any(|p| p.name == "sleep"),
+        "{stats:?}"
+    );
+    assert!(stats.memory > 0);
+
+    session.signal(ProcessSignal::Pause).expect("pause");
+    std::thread::sleep(Duration::from_millis(200));
+    let stats = session.stats().expect("readable");
+    assert!(
+        stats.processes.iter().all(|p| p.state == 'T'),
+        "all stopped: {stats:?}"
+    );
+    session.signal(ProcessSignal::Resume).expect("resume");
+    std::thread::sleep(Duration::from_millis(200));
+    assert!(
+        session
+            .stats()
+            .expect("readable")
+            .processes
+            .iter()
+            .all(|p| p.state != 'T')
+    );
+
+    // A process outside the session is refused.
+    assert!(
+        session
+            .signal_process(std::process::id(), ProcessSignal::Kill)
+            .is_err()
+    );
+    session.signal(ProcessSignal::Terminate).expect("stop");
+    out.wait_exit();
+}

@@ -16,7 +16,9 @@ use i_slint_backend_testing::{ElementHandle, ElementRoot as _};
 use pd_app::AppCommand;
 use pd_core::{NavigationChrome, Route, WindowSizeClass};
 use pd_ui_slint::launch;
-use pd_ui_slint::ui::{AppWindow, PdLayout, PdRoute, PdType, WindowSizeClass as UiClass};
+use pd_ui_slint::ui::{
+    AppWindow, PdLayout, PdRoute, PdTerminal, PdType, WindowSizeClass as UiClass,
+};
 use slint::ComponentHandle as _;
 use slint::platform::{Key, WindowEvent};
 use support::Screen;
@@ -291,38 +293,73 @@ fn adaptive_layout_end_to_end() -> Result<(), Box<dyn std::error::Error>> {
     assert!(!app.get_drawer_collapsed());
     assert_eq!(controller.snapshot().route, Route::Settings);
 
-    // 7. Workspace panes: stacked on Compact/Medium, side by side above.
+    // 7. The Terminal (U4): tabs, toolbar, the terminal card and the
+    //    inspector strip, top to bottom, inside the window at every width;
+    //    full screen leaves only the tabs, the terminal and its keys.
     controller.dispatch(AppCommand::Navigate(Route::Terminal));
     for w in [360, 700, 1000, 1400, 1800] {
         resize(&screen, w, H);
         let pos = |label: &str| {
-            // Not the navigation's "Terminal" item: the pane.
+            // Not the navigation's "Terminal" item: the card.
             ElementHandle::find_by_accessible_label(&app, label)
                 .find(|e| e.accessible_role() != Some(i_slint_backend_testing::AccessibleRole::Tab))
                 .map(|e| (e.absolute_position(), e.size()))
                 .ok_or_else(|| format!("{label} missing at {w}px"))
         };
-        let (code, code_size) = pos("Code · main.rs")?;
-        let (term, _) = pos("Terminal")?;
-        let (insp, _) = pos("Layout inspector")?;
-        let panes = WindowSizeClass::from_width(px(w)).panes();
-        match panes {
-            1 => assert!(term.y > code.y && insp.y > term.y && (term.x - code.x).abs() < 0.5),
-            2 => assert!(
-                (term.y - code.y).abs() < 0.5
-                    && term.x >= code.x + code_size.width
-                    && insp.y > code.y
-            ),
-            _ => assert!(
-                (term.y - code.y).abs() < 0.5 && (insp.y - code.y).abs() < 0.5 && insp.x > term.x
-            ),
-        }
+        let (tabs, _) = pos("Terminal sessions")?;
+        let (tools, tools_size) = pos("Terminal actions")?;
+        let (card, card_size) = pos("Terminal")?;
+        let (strip, _) = pos("Resource use")?;
+        assert!(tabs.y < tools.y, "{w}px: tabs above the toolbar");
+        assert!(
+            card.y >= tools.y + tools_size.height,
+            "{w}px: card below the toolbar"
+        );
+        assert!(
+            strip.y >= card.y + card_size.height,
+            "{w}px: strip below the card"
+        );
+        assert!(card_size.height >= 160.0, "{w}px: card {card_size:?}");
         assert!(
             overflowing_panes(&app, px(w)).is_empty(),
             "{w}px: {:?}",
             overflowing_panes(&app, px(w))
         );
     }
+    resize(&screen, 360, H);
+    let card_height = |app: &AppWindow| {
+        ElementHandle::find_by_accessible_label(app, "Terminal")
+            .find(|e| e.accessible_role() != Some(i_slint_backend_testing::AccessibleRole::Tab))
+            .map_or(0.0, |e| e.size().height)
+    };
+    let before = card_height(&app);
+    support::tap(&app, "Full screen")?;
+    resize(&screen, 360, H);
+    assert!(app.global::<PdTerminal<'_>>().get_expanded());
+    assert!(
+        ElementHandle::find_by_accessible_label(&app, "Top bar")
+            .next()
+            .is_none()
+    );
+    assert!(
+        ElementHandle::find_by_accessible_label(&app, "Terminal actions")
+            .next()
+            .is_none()
+    );
+    assert!(
+        card_height(&app) > before + 100.0,
+        "full screen gives the terminal the room"
+    );
+    // Back leaves full screen before it leaves the page.
+    assert!(app.invoke_go_back());
+    assert!(!app.global::<PdTerminal<'_>>().get_expanded());
+    assert_eq!(controller.snapshot().route, Route::Terminal);
+    resize(&screen, 360, H);
+    assert!(
+        ElementHandle::find_by_accessible_label(&app, "Top bar")
+            .next()
+            .is_some()
+    );
 
     // 8. 320 px phone at 100% and 200% text: nothing on any screen leaves
     //    the window, and the type scale clamps at 2.0.
@@ -358,16 +395,22 @@ fn adaptive_layout_end_to_end() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
-/// Workspace panes (whose code lines may be clipped by design) and the
+/// The Terminal's parts (whose lines may be clipped by design) and the
 /// window chrome must lie inside the window.
 fn overflowing_panes(app: &AppWindow, width: f32) -> Vec<String> {
-    ["Code · main.rs", "Terminal", "Layout inspector", "Top bar"]
-        .into_iter()
-        .filter_map(|label| {
-            let e = ElementHandle::find_by_accessible_label(app, label).next()?;
-            let x = e.absolute_position().x;
-            (x < -0.5 || x + e.size().width > width + 0.5)
-                .then(|| format!("{label} x={x} w={}", e.size().width))
-        })
-        .collect()
+    [
+        "Terminal sessions",
+        "Terminal actions",
+        "Terminal",
+        "Resource use",
+        "Top bar",
+    ]
+    .into_iter()
+    .filter_map(|label| {
+        let e = ElementHandle::find_by_accessible_label(app, label).next()?;
+        let x = e.absolute_position().x;
+        (x < -0.5 || x + e.size().width > width + 0.5)
+            .then(|| format!("{label} x={x} w={}", e.size().width))
+    })
+    .collect()
 }

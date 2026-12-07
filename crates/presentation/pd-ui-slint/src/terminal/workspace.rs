@@ -22,23 +22,31 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
-use pd_app::SessionSummary;
+use pd_app::terminal::{History, ScriptLibrary, TerminalSettings};
+use pd_app::{AppController, SessionSummary};
+use pd_core::Timestamp;
 use pd_ports::{
-    Clock, ExecutionEnvironment, PtyError, PtyLauncher, PtyOutput, PtySession, SpawnRequest,
+    Clock, ExecutionEnvironment, ProcessStats, PtyError, PtyLauncher, PtyOutput, PtySession,
+    SpawnRequest, TerminalDevice,
 };
 use pd_session::{SessionId, SessionState, Sessions};
 use pd_terminal::input::{
     Key, Modifiers, MouseAction, MouseButton, encode_focus, encode_key, encode_mouse, encode_paste,
 };
-use pd_terminal::{MouseMode, Terminal};
+use pd_terminal::{Found, MouseMode, Palette, Rgb, Terminal};
 use pd_theme_model::ThemeTokens;
 use slint::{ComponentHandle as _, ModelRc, SharedString, Timer, TimerMode, VecModel};
 
 use super::console::{Console, Status};
 use super::gesture::{Effect, Gestures, Kind, PointerEvent};
 use super::keys::{ExtraKey, KeyAction, extra_key, map_key};
-use super::{DEFAULT_FONT_PX, TerminalRenderer, native_clock, palette_from_tokens};
-use crate::ui::{AppWindow, TerminalTab};
+use super::presenter;
+use super::{TerminalRenderer, native_clock, palette_from_tokens};
+use crate::ui::{AppWindow, PdTerminal, TerminalTab};
+
+mod actions;
+
+use actions::cursor_shape;
 
 /// Output that exercises what the renderer draws: colours, attributes, the
 /// line-drawing set, wide characters and the prompt.
@@ -76,9 +84,10 @@ impl PtyLauncher for Launch<'_> {
 }
 
 /// The session state a console's status means.
-fn state_of(status: &Status) -> Option<SessionState> {
-    match status {
+fn state_of(console: &Console) -> Option<SessionState> {
+    match console.status() {
         Status::Idle => None,
+        Status::Running if console.paused() => Some(SessionState::Paused),
         Status::Running => Some(SessionState::Running),
         Status::Ended(code) => Some(SessionState::Exited(*code)),
         Status::Failed(why) => Some(SessionState::Failed(why.clone())),
@@ -106,6 +115,7 @@ fn mods_from_bits(bits: i32) -> Modifiers {
     }
 }
 
+#[allow(clippy::struct_excessive_bools)] // one per setting and mode
 struct State {
     window: slint::Weak<AppWindow>,
     /// The front session's console (the demo, or the empty notice, when
@@ -146,6 +156,48 @@ struct State {
     /// The tab opened at start-up, until the user types in it: the saved
     /// default environment is read a moment later, and replaces it then.
     pristine: Option<SessionId>,
+    /// The device's own environment (from `attach`), for the New terminal
+    /// sheet.
+    device: Option<Arc<dyn ExecutionEnvironment>>,
+    /// Names the user gave tabs (a program's title is used otherwise).
+    names: HashMap<SessionId, String>,
+    /// When each session's program started (uptime).
+    started: HashMap<SessionId, Timestamp>,
+    /// The front session's last CPU reading: (session, CPU ms, when).
+    cpu_sample: Option<(SessionId, u64, Timestamp)>,
+    /// The front session's CPU use, percent of one core.
+    cpu_pct: f32,
+    /// The front session's processes at the last tick.
+    stats: Option<ProcessStats>,
+    /// A session being stopped (interrupt, then terminate, then kill).
+    stopping: Option<SessionId>,
+    /// Search matches in the front terminal, and the one shown.
+    found: Vec<Found>,
+    found_at: usize,
+    /// Terminal settings (U5) and the theme's own terminal colours.
+    settings: TerminalSettings,
+    theme_colours: (Palette, (Rgb, u8)),
+    /// The logical size of the grid area, to fit again on a font change.
+    area: (f32, f32),
+    history: History,
+    /// The commands the History sheet shows, in its order.
+    history_rows: Vec<String>,
+    scripts: ScriptLibrary,
+    /// The scripts the Import sheet shows, in its order (names).
+    script_rows: Vec<String>,
+    /// What was typed at a plain prompt since the last Enter; `None` once
+    /// keys that edit the line elsewhere (arrows, Tab) make it unreliable.
+    line: Option<String>,
+    /// The application (saving, downloads, environments).
+    app: Option<AppController>,
+    /// The device's haptics, screen and file picker.
+    device_ui: Option<Arc<dyn TerminalDevice>>,
+    /// Where the file picker leaves a chosen script.
+    picked_dir: Option<std::path::PathBuf>,
+    /// The screen is being kept awake.
+    awake: bool,
+    /// When the toast goes away.
+    toast_until: Option<Timestamp>,
 }
 
 /// "3" for session id 3, for the log.
@@ -179,8 +231,14 @@ fn log_changes(before: &[(SessionId, SessionState)], after: &Sessions) {
             (SessionState::Starting, Some(_)) => {
                 tracing::info!(target: "pd::session", "session {n} restarting");
             }
+            (SessionState::Running, Some(SessionState::Paused)) => {
+                tracing::info!(target: "pd::session", "session {n} resumed");
+            }
             (SessionState::Running, _) => {
                 tracing::info!(target: "pd::session", "session {n} running");
+            }
+            (SessionState::Paused, _) => {
+                tracing::info!(target: "pd::session", "session {n} paused");
             }
             (SessionState::Exited(_), _) => {
                 tracing::info!(target: "pd::session", "session {n} {}", info.state);
@@ -226,8 +284,12 @@ impl State {
 
     /// Fits the grid to `width` × `height` logical pixels.
     fn fit(&mut self, width: f32, height: f32) {
+        self.area = (width, height);
         let scale = self.scale();
-        if let Err(e) = self.renderer.set_font(DEFAULT_FONT_PX, scale) {
+        if let Err(e) = self
+            .renderer
+            .set_font(f32::from(self.settings.font_px), scale)
+        {
             tracing::warn!(target: "pd::terminal", "font: {e}");
             return;
         }
@@ -267,7 +329,7 @@ impl State {
     /// title. Returns whether the tabs need showing again.
     fn sync(sessions: &mut Sessions, id: SessionId, console: &mut Console) -> bool {
         let mut changed = false;
-        if let (Some(to), Some(info)) = (state_of(console.status()), sessions.get(id))
+        if let (Some(to), Some(info)) = (state_of(console), sessions.get(id))
             && info.state != to
             && info.state.can_transition_to(&to)
         {
@@ -313,17 +375,45 @@ impl State {
             .list()
             .iter()
             .map(|info| TerminalTab {
-                title: SharedString::from(info.title.as_str()),
+                title: SharedString::from(
+                    self.names
+                        .get(&info.id)
+                        .map_or(info.title.as_str(), String::as_str),
+                ),
                 active: Some(info.id) == self.front,
                 live: info.state.is_live(),
+                state: presenter::tab_state(&info.state),
+                shell: SharedString::from(presenter::tab_detail(
+                    &info.state,
+                    &info.environment.name,
+                )),
+                kind: presenter::kind_of(&info.environment.kind),
             })
             .collect();
         w.set_terminal_tabs(ModelRc::new(VecModel::from(tabs)));
         w.set_terminal_can_open_tab(self.environment.is_some() && self.sessions.can_open());
+        self.publish_front();
+    }
+
+    /// A terminal for a new session, with the user's scrollback and cursor.
+    fn fresh_terminal(&self, cols: usize, lines: usize) -> Terminal {
+        let mut t = Terminal::with_scrollback(
+            cols,
+            lines,
+            usize::try_from(self.settings.scrollback).unwrap_or(usize::MAX),
+        );
+        t.screen_mut()
+            .set_default_cursor_shape(cursor_shape(&self.settings));
+        t
     }
 
     /// Starts the program of the front session (again).
     fn start_front(&mut self) {
+        self.start_front_with(SpawnRequest::default());
+    }
+
+    /// Starts `request` as the front session's program.
+    fn start_front_with(&mut self, request: SpawnRequest) {
         let Some(id) = self.front else {
             return;
         };
@@ -340,8 +430,12 @@ impl State {
         {
             let _ = self.sessions.transition(id, SessionState::Starting);
         }
-        self.console
-            .start(&Launch(env.as_ref()), SpawnRequest::default(), wake);
+        self.console.start(&Launch(env.as_ref()), request, wake);
+        self.started.insert(id, self.clock.now());
+        self.cpu_sample = None;
+        if self.stopping == Some(id) {
+            self.stopping = None;
+        }
         Self::sync(&mut self.sessions, id, &mut self.console);
         self.publish_tabs();
         self.redraw();
@@ -356,8 +450,20 @@ impl State {
 
     /// Opens a new session in `env` and puts it in front.
     fn open_tab_in(&mut self, env: Arc<dyn ExecutionEnvironment>) {
+        self.open_tab_with(env, SpawnRequest::default(), None);
+    }
+
+    /// Opens a session running `request` in `env`, named `name`, in front.
+    /// Returns whether it opened.
+    fn open_tab_with(
+        &mut self,
+        env: Arc<dyn ExecutionEnvironment>,
+        request: SpawnRequest,
+        name: Option<String>,
+    ) -> bool {
         if !self.sessions.can_open() {
-            return;
+            self.toast("Eight terminals are open: close one first");
+            return false;
         }
         self.next_id += 1;
         let id = SessionId::from_u128(self.next_id);
@@ -366,17 +472,21 @@ impl State {
             .open(id, env.describe(), self.clock.now())
             .is_err()
         {
-            return;
+            return false;
         }
         self.session_envs.insert(id, env);
+        if let Some(name) = name.filter(|n| !n.trim().is_empty()) {
+            self.names.insert(id, name.trim().to_owned());
+        }
         let (cols, lines) = self.grid;
-        let fresh = Console::new(Terminal::new(cols, lines));
+        let fresh = Console::new(self.fresh_terminal(cols, lines));
         let behind = std::mem::replace(&mut self.console, fresh);
         if let Some(old) = self.front.replace(id) {
             self.background.insert(old, behind);
         }
         self.renderer.invalidate();
-        self.start_front();
+        self.start_front_with(request);
+        true
     }
 
     /// Puts session `id` in front.
@@ -392,6 +502,9 @@ impl State {
             self.background.insert(old, behind);
         }
         self.gestures = Gestures::default();
+        self.found.clear();
+        self.cpu_sample = None;
+        self.line = Some(String::new());
         self.renderer.invalidate();
         self.publish_tabs();
         self.redraw();
@@ -416,13 +529,18 @@ impl State {
             return;
         }
         self.session_envs.remove(&id);
+        self.names.remove(&id);
+        self.started.remove(&id);
+        if self.stopping == Some(id) {
+            self.stopping = None;
+        }
         if self.front == Some(id) {
             let next = self.sessions.active().map(|s| s.id);
             let replacement = next
                 .and_then(|n| self.background.remove(&n))
                 .unwrap_or_else(|| {
                     let (cols, lines) = self.grid;
-                    let mut t = Terminal::new(cols, lines);
+                    let mut t = self.fresh_terminal(cols, lines);
                     t.feed(NO_SESSIONS);
                     Console::new(t)
                 });
@@ -450,6 +568,9 @@ impl State {
         let mut tabs_changed = false;
         if self.console.pump() {
             self.blink_on = true;
+            if self.settings.follow_output && !self.console.terminal.screen().has_selection() {
+                self.console.terminal.screen_mut().scroll_to_bottom();
+            }
             if let Some(id) = self.front {
                 tabs_changed |= Self::sync(&mut self.sessions, id, &mut self.console);
             }
@@ -459,6 +580,12 @@ impl State {
             if console.pump() {
                 tabs_changed |= Self::sync(&mut self.sessions, *id, console);
             }
+        }
+        if let Some(id) = self.stopping
+            && !self.sessions.get(id).is_some_and(|i| i.state.is_live())
+        {
+            self.stopping = None;
+            tabs_changed = true;
         }
         if tabs_changed {
             self.publish_tabs();
@@ -480,6 +607,7 @@ impl State {
 
     fn key(&mut self, text: &str, mods: Modifiers) -> bool {
         self.pristine = None;
+        self.observe_key(text, mods);
         let latched = self.take_latched();
         let mods = Modifiers {
             ctrl: mods.ctrl || latched.ctrl,
@@ -739,6 +867,7 @@ thread_local! {
     static STATE: RefCell<Option<Rc<RefCell<State>>>> = const { RefCell::new(None) };
     static BLINK_TIMER: Timer = Timer::default();
     static LONG_PRESS_TIMER: Timer = Timer::default();
+    static STATS_TIMER: Timer = Timer::default();
 }
 
 fn with_state(f: impl FnOnce(&mut State)) {
@@ -758,6 +887,7 @@ fn wake() {
 /// Connects the workspace terminal to the window (UI thread).
 ///
 /// `report` receives the open sessions whenever they change.
+#[allow(clippy::too_many_lines)] // one callback per screen action
 pub(crate) fn install(
     window: &AppWindow,
     tokens: &ThemeTokens,
@@ -765,10 +895,12 @@ pub(crate) fn install(
     clock: Arc<dyn Clock>,
 ) {
     let scale = window.window().scale_factor();
+    let theme_colours = palette_from_tokens(tokens);
+    let settings = TerminalSettings::default();
     let renderer = match TerminalRenderer::new(
-        DEFAULT_FONT_PX,
+        f32::from(settings.font_px),
         scale,
-        palette_from_tokens(tokens),
+        theme_colours.clone(),
         native_clock,
     ) {
         Ok(r) => r,
@@ -803,6 +935,28 @@ pub(crate) fn install(
         reported: Vec::new(),
         pristine: None,
         logged: Vec::new(),
+        device: None,
+        names: HashMap::new(),
+        started: HashMap::new(),
+        cpu_sample: None,
+        cpu_pct: 0.0,
+        stats: None,
+        stopping: None,
+        found: Vec::new(),
+        found_at: 0,
+        settings,
+        theme_colours,
+        area: (0.0, 0.0),
+        history: History::default(),
+        history_rows: Vec::new(),
+        scripts: ScriptLibrary::default(),
+        script_rows: Vec::new(),
+        line: Some(String::new()),
+        app: None,
+        device_ui: None,
+        picked_dir: None,
+        awake: false,
+        toast_until: None,
     }));
     state.borrow_mut().redraw();
 
@@ -854,6 +1008,7 @@ pub(crate) fn install(
             s.redraw();
         });
     });
+    install_screen(window);
     BLINK_TIMER.with(|t| {
         t.start(TimerMode::Repeated, BLINK, || {
             with_state(|s| {
@@ -862,7 +1017,40 @@ pub(crate) fn install(
             });
         });
     });
+    STATS_TIMER.with(|t| {
+        t.start(TimerMode::Repeated, Duration::from_secs(1), || {
+            with_state(State::tick);
+        });
+    });
     STATE.with(|cell| *cell.borrow_mut() = Some(state));
+}
+
+/// The Terminal screen's toolbar, search, command line and sheets.
+fn install_screen(window: &AppWindow) {
+    let t = window.global::<PdTerminal<'_>>();
+    t.on_pause_resume(|| with_state(State::pause_resume));
+    t.on_stop(|| with_state(State::stop));
+    t.on_copy_all(|| with_state(State::copy_all));
+    t.on_clear(|| with_state(State::clear));
+    t.on_search(|q| with_state(|s| s.search(&q)));
+    t.on_search_step(|step| with_state(|s| s.search_step(step)));
+    t.on_search_closed(|| with_state(State::search_closed));
+    t.on_command(|text| with_state(|s| s.command(&text)));
+    t.on_renamed(|i, name| with_state(|s| s.rename(i, &name)));
+    t.on_key_feedback(|| with_state(|s| s.key_feedback()));
+    t.on_sheet_opened(|sheet| with_state(|s| s.sheet_opened(sheet)));
+    t.on_setting(|name, value| with_state(|s| s.setting(&name, value)));
+    t.on_history_changed(|_, _| with_state(State::publish_history));
+    t.on_history_copy(|i| with_state(|s| s.history_copy(i)));
+    t.on_history_run(|i| with_state(|s| s.history_run(i)));
+    t.on_history_clear(|| with_state(State::history_clear));
+    t.on_import_pick(|| with_state(State::import_pick));
+    t.on_import_path_read(|p| with_state(|s| s.import_path(&p)));
+    t.on_import_paste(|n| with_state(|s| s.import_paste(&n)));
+    t.on_import_fetch(|a| with_state(|s| s.import_fetch(&a)));
+    t.on_script_run(|i| with_state(|s| s.script_run_at(i)));
+    t.on_script_delete(|i| with_state(|s| s.script_delete(i)));
+    t.on_kill_process(|pid| with_state(|s| s.kill_process(pid)));
 }
 
 /// Runs sessions in `environment` in the workspace terminal and opens the
@@ -871,9 +1059,10 @@ pub fn attach(environment: Arc<dyn ExecutionEnvironment>) {
     with_state(|s| {
         let d = environment.describe();
         tracing::info!(target: "pd::terminal", "terminal environment: {} ({})", d.name, d.kind);
+        s.device = Some(environment.clone());
         // The demo is not a session: leave it behind.
         let (cols, lines) = s.grid;
-        s.console = Console::new(Terminal::new(cols, lines));
+        s.console = Console::new(s.fresh_terminal(cols, lines));
         s.environment = Some(environment);
         s.open_tab();
         s.pristine = s.front;
@@ -889,7 +1078,7 @@ pub fn open_in(environment: Arc<dyn ExecutionEnvironment>) {
         if s.front.is_none() && s.environment.is_none() {
             // The demo is not a session: leave it behind.
             let (cols, lines) = s.grid;
-            s.console = Console::new(Terminal::new(cols, lines));
+            s.console = Console::new(s.fresh_terminal(cols, lines));
         }
         s.open_tab_in(environment);
     });
@@ -911,7 +1100,7 @@ pub fn use_for_new_tabs(environment: Arc<dyn ExecutionEnvironment>) {
         if s.environment.is_none() && s.front.is_none() {
             // The demo is not a session: leave it behind.
             let (cols, lines) = s.grid;
-            s.console = Console::new(Terminal::new(cols, lines));
+            s.console = Console::new(s.fresh_terminal(cols, lines));
             s.environment = Some(environment);
             s.open_tab();
             return;
@@ -934,8 +1123,62 @@ pub fn use_for_new_tabs(environment: Arc<dyn ExecutionEnvironment>) {
 /// Follows the theme (called on every step of a theme transition).
 pub(crate) fn set_tokens(tokens: &ThemeTokens) {
     with_state(|s| {
-        s.renderer.set_colours(palette_from_tokens(tokens));
+        s.theme_colours = palette_from_tokens(tokens);
+        if s.settings.colours == pd_app::terminal::TerminalColours::FollowTheme {
+            s.renderer.set_colours(s.theme_colours.clone());
+        }
         s.redraw();
+    });
+}
+
+/// Connects the Terminal to the application: its saved settings, history
+/// and scripts are read, and later changes saved (UI thread).
+pub(crate) fn connect_app(app: AppController) {
+    for key in [
+        pd_app::terminal::TERMINAL_SETTINGS_KEY,
+        pd_app::terminal::HISTORY_KEY,
+        pd_app::terminal::SCRIPTS_KEY,
+    ] {
+        app.load_terminal(key, move |bytes| {
+            let _ = slint::invoke_from_event_loop(move || with_state(|s| s.loaded(key, bytes)));
+        });
+    }
+    with_state(|s| s.app = Some(app));
+}
+
+/// Gives the Terminal the device's haptics, screen and file picker, and the
+/// folder the picker copies chosen files into (UI thread).
+pub fn attach_terminal_device(device: Arc<dyn TerminalDevice>, picked_dir: std::path::PathBuf) {
+    with_state(|s| {
+        s.device_ui = Some(device);
+        s.picked_dir = Some(picked_dir);
+    });
+}
+
+/// The device's own environment, for the New terminal sheet: its shell's
+/// name and kind (0 this device, 2 a remote machine).
+pub(crate) fn device_tile() -> Option<(String, i32)> {
+    let state = STATE.with(|cell| cell.borrow().clone())?;
+    let s = state.borrow();
+    let d = s.device.as_ref()?.describe();
+    Some((d.name, presenter::kind_of(&d.kind)))
+}
+
+/// The device's own environment, if attached.
+pub(crate) fn device_environment() -> Option<Arc<dyn ExecutionEnvironment>> {
+    let state = STATE.with(|cell| cell.borrow().clone())?;
+    state.borrow().device.clone()
+}
+
+/// Opens a terminal from the New terminal sheet (UI thread).
+pub(crate) fn create(environment: Arc<dyn ExecutionEnvironment>, name: &str, folder: &str) {
+    with_state(|s| {
+        if s.front.is_none() && s.environment.is_none() {
+            // The demo is not a session: leave it behind.
+            let (cols, lines) = s.grid;
+            s.console = Console::new(s.fresh_terminal(cols, lines));
+        }
+        s.create(environment, name, folder);
     });
 }
 

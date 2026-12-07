@@ -22,8 +22,8 @@ mod terminal;
 pub use cell::{Cell, Flags, Pen, Row};
 pub use color::{Color, Palette, Rgb, xterm_256};
 pub use screen::{
-    CursorShape, CursorView, DEFAULT_SCROLLBACK, Damage, MAX_COLS, MAX_LINES, Modes, MouseMode,
-    Screen,
+    CursorShape, CursorView, DEFAULT_SCROLLBACK, Damage, Found, MAX_COLS, MAX_LINES, Modes,
+    MouseMode, Screen,
 };
 pub use selection::{Point, Selection, SelectionKind};
 pub use terminal::Terminal;

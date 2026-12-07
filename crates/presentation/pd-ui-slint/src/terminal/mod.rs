@@ -8,9 +8,11 @@
 pub mod console;
 pub mod gesture;
 pub mod keys;
+pub mod presenter;
 mod raster;
 #[cfg(test)]
 mod tests;
+pub mod tiles;
 pub(crate) mod workspace;
 
 pub use workspace::{DEMO, attach, frame_summary, open_in};

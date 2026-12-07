@@ -22,6 +22,7 @@ pub mod self_check;
 pub mod sessions;
 pub mod settings;
 mod snapshot;
+pub mod terminal;
 pub mod toolchains;
 
 pub use controller::{AppCommand, AppController, AppPorts, work_notice};

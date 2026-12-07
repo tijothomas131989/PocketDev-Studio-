@@ -863,3 +863,83 @@ fn focus_reports() {
     assert_eq!(encode_focus(true, &m), b"\x1b[I");
     assert_eq!(encode_focus(false, &m), b"\x1b[O");
 }
+
+#[test]
+fn all_text_joins_wrapped_lines_and_includes_the_history() {
+    let mut t = term(5, 2);
+    t.feed(b"one\r\ntwo\r\nabcdefg\r\nend");
+    // "one" and "two" scrolled into the history; "abcdefg" wrapped.
+    assert_eq!(t.screen().all_text(), "one\ntwo\nabcdefg\nend");
+}
+
+#[test]
+fn find_reports_matches_oldest_first_ignoring_case() {
+    let mut t = term(10, 2);
+    t.feed(b"Error one\r\nok\r\nan error\r\n");
+    let found = t.screen().find("ERROR");
+    assert_eq!(found.len(), 2);
+    assert_eq!((found[0].line, found[0].col, found[0].width), (0, 0, 5));
+    assert_eq!((found[1].line, found[1].col), (2, 3));
+    assert!(t.screen().find("").is_empty());
+}
+
+#[test]
+fn reveal_scrolls_to_a_match_and_selects_it() {
+    let mut t = term(10, 2);
+    t.feed(b"needle\r\na\r\nb\r\nc");
+    let found = t.screen().find("needle");
+    assert!(t.screen_mut().reveal(found[0]));
+    assert!(t.screen().display_offset() > 0);
+    assert_eq!(t.screen().selection_text().as_deref(), Some("needle"));
+}
+
+#[test]
+fn clear_all_empties_the_screen_and_the_history() {
+    let mut t = term(10, 2);
+    t.feed(b"a\r\nb\r\nc\r\nd");
+    assert!(t.screen().history_len() > 0);
+    t.clear_all();
+    assert_eq!(t.screen().history_len(), 0);
+    assert_eq!(t.screen().all_text(), "");
+    t.feed(b"x");
+    assert_eq!(row(&t, 0), "x");
+}
+
+#[test]
+fn the_users_cursor_is_the_default_a_program_can_override_and_restore() {
+    let mut t = term(10, 2);
+    t.screen_mut().set_default_cursor_shape(CursorShape::Bar);
+    assert_eq!(
+        t.screen().cursor_view().map(|c| c.shape),
+        Some(CursorShape::Bar)
+    );
+    t.feed(b"\x1b[2 q");
+    assert_eq!(
+        t.screen().cursor_view().map(|c| c.shape),
+        Some(CursorShape::Block)
+    );
+    // The user's choice does not override the program's.
+    t.screen_mut()
+        .set_default_cursor_shape(CursorShape::Underline);
+    assert_eq!(
+        t.screen().cursor_view().map(|c| c.shape),
+        Some(CursorShape::Block)
+    );
+    t.feed(b"\x1b[0 q");
+    assert_eq!(
+        t.screen().cursor_view().map(|c| c.shape),
+        Some(CursorShape::Underline)
+    );
+}
+
+#[test]
+fn a_smaller_scrollback_drops_the_oldest_lines() {
+    let mut t = term(10, 2);
+    t.feed(b"1\r\n2\r\n3\r\n4\r\n5\r\n6");
+    assert_eq!(t.screen().history_len(), 4);
+    t.screen_mut().set_scrollback(2);
+    assert_eq!(t.screen().history_len(), 2);
+    assert_eq!(t.screen().all_text(), "3\n4\n5\n6");
+    t.feed(b"\r\n7");
+    assert_eq!(t.screen().history_len(), 2);
+}

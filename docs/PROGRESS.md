@@ -2210,3 +2210,61 @@ clippy with its `cfg` pointed at Linux.
     a page opened from the bottom bar;
   - the emulator smoke test now presses Back, opens the app again, and checks that
     the same process is back in front.
+
+### U4 — The Terminal screen (2026-12-07)
+
+- **Screen:** `ui/screens/terminal.slint` replaces the old workspace page. From the top:
+  - a find row (Search), with the match count and next / previous;
+  - the tab strip: per tab, its kind's icon, a state dot (lime running, amber paused,
+    grey stopped, red failed), its name and shell, and **×**. A long press renames a
+    tab. Closing a tab whose program is running asks first. **+** opens New terminal.
+    At most 8 tabs;
+  - the toolbar: Pause/Resume (Start for a stopped tab), Stop, Add, Copy all, Import,
+    Inspect, Settings, History, Clear;
+  - the terminal card: run state and uptime, "shell · arch · cols×rows", the screen,
+    the extra keys and a command line with Enter;
+  - the "Resource use" strip: CPU, memory, PID and uptime, every second.
+  - **Expand** is full screen: the app bar, rail and bottom bar hide; Back leaves it.
+- **Signals:** Pause, Resume and Stop go to every process in the terminal's session
+  (found through `/proc`), because jobs have their own process groups. Stop sends
+  INT, then TERM after 1.2 s, then KILL after 1.5 s; after 2 s the tab is marked
+  Stopped whatever the program does. Where there are no signals (web), Stop sends
+  Ctrl+C, then ends the session.
+- **Stats:** `ProcessStats` reads CPU time, memory, the working directory and the
+  environment from `/proc`; under proot it reads the shell, not proot.
+- **Domain:** the screen's default cursor shape and scrollback size can be set
+  (DECSCUSR 0 returns to the user's choice).
+- **Tests:** `tests/terminal_screen.rs` drives the whole screen with a fake shell;
+  `tests/adaptive_layout.rs` checks the screen from 360 to 1800 px and full screen.
+
+### U5 — The Terminal's sheets (2026-12-07)
+
+- **New terminal:** a tile per environment (this device, then each installed Linux),
+  a name and the start folder (`~` or a folder typed in). **Create terminal** opens
+  the tab and changes to the folder.
+- **Import script:**
+  - **Device:** Android's document picker (`PickerActivity`, `ACTION_OPEN_DOCUMENT`).
+    The file is copied into the app's `picked/` folder and read from there.
+  - **Paste:** text, from the clipboard or typed;
+  - **Path:** a file already in the app's reach (also how the desktop imports);
+  - **GitHub:** a `raw.githubusercontent.com` or `gist.githubusercontent.com` URL,
+    fetched over https, at most 100 KiB.
+  - Scripts are kept in encrypted storage (at most 64). **Run** opens a new tab that
+    copies the script to `~/scripts` (executable if asked) and runs it with `bash`,
+    `python3`, `zsh`, `node`, and so on, by extension. "Run after import" does this
+    straight away. The exit code shows on the tab.
+- **Inspector:** platform, shell, PID, uptime, size and encoding; CPU and memory bars;
+  the process list with **Kill** per process; the working directory; the
+  environment variables, with secrets (`TOKEN`, `KEY`, `PASSWORD`, …) masked.
+- **Settings,** kept in encrypted storage: font size, colours (App theme,
+  Midnight, Matrix, Sunset), cursor (block, bar, underline), haptics on keys, keep
+  the screen on, follow output, scrollback (1,000 to 50,000 lines), and where new
+  terminals open.
+- **History:** commands typed on the command line (or with Enter at a plain prompt),
+  at most 500, searchable, filtered by tab; Copy, Run again, and Clear. Lines that
+  look like secrets are not kept.
+- **Android bridge:** `haptic`, `keepScreenOn` and `pickFile` in `PocketDevBridge`.
+- **Tests:** the sheets are covered by `tests/terminal_screen.rs`, and the records'
+  formats by unit tests in `pd-app` (the install line is run in a real `sh`).
+- **Not yet:** a native file dialog on the desktop (use Path); pausing under proot
+  is to be confirmed on a real phone.

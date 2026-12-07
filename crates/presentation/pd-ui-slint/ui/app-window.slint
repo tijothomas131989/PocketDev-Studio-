@@ -13,7 +13,8 @@ import { ColorSchemeSync, PdIconName, PocketDevTopBar, TerminalTab } from "theme
 import { NavDestination, PdRoute, PocketDevBottomNavigation, PocketDevNavigationDrawer, PocketDevNavigationRail } from "shell/navigation.slint";
 import { AddSheet, QuickActionsSheet } from "shell/sheet.slint";
 import { HomeScreen } from "screens/home.slint";
-import { WorkspaceScreen } from "screens/workspace.slint";
+import { PdTerminal, TerminalEnvTile, TerminalFact, TerminalHistoryRow, TerminalProcessRow, TerminalScreen, TerminalScriptRow } from "screens/terminal.slint";
+import { HistorySheet, ImportSheet, InspectorSheet, NewTerminalSheet, TerminalSettingsSheet } from "screens/terminal-sheets.slint";
 import { AppearanceScreen, FamilyChip } from "screens/appearance.slint";
 import { CapabilityRow, CheckRow, DiagnosticsScreen, IncidentRow, SessionRow, LogChip, LogLineRow } from "screens/diagnostics.slint";
 import { EnvironmentRow, EnvironmentsScreen } from "screens/environments.slint";
@@ -25,7 +26,7 @@ import { PermissionRow, PermissionsScreen, SplashScreen } from "screens/permissi
 import { SetupRow, SetupScreen } from "screens/setup.slint";
 
 // Rust needs these to apply tokens, settings and view models.
-export { PocketDevTheme, PdRoute, PdLayout, PdMetrics, PdMotion, PdType, WindowSizeClass, NavDestination, FamilyChip, CapabilityRow, CheckRow, IncidentRow, SessionRow, ToolchainRow, EnvironmentRow, LogChip, LogLineRow, TerminalTab }
+export { PocketDevTheme, PdRoute, PdLayout, PdMetrics, PdMotion, PdType, WindowSizeClass, NavDestination, FamilyChip, CapabilityRow, CheckRow, IncidentRow, SessionRow, ToolchainRow, EnvironmentRow, LogChip, LogLineRow, TerminalTab, PdTerminal, TerminalEnvTile, TerminalFact, TerminalHistoryRow, TerminalProcessRow, TerminalScriptRow }
 
 export component AppWindow inherits Window {
     in property <string> app-version;
@@ -201,6 +202,8 @@ export component AppWindow inherits Window {
     changed route => {
         root.quick-actions-open = false;
         root.add-open = false;
+        PdTerminal.sheet = 0;
+        PdTerminal.dialog = 0;
         // The page that had the focus is gone: Back must still arrive. A
         // navigation item keeps its focus (arrow keys go on from there),
         // and it is inside the Back handler too.
@@ -209,6 +212,8 @@ export component AppWindow inherits Window {
         }
         root.nav-focused = false;
     }
+    // The Terminal is in full screen.
+    property <bool> terminal-full-screen: root.route == PdRoute.terminal && PdTerminal.expanded;
     // The route is changing from a navigation item, which has the focus.
     private property <bool> nav-focused;
     function navigate-from-bar(i: int) {
@@ -226,6 +231,25 @@ export component AppWindow inherits Window {
             root.quick-actions-open = false;
             root.add-open = false;
             return true;
+        }
+        if root.route == PdRoute.terminal {
+            if PdTerminal.dialog != 0 {
+                PdTerminal.dialog = 0;
+                return true;
+            }
+            if PdTerminal.sheet != 0 {
+                PdTerminal.sheet = 0;
+                return true;
+            }
+            if PdTerminal.searching {
+                PdTerminal.searching = false;
+                PdTerminal.search-closed();
+                return true;
+            }
+            if PdTerminal.expanded {
+                PdTerminal.expanded = false;
+                return true;
+            }
         }
         if root.first-run-gate == 0 && root.back-route >= 0 {
             root.navigate(root.back-route);
@@ -291,8 +315,11 @@ export component AppWindow inherits Window {
             // bottom navigation, the content keeps clear of the bottom one.
             padding-left: root.insets.left;
             padding-right: root.insets.right;
-            padding-bottom: PdLayout.uses-bottom-bar ? 0 : root.insets.bottom;
-            PocketDevTopBar {
+            padding-bottom: PdLayout.uses-bottom-bar && !root.terminal-full-screen ? 0 : root.insets.bottom;
+            // Full screen (the Terminal's Expand): no bars; the content
+            // keeps clear of the status bar itself.
+            padding-top: root.terminal-full-screen ? root.insets.top : 0;
+            if !root.terminal-full-screen: PocketDevTopBar {
                 inset-top: root.insets.top;
                 title: root.page-title;
                 // Back on a Settings page; otherwise the drawer's toggle.
@@ -313,13 +340,13 @@ export component AppWindow inherits Window {
                 trailing-clicked => { root.quick-actions-open = true; }
             }
             HorizontalLayout {
-                if PdLayout.uses-rail: PocketDevNavigationRail {
+                if PdLayout.uses-rail && !root.terminal-full-screen: PocketDevNavigationRail {
                     destinations: root.destinations;
                     current: root.destination;
                     navigate(i) => { root.navigate-from-bar(i); }
                     add => { root.add-open = true; }
                 }
-                if PdLayout.uses-drawer: PocketDevNavigationDrawer {
+                if PdLayout.uses-drawer && !root.terminal-full-screen: PocketDevNavigationDrawer {
                     destinations: root.destinations;
                     current: root.destination;
                     collapsed: root.drawer-collapsed;
@@ -351,25 +378,24 @@ export component AppWindow inherits Window {
                         description: "Ask the on-device assistant about your code, errors and terminal output.";
                         stage: "Comes with the assistant stages.";
                     }
-                    if root.route == PdRoute.terminal: WorkspaceScreen {
-                        window-width: root.width;
-                        terminal-rows: root.terminal-rows;
-                        terminal-cell-height: root.terminal-cell-height;
-                        terminal-text: root.terminal-text;
-                        terminal-grid-resized(w, h) => { root.terminal-grid-resized(w, h); }
-                        terminal-key(text, ctrl, alt, shift, meta) => { root.terminal-key(text, ctrl, alt, shift, meta) }
-                        terminal-pointer(kind, button, x, y, mods, touch) => { root.terminal-pointer(kind, button, x, y, mods, touch); }
-                        terminal-scroll(rows, x, y, mods) => { root.terminal-scroll(rows, x, y, mods); }
-                        terminal-extra-keys: root.terminal-extra-keys;
-                        terminal-ctrl-latched: root.terminal-ctrl-latched;
-                        terminal-alt-latched: root.terminal-alt-latched;
-                        terminal-extra-key(id) => { root.terminal-extra-key(id); }
-                        terminal-tabs: root.terminal-tabs;
-                        terminal-can-open-tab: root.terminal-can-open-tab;
-                        terminal-tab-selected(i) => { root.terminal-tab-selected(i); }
-                        terminal-tab-closed(i) => { root.terminal-tab-closed(i); }
-                        terminal-new-tab => { root.terminal-new-tab(); }
-                        terminal-focus-changed(on) => { root.terminal-focus-changed(on); }
+                    if root.route == PdRoute.terminal: TerminalScreen {
+                        rows: root.terminal-rows;
+                        cell-height: root.terminal-cell-height;
+                        text: root.terminal-text;
+                        grid-resized(w, h) => { root.terminal-grid-resized(w, h); }
+                        key(text, ctrl, alt, shift, meta) => { root.terminal-key(text, ctrl, alt, shift, meta) }
+                        pointer(kind, button, x, y, mods, touch) => { root.terminal-pointer(kind, button, x, y, mods, touch); }
+                        scroll(rows, x, y, mods) => { root.terminal-scroll(rows, x, y, mods); }
+                        extra-keys: root.terminal-extra-keys;
+                        ctrl-latched: root.terminal-ctrl-latched;
+                        alt-latched: root.terminal-alt-latched;
+                        extra-key(id) => { root.terminal-extra-key(id); }
+                        tabs: root.terminal-tabs;
+                        can-open-tab: root.terminal-can-open-tab;
+                        tab-selected(i) => { root.terminal-tab-selected(i); }
+                        tab-closed(i) => { root.terminal-tab-closed(i); }
+                        new-tab => { root.terminal-new-tab(); }
+                        focus-changed(on) => { root.terminal-focus-changed(on); }
                     }
                     if root.route == PdRoute.notes: ComingScreen {
                         icon: PdIconName.note;
@@ -462,7 +488,7 @@ export component AppWindow inherits Window {
                     }
                 }
             }
-            if PdLayout.uses-bottom-bar: PocketDevBottomNavigation {
+            if PdLayout.uses-bottom-bar && !root.terminal-full-screen: PocketDevBottomNavigation {
                 destinations: root.destinations;
                 current: root.destination;
                 widest-label: root.widest-label;
@@ -536,12 +562,53 @@ export component AppWindow inherits Window {
             close => { root.add-open = false; }
             new-terminal => {
                 root.navigate(PdRoute.terminal);
-                root.terminal-new-tab();
+                PdTerminal.sheet = 1;
+                PdTerminal.sheet-opened(1);
             }
             install-environment => { root.navigate(PdRoute.environments); }
             install-runtime => { root.navigate(PdRoute.runtimes); }
-            // U5 brings the import sheet; until then, the terminal.
-            import-script => { root.navigate(PdRoute.terminal); }
+            import-script => {
+                root.navigate(PdRoute.terminal);
+                PdTerminal.sheet = 2;
+                PdTerminal.sheet-opened(2);
+            }
+        }
+
+        // The Terminal's sheets (U5).
+        if root.route == PdRoute.terminal && PdTerminal.sheet == 1: NewTerminalSheet {
+            width: root.width;
+            height: root.height;
+            inset-top: root.insets.top;
+            inset-bottom: root.insets.bottom;
+            close => { PdTerminal.sheet = 0; }
+        }
+        if root.route == PdRoute.terminal && PdTerminal.sheet == 2: ImportSheet {
+            width: root.width;
+            height: root.height;
+            inset-top: root.insets.top;
+            inset-bottom: root.insets.bottom;
+            close => { PdTerminal.sheet = 0; }
+        }
+        if root.route == PdRoute.terminal && PdTerminal.sheet == 3: InspectorSheet {
+            width: root.width;
+            height: root.height;
+            inset-top: root.insets.top;
+            inset-bottom: root.insets.bottom;
+            close => { PdTerminal.sheet = 0; }
+        }
+        if root.route == PdRoute.terminal && PdTerminal.sheet == 4: TerminalSettingsSheet {
+            width: root.width;
+            height: root.height;
+            inset-top: root.insets.top;
+            inset-bottom: root.insets.bottom;
+            close => { PdTerminal.sheet = 0; }
+        }
+        if root.route == PdRoute.terminal && PdTerminal.sheet == 5: HistorySheet {
+            width: root.width;
+            height: root.height;
+            inset-top: root.insets.top;
+            inset-bottom: root.insets.bottom;
+            close => { PdTerminal.sheet = 0; }
         }
     }
 }

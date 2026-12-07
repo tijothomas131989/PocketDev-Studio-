@@ -128,6 +128,16 @@ pub(crate) struct Saved {
     origin: bool,
 }
 
+/// A match of [`Screen::find`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Found {
+    /// The line in the history and screen, 0 being the oldest kept.
+    pub line: usize,
+    pub col: usize,
+    /// Columns it covers.
+    pub width: usize,
+}
+
 /// Where the cursor is drawn, in viewport coordinates.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CursorView {
@@ -179,6 +189,9 @@ pub struct Screen {
     pub(crate) bottom: usize,
     pub(crate) modes: Modes,
     pub(crate) cursor_shape: CursorShape,
+    /// The user's cursor (Terminal settings); a program's `CSI 0 SP q`
+    /// returns to it.
+    pub(crate) default_cursor_shape: CursorShape,
     tabs: Vec<bool>,
     pub(crate) title: String,
     pub(crate) title_changed: bool,
@@ -220,6 +233,7 @@ impl Screen {
             bottom: lines - 1,
             modes: Modes::default(),
             cursor_shape: CursorShape::default(),
+            default_cursor_shape: CursorShape::default(),
             tabs: tab_stops(cols),
             title: String::new(),
             title_changed: false,
@@ -294,6 +308,26 @@ impl Screen {
             .map(|v| self.visible_row(v).text())
             .collect::<Vec<_>>()
             .join("\n")
+    }
+
+    /// Sets the user's cursor shape. A program that chose its own keeps it.
+    pub fn set_default_cursor_shape(&mut self, shape: CursorShape) {
+        if self.cursor_shape == self.default_cursor_shape {
+            self.cursor_shape = shape;
+            self.full = true;
+        }
+        self.default_cursor_shape = shape;
+    }
+
+    /// Keeps at most `lines` lines of scrollback from now on (older ones
+    /// are dropped at once).
+    pub fn set_scrollback(&mut self, lines: usize) {
+        self.history_limit = lines;
+        while self.history.len() > lines {
+            self.history.pop_front();
+        }
+        self.display_offset = self.display_offset.min(self.history.len());
+        self.full = true;
     }
 
     /// The cursor, if it is visible and inside the viewport.
@@ -486,6 +520,105 @@ impl Screen {
             line += 1;
         }
         Some(out)
+    }
+
+    // ---- The whole buffer (U4: copy all, search) ------------------------------
+
+    /// Every line, the history then the screen, as text: wrapped lines are
+    /// joined, trailing blank lines dropped. The main screen's history is
+    /// included even while a full-screen program shows the alternate one.
+    #[must_use]
+    pub fn all_text(&self) -> String {
+        let mut out = String::new();
+        let rows = self.history.iter().chain(self.grid().iter());
+        for row in rows {
+            out.push_str(&row.text());
+            if !row.wrapped {
+                out.push('\n');
+            }
+        }
+        let trimmed = out.trim_end_matches(['\n', ' ']).len();
+        out.truncate(trimmed);
+        out
+    }
+
+    /// Lines in [`Self::all_text`] before trimming: the history and the
+    /// screen's rows.
+    #[must_use]
+    pub fn line_count(&self) -> usize {
+        self.history.len() + self.lines
+    }
+
+    /// Where `query` appears (ignoring case), oldest first: each match's
+    /// line in the history and screen (0 = the oldest kept line), its
+    /// first column, and its width in columns. A match does not cross rows.
+    #[must_use]
+    pub fn find(&self, query: &str) -> Vec<Found> {
+        let needle: Vec<char> = query.chars().flat_map(char::to_lowercase).collect();
+        if needle.is_empty() {
+            return Vec::new();
+        }
+        let mut found = Vec::new();
+        for (index, row) in self.history.iter().chain(self.grid().iter()).enumerate() {
+            // The row's characters, each with its column.
+            let chars: Vec<(usize, char)> = row
+                .cells
+                .iter()
+                .enumerate()
+                .filter(|(_, c)| !c.is_spacer())
+                .flat_map(|(col, c)| c.ch.to_lowercase().map(move |l| (col, l)))
+                .collect();
+            if chars.len() < needle.len() {
+                continue;
+            }
+            for start in 0..=chars.len() - needle.len() {
+                if chars[start..start + needle.len()]
+                    .iter()
+                    .map(|(_, c)| *c)
+                    .eq(needle.iter().copied())
+                {
+                    let col = chars[start].0;
+                    let last = chars[start + needle.len() - 1].0;
+                    let width = if row.cells.get(last).is_some_and(Cell::is_wide) {
+                        last + 2 - col
+                    } else {
+                        last + 1 - col
+                    };
+                    found.push(Found {
+                        line: index,
+                        col,
+                        width,
+                    });
+                }
+            }
+        }
+        found
+    }
+
+    /// Scrolls `found` into view and selects it (the selection is how the
+    /// renderer highlights it). Returns `false` if it is no longer kept.
+    pub fn reveal(&mut self, found: Found) -> bool {
+        if found.line >= self.line_count() {
+            return false;
+        }
+        let history = self.history.len();
+        // Lines from the bottom of the screen to the match.
+        if found.line < history {
+            // Into the history: put the match on the top row.
+            let offset = history - found.line;
+            let delta = isize::try_from(offset).unwrap_or(isize::MAX)
+                - isize::try_from(self.display_offset).unwrap_or(isize::MAX);
+            self.scroll_display(delta);
+        } else {
+            self.scroll_to_bottom();
+        }
+        let v = found.line + self.display_offset - history;
+        if v >= self.lines {
+            return false;
+        }
+        self.start_selection(v, found.col, SelectionKind::Simple);
+        self.extend_selection(v, found.col + found.width.max(1) - 1);
+        true
     }
 
     // ---- Writing (used by the parser) ---------------------------------------
