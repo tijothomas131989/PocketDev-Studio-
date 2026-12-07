@@ -15,6 +15,7 @@ use std::time::Duration;
 
 use pd_core::Timestamp;
 use pd_ports::{CancellationToken, CommandSpec, ExecError, ExecutionEnvironment};
+use pd_session::EnvironmentKind;
 use pd_toolchain::{CATALOGUE, Category, Detection, Toolchain};
 
 /// Longest a probe may run.
@@ -39,6 +40,8 @@ pub struct ToolchainStatus {
 pub struct ToolchainScan {
     /// What the environment calls itself, and where it is ("bash, this device").
     pub environment: String,
+    /// Where it is, without names (for reports).
+    pub kind: EnvironmentKind,
     pub finished_at: Timestamp,
     pub elapsed: Duration,
     /// In catalogue order.

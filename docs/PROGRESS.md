@@ -1225,6 +1225,18 @@ and stop a command together with every process it started.
   - one row per toolchain: ✓ with its version and the program that answered, – "Not found",
     or ! with the reason in the warning colour;
   - a busy indicator while scanning.
+- **Health report:** a TOOLCHAINS section, after OPEN SESSIONS, in the text and in the
+  JSON (`toolchains`: status, environment, scanned_at, reason, items).
+  - The environment is named by its kind only ("remote (gateway)"), never by host, as
+    for sessions. Failure reasons are redacted.
+  - The report copied from the real desktop app read:
+    ```text
+    TOOLCHAINS (3 of 12 found on this device, scanned 2026-12-07T00:34:01.634Z)
+      + Git 2.43.0 (git)
+      - Rust: not found
+      ! Make: make exited with code 2: make: broken install
+    ```
+    (Excerpt: one line of each kind.)
 - **The web gateway's environment** is now named after its host. Logs and the card read
   "127.0.0.1:7681, remote (gateway)", not "remote, remote (gateway)".
 - **Fix (from 2.5):** on the web, every session showed "opened 1970-01-01".

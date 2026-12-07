@@ -15,6 +15,8 @@ use pd_ports::{LogLevel, LogRecord};
 
 use crate::incidents::Incident;
 use crate::snapshot::{AppSnapshot, SelfCheckState};
+use crate::toolchains::ToolchainState;
+use pd_toolchain::Detection;
 
 /// Which build produced the report.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -62,6 +64,93 @@ pub struct ReportSession {
     pub front: bool,
 }
 
+/// One toolchain as reported.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReportToolchain {
+    pub id: &'static str,
+    pub name: &'static str,
+    /// "found", "missing" or "failed".
+    pub status: &'static str,
+    pub version: Option<String>,
+    /// The program that answered (`python3`).
+    pub program: Option<String>,
+    /// Why it failed.
+    pub reason: Option<String>,
+}
+
+/// The Runtime Manager's last scan, as reported. The environment is named
+/// by its kind only ("remote (gateway)"), never by host.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReportToolchains {
+    /// "scanned", "scanning", "failed", "not scanned" or "no environment".
+    pub status: &'static str,
+    pub environment: Option<String>,
+    pub scanned_at: Option<Timestamp>,
+    /// Why the scan failed.
+    pub reason: Option<String>,
+    pub toolchains: Vec<ReportToolchain>,
+}
+
+impl ReportToolchains {
+    fn of(state: &ToolchainState) -> Self {
+        let empty = |status| Self {
+            status,
+            environment: None,
+            scanned_at: None,
+            reason: None,
+            toolchains: Vec::new(),
+        };
+        match state {
+            ToolchainState::NoEnvironment => empty("no environment"),
+            ToolchainState::NotScanned => empty("not scanned"),
+            ToolchainState::Scanning { .. } => empty("scanning"),
+            ToolchainState::Failed { reason, .. } => Self {
+                reason: Some(clean(reason)),
+                ..empty("failed")
+            },
+            ToolchainState::Done(scan) => Self {
+                status: "scanned",
+                environment: Some(scan.kind.to_string()),
+                scanned_at: Some(scan.finished_at),
+                reason: None,
+                toolchains: scan
+                    .toolchains
+                    .iter()
+                    .map(|t| {
+                        let (status, version, program, reason) = match &t.detection {
+                            Detection::Found {
+                                program, version, ..
+                            } => (
+                                "found",
+                                version.map(|v| v.to_string()),
+                                Some(clean(program)),
+                                None,
+                            ),
+                            Detection::Missing => ("missing", None, None, None),
+                            Detection::Failed(why) => ("failed", None, None, Some(clean(why))),
+                        };
+                        ReportToolchain {
+                            id: t.id,
+                            name: t.name,
+                            status,
+                            version,
+                            program,
+                            reason,
+                        }
+                    })
+                    .collect(),
+            },
+        }
+    }
+
+    fn found(&self) -> usize {
+        self.toolchains
+            .iter()
+            .filter(|t| t.status == "found")
+            .count()
+    }
+}
+
 /// A finished, sanitised report.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HealthReport {
@@ -76,6 +165,7 @@ pub struct HealthReport {
     pub incidents: Vec<Incident>,
     /// Open terminal sessions, in tab order.
     pub sessions: Vec<ReportSession>,
+    pub toolchains: ReportToolchains,
     /// Oldest first.
     pub logs: Vec<ReportLog>,
 }
@@ -156,6 +246,7 @@ impl HealthReport {
                     front: s.front,
                 })
                 .collect(),
+            toolchains: ReportToolchains::of(&snapshot.toolchains),
             logs,
         }
     }
@@ -238,6 +329,8 @@ impl HealthReport {
             );
         }
         let _ = writeln!(o);
+        self.toolchains_text(&mut o);
+        let _ = writeln!(o);
         let _ = writeln!(o, "RECENT WARNINGS AND ERRORS ({})", self.logs.len());
         if self.logs.is_empty() {
             let _ = writeln!(o, "  None.");
@@ -253,6 +346,42 @@ impl HealthReport {
             );
         }
         o
+    }
+
+    fn toolchains_text(&self, o: &mut String) {
+        let t = &self.toolchains;
+        match (&t.environment, t.scanned_at) {
+            (Some(env), Some(at)) => {
+                let _ = writeln!(
+                    o,
+                    "TOOLCHAINS ({} of {} found on {env}, scanned {})",
+                    t.found(),
+                    t.toolchains.len(),
+                    at.to_utc_string()
+                );
+            }
+            _ => {
+                let _ = writeln!(o, "TOOLCHAINS ({})", t.status);
+            }
+        }
+        if let Some(r) = &t.reason {
+            let _ = writeln!(o, "  Scan failed: {r}");
+        }
+        for tc in &t.toolchains {
+            let _ = match (tc.status, &tc.version, &tc.program, &tc.reason) {
+                ("found", v, p, _) => writeln!(
+                    o,
+                    "  + {} {} ({})",
+                    tc.name,
+                    v.as_deref().unwrap_or("version unknown"),
+                    p.as_deref().unwrap_or("")
+                ),
+                ("failed", _, _, r) => {
+                    writeln!(o, "  ! {}: {}", tc.name, r.as_deref().unwrap_or("failed"))
+                }
+                _ => writeln!(o, "  - {}: not found", tc.name),
+            };
+        }
     }
 
     /// JSON, for the `.json` export. Stable field names; `format` changes
@@ -325,6 +454,7 @@ impl HealthReport {
             })
             .collect();
         let _ = writeln!(o, "  \"open_sessions\": {},", json_array(&sessions, 4));
+        self.toolchains_json(&mut o);
         let logs: Vec<String> = self
             .logs
             .iter()
@@ -345,6 +475,46 @@ impl HealthReport {
 }
 
 /// A JSON string literal (RFC 8259 escaping).
+fn json_opt(s: Option<&str>) -> String {
+    s.map_or_else(|| "null".to_owned(), json_str)
+}
+
+impl HealthReport {
+    fn toolchains_json(&self, o: &mut String) {
+        let t = &self.toolchains;
+        let items: Vec<String> = t
+            .toolchains
+            .iter()
+            .map(|tc| {
+                format!(
+                    "{{\"id\": {}, \"name\": {}, \"status\": {}, \"version\": {}, \"program\": {}, \"reason\": {}}}",
+                    json_str(tc.id),
+                    json_str(tc.name),
+                    json_str(tc.status),
+                    json_opt(tc.version.as_deref()),
+                    json_opt(tc.program.as_deref()),
+                    json_opt(tc.reason.as_deref())
+                )
+            })
+            .collect();
+        let _ = writeln!(o, "  \"toolchains\": {{");
+        let _ = writeln!(o, "    \"status\": {},", json_str(t.status));
+        let _ = writeln!(
+            o,
+            "    \"environment\": {},",
+            json_opt(t.environment.as_deref())
+        );
+        let _ = writeln!(
+            o,
+            "    \"scanned_at\": {},",
+            json_opt(t.scanned_at.map(Timestamp::to_utc_string).as_deref())
+        );
+        let _ = writeln!(o, "    \"reason\": {},", json_opt(t.reason.as_deref()));
+        let _ = writeln!(o, "    \"items\": {}", json_array(&items, 6));
+        let _ = writeln!(o, "  }},");
+    }
+}
+
 fn json_str(s: &str) -> String {
     let mut o = String::with_capacity(s.len() + 2);
     o.push('"');
@@ -385,6 +555,16 @@ mod tests {
     use crate::snapshot::{CheckResult, SelfCheckReport};
 
     const SECRET: &str = "sk-ant-api03-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+
+    fn toolchain(id: &'static str, detection: Detection) -> crate::ToolchainStatus {
+        let t = pd_toolchain::find(id).unwrap_or_else(|| panic!("{id}"));
+        crate::ToolchainStatus {
+            id,
+            name: t.name,
+            category: t.category,
+            detection,
+        }
+    }
 
     fn sample() -> HealthReport {
         let mut s = AppSnapshot::initial();
@@ -438,6 +618,28 @@ mod tests {
                 front: false,
             },
         ];
+        s.toolchains = ToolchainState::Done(crate::toolchains::ToolchainScan {
+            // The host never reaches a report; the kind does.
+            environment: "devbox.internal:7681, remote (gateway)".into(),
+            kind: EnvironmentKind::RemoteGateway,
+            finished_at: Timestamp::from_unix_millis(9),
+            elapsed: std::time::Duration::ZERO,
+            toolchains: vec![
+                toolchain(
+                    "python",
+                    Detection::Found {
+                        program: "python3".into(),
+                        version: pd_toolchain::Version::parse("3.12.1"),
+                        line: "Python 3.12.1".into(),
+                    },
+                ),
+                toolchain("go", Detection::Missing),
+                toolchain(
+                    "make",
+                    Detection::Failed(format!("make exited with code 2: token={SECRET}")),
+                ),
+            ],
+        });
         let logs = vec![
             LogRecord {
                 at: Timestamp::from_unix_millis(5),
@@ -497,6 +699,14 @@ mod tests {
             "{t}"
         );
         assert!(!t.contains("info lines"), "{t}");
+        let toolchains = t
+            .find("TOOLCHAINS (1 of 3 found on remote (gateway), scanned 1970-01-01T00:00:00.009Z)")
+            .unwrap_or(usize::MAX);
+        assert!(sessions < toolchains && toolchains < warnings, "{t}");
+        assert!(t.contains("  + Python 3.12.1 (python3)\n"), "{t}");
+        assert!(t.contains("  - Go: not found\n"), "{t}");
+        assert!(t.contains("  ! Make: make exited with code 2: "), "{t}");
+        assert!(!t.contains("devbox"), "the host stays out:\n{t}");
     }
 
     #[test]
@@ -521,6 +731,15 @@ mod tests {
         assert_eq!(v["open_sessions"][0]["front"], true);
         assert_eq!(v["open_sessions"][0]["environment"], "this device");
         assert_eq!(v["open_sessions"][1]["state"], "ended with code 2");
+        let tc = &v["toolchains"];
+        assert_eq!(tc["status"], "scanned");
+        assert_eq!(tc["environment"], "remote (gateway)");
+        assert_eq!(tc["items"][0]["version"], "3.12.1");
+        assert_eq!(tc["items"][0]["program"], "python3");
+        assert_eq!(tc["items"][1]["status"], "missing");
+        assert_eq!(tc["items"][1]["version"], serde_json::Value::Null);
+        assert_eq!(tc["items"][2]["status"], "failed");
+        assert!(!r.to_json().contains("devbox"));
 
         // An empty report is valid too.
         let empty = HealthReport::build(&AppSnapshot::initial(), r.app, &[], Timestamp::EPOCH);
@@ -529,6 +748,9 @@ mod tests {
         assert_eq!(v["current_health"]["checked_at"], serde_json::Value::Null);
         assert_eq!(v["incident_history"], serde_json::json!([]));
         assert_eq!(v["open_sessions"], serde_json::json!([]));
+        assert_eq!(v["toolchains"]["status"], "no environment");
+        assert_eq!(v["toolchains"]["items"], serde_json::json!([]));
+        assert!(empty.to_text().contains("TOOLCHAINS (no environment)"));
     }
 
     #[test]

@@ -289,6 +289,7 @@ impl AppController {
                     Outcome::Completed(Ok(list)) => {
                         let scan = ToolchainScan {
                             environment: label,
+                            kind: d.kind,
                             finished_at,
                             elapsed: Duration::from_millis(finished_at.millis_since(started)),
                             toolchains: list,

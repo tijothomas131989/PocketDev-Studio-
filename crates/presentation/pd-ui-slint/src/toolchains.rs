@@ -143,6 +143,7 @@ mod tests {
         let mut s = AppSnapshot::default();
         s.toolchains = ToolchainState::Done(ToolchainScan {
             environment: "bash, this device".into(),
+            kind: pd_session::EnvironmentKind::Local,
             finished_at: Timestamp::from_unix_millis(1_765_020_795_000),
             elapsed: Duration::from_millis(80),
             toolchains: vec![
