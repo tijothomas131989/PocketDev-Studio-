@@ -1733,6 +1733,6 @@ green**, emulator check **14/14 passed**:
 checked with clippy by building it once as Linux (the files restored afterwards).
 
 **Still open:**
-- The guest's host name is the device's (`vm` on the desktop, `localhost` on Android):
+- The guest's host name is the device's (`vm` on the desktop; not yet checked on Android):
   proot cannot change what `uname` reports.
 - Separate Play and full distribution channels (Part 4 of the plan) are not set up yet.
