@@ -1317,3 +1317,8 @@ failed.
 - In real use, the same thing would log a spurious warning when a timeout lands just after
   the command ends.
 - Fix: on Apple platforms, `EPERM` from the group kill counts as "already ended".
+- Run 47724593118 on 03f5f56, with the fix: **all 14 jobs passed**. That includes the
+  Windows gate, which ran the Job Object test.
+
+**Stage 3 is complete** (full CI runs 47722048461 and 47724593118). Next: Stage 3.5,
+Installer Core and a minimal Environment Registry (FOUNDATION_PLAN Part 4).
