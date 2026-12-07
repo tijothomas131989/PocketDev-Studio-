@@ -146,6 +146,24 @@ pub fn launch(
         }
     });
     let c = controller.clone();
+    window.on_environment_default(move |index| {
+        let command = usize::try_from(index)
+            .ok()
+            .and_then(|i| crate::environments::EnvironmentsViewModel::default_at(&c.snapshot(), i));
+        if let Some(command) = command {
+            c.dispatch(command);
+        }
+    });
+    // Stage 8: new terminal tabs open in the default environment.
+    controller.on_default_environment(|env| {
+        let posted = slint::invoke_from_event_loop(move || {
+            crate::terminal::workspace::use_for_new_tabs(env);
+        });
+        if posted.is_err() {
+            tracing::debug!(target: "pd::ui", "UI event loop gone; default environment not applied");
+        }
+    });
+    let c = controller.clone();
     window.on_select_family(move |index| {
         let family = usize::try_from(index)
             .ok()

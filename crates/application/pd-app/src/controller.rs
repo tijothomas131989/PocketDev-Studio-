@@ -50,6 +50,9 @@ pub enum AppCommand {
     /// Copy the log records that match a filter (already redacted) to the
     /// clipboard.
     CopyLogs(crate::LogFilter),
+    /// Stage 8: where new terminals open and the Runtime Manager looks: an
+    /// installed environment, or `None` for the device's own.
+    SetDefaultEnvironment(Option<EnvId>),
     /// Copy the sanitised health report (text) to the clipboard.
     CopyReport,
     /// Save the sanitised health report as `.txt` and `.json`.
@@ -125,8 +128,16 @@ struct Shared {
     /// The user changed a setting before saved settings were read: their
     /// choice wins over the saved one. Set and read under the state lock.
     touched: AtomicBool,
-    /// Where programs run; the Runtime Manager scans it.
+    /// Where programs run; the Runtime Manager scans it. The default
+    /// installed environment, or else the device's own.
     environment: Mutex<Option<Arc<dyn ExecutionEnvironment>>>,
+    /// The device's own environment (Stage 8: the fallback when no
+    /// installed environment is the default).
+    device_environment: Mutex<Option<Arc<dyn ExecutionEnvironment>>>,
+    /// Which environment `environment` holds.
+    applied_default: Mutex<environments::InUse>,
+    /// Told the environment new terminals should open in, when it changes.
+    default_listener: Mutex<Option<environments::DefaultListener>>,
     /// Installs environments on this device (none on iOS and the web).
     installer: Mutex<Option<Arc<dyn Installer>>>,
     /// Opens installed environments (proot), where the device can.
@@ -279,6 +290,9 @@ impl AppController {
                 writes: Mutex::new(PendingWrites::default()),
                 touched: AtomicBool::new(false),
                 environment: Mutex::new(None),
+                device_environment: Mutex::new(None),
+                applied_default: Mutex::new(environments::InUse::Nothing),
+                default_listener: Mutex::new(None),
                 installer: Mutex::new(None),
                 guests: Mutex::new(None),
                 setups: Mutex::new(HashMap::new()),
@@ -300,10 +314,31 @@ impl AppController {
         Arc::clone(&self.shared.ports.clock)
     }
 
-    /// Gives the Runtime Manager the environment where programs run (the
-    /// one the terminal uses). Its toolchains are scanned when Diagnostics
-    /// is first opened, or on [`AppCommand::ScanToolchains`].
+    /// Gives the app the device's own environment, where programs run
+    /// unless an installed environment is the default (Stage 8). The Runtime
+    /// Manager scans it when Diagnostics is first opened, or on
+    /// [`AppCommand::ScanToolchains`].
     pub fn attach_environment(&self, environment: Arc<dyn ExecutionEnvironment>) {
+        *self
+            .shared
+            .device_environment
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(Arc::clone(&environment));
+        let mut applied = self
+            .shared
+            .applied_default
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        // An installed default, already in use, stays.
+        if !matches!(*applied, environments::InUse::Installed(_)) {
+            *applied = environments::InUse::Device;
+            drop(applied);
+            self.use_environment(environment);
+        }
+    }
+
+    /// Makes `environment` the one the Runtime Manager scans.
+    fn use_environment(&self, environment: Arc<dyn ExecutionEnvironment>) {
         let can_run = environment.capabilities().commands;
         *self
             .shared
@@ -420,6 +455,7 @@ impl AppController {
             AppCommand::SetUpFoundation(id) => self.start_setup(&id),
             AppCommand::CancelSetup(id) => self.cancel_setup(&id),
             AppCommand::RemoveEnvironment(id) => self.start_remove(id),
+            AppCommand::SetDefaultEnvironment(id) => self.set_default(id.as_ref()),
             AppCommand::SessionsChanged(sessions) => {
                 let next = sessions.clone();
                 self.change(|s| s.sessions != sessions, |s| s.sessions = next);
@@ -558,6 +594,8 @@ impl AppController {
                 if start {
                     shared.spawn_writer();
                 }
+                // Stage 8: the saved default, if this device can open it.
+                AppController { shared }.apply_default(false);
             }),
         );
     }
@@ -1638,6 +1676,7 @@ mod tests {
             download_bytes: 1,
             unpacked_bytes: 2,
             installed_at: Timestamp::EPOCH,
+            tools_at: None,
         });
         store
             .data
@@ -1980,6 +2019,113 @@ mod tests {
             .into_iter()
             .find(|j| &j.id == id)
             .map(|j| j.state)
+    }
+
+    /// Names of the environments the default listener was given, in order.
+    fn listen(r: &Rig) -> Arc<Mutex<Vec<String>>> {
+        let heard = Arc::new(Mutex::new(Vec::new()));
+        let h = Arc::clone(&heard);
+        r.controller.on_default_environment(move |env| {
+            h.lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push(env.describe().name);
+        });
+        heard
+    }
+
+    fn heard(h: &Arc<Mutex<Vec<String>>>) -> Vec<String> {
+        h.lock().unwrap_or_else(PoisonError::into_inner).clone()
+    }
+
+    fn device() -> Arc<GitOnly> {
+        Arc::new(GitOnly {
+            commands: true,
+            runs: std::sync::atomic::AtomicUsize::new(0),
+        })
+    }
+
+    #[test]
+    fn the_first_set_up_makes_the_default_and_it_survives_a_restart() {
+        let (r, _guest, id) = rig_with_ubuntu();
+        r.controller.attach_environment(device());
+        let h = listen(&r);
+        assert_eq!(heard(&h), ["sh"], "told the current one at once");
+        r.controller
+            .dispatch(AppCommand::SetUpFoundation(id.clone()));
+        settle(&r.executor);
+        let envs = r.controller.snapshot().environments;
+        assert_eq!(envs.default_env.as_ref(), Some(&id));
+        // The test clock moves 5 ms on every read.
+        assert!(
+            envs.installed[0]
+                .tools_at
+                .is_some_and(|t| t.as_unix_millis() >= 1_800_000_000_000)
+        );
+        assert_eq!(heard(&h), ["sh", "Ubuntu"], "new terminals open in Ubuntu");
+
+        // A restart: the saved default is put back in use once this device
+        // can open it, and the device's own stays until then.
+        let again = rig_with(Arc::clone(&r.store), Vec::new());
+        again.controller.attach_environment(device());
+        let h2 = listen(&again);
+        again.controller.dispatch(AppCommand::RestoreSettings);
+        settle(&again.executor);
+        let envs = again.controller.snapshot().environments;
+        assert_eq!(envs.default_env.as_ref(), Some(&id));
+        assert!(
+            envs.installed[0].tools_at.is_some(),
+            "the set-up is remembered"
+        );
+        assert_eq!(heard(&h2), ["sh"]);
+        again
+            .controller
+            .attach_guests(Arc::new(AptGuests(Arc::new(AptGuest::default()))));
+        assert_eq!(heard(&h2), ["sh", "Ubuntu"]);
+        assert_eq!(
+            again.controller.snapshot().toolchains,
+            ToolchainState::NotScanned
+        );
+    }
+
+    #[test]
+    fn the_default_can_be_changed_and_removing_it_falls_back_to_the_device() {
+        let (r, _guest, id) = rig_with_ubuntu();
+        r.controller.attach_environment(device());
+        let h = listen(&r);
+        r.controller
+            .dispatch(AppCommand::SetDefaultEnvironment(Some(id.clone())));
+        settle(&r.executor);
+        assert_eq!(heard(&h), ["sh", "Ubuntu"]);
+        // Choosing it scans its toolchains at once.
+        match r.controller.snapshot().toolchains {
+            ToolchainState::Done(scan) => assert_eq!(scan.environment, "Ubuntu, Linux (PRoot)"),
+            other => panic!("{other:?}"),
+        }
+        // Something not installed is refused.
+        let missing = EnvId::new("missing").unwrap_or_else(|e| panic!("{e}"));
+        r.controller
+            .dispatch(AppCommand::SetDefaultEnvironment(Some(missing)));
+        assert_eq!(
+            r.controller.snapshot().environments.default_env.as_ref(),
+            Some(&id)
+        );
+
+        r.controller
+            .dispatch(AppCommand::SetDefaultEnvironment(None));
+        settle(&r.executor);
+        assert_eq!(r.controller.snapshot().environments.default_env, None);
+        assert_eq!(heard(&h), ["sh", "Ubuntu", "sh"]);
+
+        r.controller
+            .dispatch(AppCommand::SetDefaultEnvironment(Some(id.clone())));
+        settle(&r.executor);
+        r.controller
+            .dispatch(AppCommand::RemoveEnvironment(id.clone()));
+        settle(&r.executor);
+        let envs = r.controller.snapshot().environments;
+        assert!(envs.installed.is_empty());
+        assert_eq!(envs.default_env, None);
+        assert_eq!(heard(&h), ["sh", "Ubuntu", "sh", "Ubuntu", "sh"]);
     }
 
     #[test]

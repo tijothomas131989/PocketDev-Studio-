@@ -9,6 +9,7 @@
 
 use std::sync::{Arc, PoisonError};
 
+use pd_core::Timestamp;
 use pd_install::{EnvId, EnvRecord, EnvRegistry, InstallRequest, Phase, Step};
 use pd_ports::{ExecutionEnvironment, GuestLauncher, InstallError, Installer, StorageError, boxed};
 
@@ -19,6 +20,47 @@ use crate::snapshot::{Environments, InstallJob, Offer};
 /// none).
 fn catalogue() -> Vec<InstallRequest> {
     pd_install::Arch::this_device().map_or_else(Vec::new, pd_install::catalogue)
+}
+
+/// Which environment programs run in now (Stage 8).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum InUse {
+    /// None yet.
+    Nothing,
+    /// The device's own.
+    Device,
+    /// An installed one: the default.
+    Installed(EnvId),
+}
+
+impl InUse {
+    fn of(default: Option<EnvId>) -> Self {
+        default.map_or(Self::Device, Self::Installed)
+    }
+}
+
+/// Told the environment new terminals should open in (Stage 8).
+pub type DefaultListener = Arc<dyn Fn(Arc<dyn ExecutionEnvironment>) + Send + Sync>;
+
+/// The registry's record of a finished install. Its developer tools are
+/// not set up: a reinstall replaces them too.
+fn installed_record(
+    request: InstallRequest,
+    done: pd_ports::Installed,
+    at: Timestamp,
+) -> EnvRecord {
+    EnvRecord {
+        id: request.id,
+        name: request.name,
+        version: request.version,
+        path: done.path,
+        url: request.artifact.url,
+        sha256: request.artifact.sha256,
+        download_bytes: done.download_bytes,
+        unpacked_bytes: done.unpacked_bytes,
+        installed_at: at,
+        tools_at: None,
+    }
 }
 
 pub const REGISTRY_NAMESPACE: &str = "environments";
@@ -55,6 +97,7 @@ fn registry_of(envs: &Environments) -> EnvRegistry {
     for e in &envs.installed {
         r.upsert(e.clone());
     }
+    r.set_default(envs.default_env.clone());
     r
 }
 
@@ -79,6 +122,7 @@ pub fn merge_registry(envs: &mut Environments, stored: Stored) -> Option<Vec<u8>
         registry.upsert(record);
     }
     envs.installed = registry.iter().cloned().collect();
+    envs.default_env = registry.default_id().cloned();
     envs.loaded = true;
     tracing::info!(
         target: "pd::install",
@@ -126,6 +170,7 @@ impl AppController {
                 s.environments.offers = offers;
             },
         );
+        self.apply_default(false);
     }
 
     /// Installs the catalogue's `id`, where it is offered.
@@ -237,17 +282,7 @@ impl AppController {
                     .remove(&request.id);
                 match result {
                     Ok(done) => {
-                        let record = EnvRecord {
-                            id: request.id.clone(),
-                            name: request.name,
-                            version: request.version,
-                            path: done.path,
-                            url: request.artifact.url,
-                            sha256: request.artifact.sha256,
-                            download_bytes: done.download_bytes,
-                            unpacked_bytes: done.unpacked_bytes,
-                            installed_at: shared.ports.clock.now(),
-                        };
+                        let record = installed_record(request, done, shared.ports.clock.now());
                         let mut save = None;
                         shared.update(|s| {
                             let envs = &mut s.environments;
@@ -319,6 +354,9 @@ impl AppController {
                     match &result {
                         Ok(()) => {
                             envs.installed.retain(|e| e.id != id);
+                            if envs.default_env.as_ref() == Some(&id) {
+                                envs.default_env = None;
+                            }
                             envs.jobs.retain(|j| j.id != id);
                             envs.error = None;
                             save = Some(registry_of(envs).encode());
@@ -333,7 +371,151 @@ impl AppController {
                 if let Some(bytes) = save {
                     shared.save_registry(bytes);
                 }
+                // The device's own, if the default was removed.
+                AppController { shared }.apply_default(false);
             }),
         );
+    }
+
+    /// Tells `listener` the environment new terminals should open in, now
+    /// and whenever it changes (Stage 8). Called on any thread.
+    pub fn on_default_environment(
+        &self,
+        listener: impl Fn(Arc<dyn ExecutionEnvironment>) + Send + Sync + 'static,
+    ) {
+        let listener: DefaultListener = Arc::new(listener);
+        *self
+            .shared
+            .default_listener
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(Arc::clone(&listener));
+        let current = self
+            .shared
+            .environment
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        if let Some(env) = current {
+            listener(env);
+        }
+    }
+
+    /// Makes `id` the default (`None`: the device's own), saves it, and
+    /// moves the terminal and the Runtime Manager there.
+    pub(super) fn set_default(&self, id: Option<&EnvId>) {
+        let mut save = None;
+        self.shared.update(|s| {
+            let envs = &mut s.environments;
+            if !envs.loaded || envs.default_env.as_ref() == id {
+                return;
+            }
+            let mut registry = registry_of(envs);
+            if registry.set_default(id.cloned()) {
+                envs.default_env = id.cloned();
+                envs.error = None;
+                save = Some(registry.encode());
+            }
+        });
+        let Some(bytes) = save else {
+            tracing::info!(target: "pd::install", "default environment not changed");
+            return;
+        };
+        match id {
+            Some(id) => {
+                tracing::info!(target: "pd::install", "{id} is now the default environment");
+            }
+            None => {
+                tracing::info!(target: "pd::install", "this device is now the default environment");
+            }
+        }
+        self.shared.save_registry(bytes);
+        self.apply_default(true);
+    }
+
+    /// Puts the saved default in use, if it is not already and this device
+    /// can open it; the device's own otherwise. `scan`: look for its
+    /// toolchains at once.
+    pub(super) fn apply_default(&self, scan: bool) {
+        let (wanted, can_open) = {
+            let s = self.shared.lock();
+            let envs = &s.environments;
+            if !envs.loaded {
+                return;
+            }
+            (envs.default_env.clone(), envs.can_open)
+        };
+        // Without a launcher (yet) an installed default cannot be opened:
+        // the device's own stays until one is attached.
+        let wanted = wanted.filter(|_| can_open);
+        let mut applied = self
+            .shared
+            .applied_default
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if *applied == InUse::of(wanted.clone()) {
+            return;
+        }
+        let env = match &wanted {
+            None => self
+                .shared
+                .device_environment
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .clone(),
+            Some(id) => match self.open_guest(id) {
+                Ok(env) => Some(env),
+                Err(reason) => {
+                    let message = format!(
+                        "{id} cannot be opened ({reason}): new terminals open on this device."
+                    );
+                    self.shared.update(|s| s.environments.error = Some(message));
+                    None
+                }
+            },
+        };
+        let Some(env) = env else {
+            return;
+        };
+        *applied = InUse::of(wanted);
+        drop(applied);
+        self.use_environment(Arc::clone(&env));
+        let listener = self
+            .shared
+            .default_listener
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        if let Some(listener) = listener {
+            listener(env);
+        }
+        if scan {
+            self.start_toolchain_scan();
+        }
+    }
+
+    /// Records that `id`'s developer tools were set up at `at`. The first
+    /// environment set up becomes the default. Returns whether `id` is the
+    /// default now.
+    pub(super) fn record_tools(&self, id: &EnvId, at: Timestamp) -> bool {
+        let mut save = None;
+        let mut is_default = false;
+        self.shared.update(|s| {
+            let envs = &mut s.environments;
+            let Some(record) = envs.installed.iter_mut().find(|r| &r.id == id) else {
+                return;
+            };
+            record.tools_at = Some(at);
+            if envs.default_env.is_none() {
+                envs.default_env = Some(id.clone());
+            }
+            is_default = envs.default_env.as_ref() == Some(id);
+            if envs.loaded {
+                save = Some(registry_of(envs).encode());
+            }
+        });
+        if let Some(bytes) = save {
+            self.shared.save_registry(bytes);
+        }
+        is_default
     }
 }

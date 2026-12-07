@@ -3,7 +3,7 @@
 //! root, through its launcher. When they succeed, the guest becomes the
 //! environment the Runtime Manager scans, so its toolchains are listed.
 
-use std::sync::{Arc, PoisonError};
+use std::sync::PoisonError;
 use std::time::Duration;
 
 use pd_install::{EnvId, SetupStep, foundation_steps};
@@ -131,9 +131,13 @@ impl AppController {
                 }
                 this.set_setup(&id, outcome);
                 if done {
-                    // Its toolchains are what the developer will use now.
-                    this.attach_environment(Arc::clone(&env));
-                    this.start_toolchain_scan();
+                    let now = this.shared.ports.clock.now();
+                    if this.record_tools(&id, now) {
+                        // The default: its toolchains are what the
+                        // developer uses now (a first set-up makes it so).
+                        this.apply_default(false);
+                        this.start_toolchain_scan();
+                    }
                 }
             }),
         );

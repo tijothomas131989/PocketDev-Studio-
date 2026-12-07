@@ -264,7 +264,51 @@ fn record(id: &str, name: &str) -> EnvRecord {
         download_bytes: 10,
         unpacked_bytes: 20,
         installed_at: Timestamp::from_unix_millis(1_796_556_795_042),
+        tools_at: None,
     }
+}
+
+#[test]
+fn the_registry_keeps_the_default_and_the_set_up_time() {
+    let mut r = EnvRegistry::new();
+    r.upsert(record("ubuntu-24-04", "Ubuntu"));
+    let mut tooled = record("alpine", "Alpine");
+    tooled.tools_at = Some(Timestamp::from_unix_millis(1_796_600_000_000));
+    r.upsert(tooled);
+    assert!(
+        !r.set_default(Some(EnvId::new("missing").unwrap())),
+        "only what is installed"
+    );
+    assert_eq!(r.default_id(), None);
+    assert!(r.set_default(Some(EnvId::new("ubuntu-24-04").unwrap())));
+    let bytes = r.encode();
+    let text = String::from_utf8_lossy(&bytes);
+    assert!(
+        text.starts_with("pocketdev-env-registry 2\ndefault\tubuntu-24-04\n"),
+        "{text}"
+    );
+    assert_eq!(EnvRegistry::decode(&bytes), Ok((r.clone(), 0)));
+
+    // Removing the default leaves the device's own as the default.
+    r.remove(&EnvId::new("ubuntu-24-04").unwrap());
+    assert_eq!(r.default_id(), None);
+    // A default line naming nothing installed is dropped and counted.
+    let stale = format!("{}default\tgone\n", String::from_utf8_lossy(&r.encode()));
+    let (back, skipped) = EnvRegistry::decode(stale.as_bytes()).unwrap();
+    assert_eq!((back.default_id(), skipped), (None, 1));
+}
+
+#[test]
+fn a_format_1_registry_is_still_read() {
+    let v1 = "pocketdev-env-registry 1\n\
+        ubuntu-24-04\tUbuntu\t24.04.5\t/data/envs/ubuntu-24-04\thttps://example.com/u.tar.gz\t\
+        DIGEST\t10\t20\t1796556795042\n"
+        .replace("DIGEST", DIGEST);
+    let (r, skipped) = EnvRegistry::decode(v1.as_bytes()).unwrap();
+    assert_eq!(skipped, 0);
+    let record = r.get(&EnvId::new("ubuntu-24-04").unwrap()).unwrap();
+    assert_eq!((record.unpacked_bytes, record.tools_at), (20, None));
+    assert_eq!(r.default_id(), None);
 }
 
 #[test]

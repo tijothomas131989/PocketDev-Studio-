@@ -42,6 +42,8 @@ export struct EnvironmentRow {
     action: string,
     // Shows "Open terminal" (installed, and this device can run it).
     open: bool,
+    // Stage 8: "Make default", "Unset default" or empty.
+    default-action: string,
 }
 
 export struct LogChip {
@@ -108,6 +110,7 @@ export component DiagnosticsScreen inherits Page {
     in property <[EnvironmentRow]> environments;
     callback environment-action(int);
     callback environment-open(int);
+    callback environment-default(int);
     in property <string> report-status;
     in property <bool> report-busy;
     callback run-self-check();
@@ -479,13 +482,18 @@ export component DiagnosticsScreen inherits Page {
                     color: PocketDevTheme.text-secondary;
                     accessible-role: text;
                 }
-                for env[index] in root.environments: HorizontalLayout {
-                    spacing: 12px;
+                // Buttons wrap under the text when the row is narrow.
+                for env[index] in root.environments: FlexboxLayout {
+                    alignment: stretch;
+                    cross-axis-alignment: center;
+                    spacing-horizontal: 12px;
+                    spacing-vertical: 8px;
                     padding-top: 4px;
                     padding-bottom: 4px;
                     VerticalLayout {
                         alignment: center;
                         horizontal-stretch: 1;
+                        min-width: 200px;
                         accessible-role: text;
                         accessible-label: env.name + ": " + env.detail;
                         Text {
@@ -507,12 +515,16 @@ export component DiagnosticsScreen inherits Page {
                     if env.busy: BusyIndicator {
                         width: 16px;
                         height: 16px;
-                        y: (parent.height - self.height) / 2;
                     }
                     if env.open: PrimaryButton {
                         text: "Open terminal";
                         horizontal-stretch: 0;
                         clicked => { root.environment-open(index); }
+                    }
+                    if env.default-action != "": PrimaryButton {
+                        text: env.default-action;
+                        horizontal-stretch: 0;
+                        clicked => { root.environment-default(index); }
                     }
                     if env.action != "": PrimaryButton {
                         text: env.action;

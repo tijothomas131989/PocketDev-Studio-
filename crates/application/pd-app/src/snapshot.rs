@@ -49,6 +49,9 @@ pub struct Environments {
     pub loaded: bool,
     /// In id order.
     pub installed: Vec<EnvRecord>,
+    /// Stage 8: where new terminals open and the Runtime Manager looks
+    /// (one of `installed`); `None` for the device's own.
+    pub default_env: Option<EnvId>,
     /// Installations started since launch, the newest last. A finished one
     /// stays (with its final phase) until the same id is installed again.
     pub jobs: Vec<InstallJob>,

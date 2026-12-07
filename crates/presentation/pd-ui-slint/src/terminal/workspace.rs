@@ -114,8 +114,8 @@ struct State {
     renderer: TerminalRenderer,
     /// Where new tabs open (the "+" button).
     environment: Option<Arc<dyn ExecutionEnvironment>>,
-    /// Sessions opened in another environment (an installed Linux, say),
-    /// so a restart runs in the same one.
+    /// Where each session runs, so a restart runs in the same one even
+    /// after the default changed.
     session_envs: HashMap<SessionId, Arc<dyn ExecutionEnvironment>>,
     sessions: Sessions,
     /// The session whose console is `console`.
@@ -143,6 +143,9 @@ struct State {
     /// What was last reported, and logged.
     reported: Vec<SessionSummary>,
     logged: Vec<(SessionId, SessionState)>,
+    /// The tab opened at start-up, until the user types in it: the saved
+    /// default environment is read a moment later, and replaces it then.
+    pristine: Option<SessionId>,
 }
 
 /// "3" for session id 3, for the log.
@@ -344,16 +347,15 @@ impl State {
         self.redraw();
     }
 
-    /// Opens a new session and puts it in front.
+    /// Opens a new session in the default environment and puts it in front.
     fn open_tab(&mut self) {
         if let Some(env) = self.environment.clone() {
-            self.open_tab_in(env, false);
+            self.open_tab_in(env);
         }
     }
 
-    /// Opens a new session in `env` and puts it in front. `own`: `env` is
-    /// not the default environment, so the session remembers it.
-    fn open_tab_in(&mut self, env: Arc<dyn ExecutionEnvironment>, own: bool) {
+    /// Opens a new session in `env` and puts it in front.
+    fn open_tab_in(&mut self, env: Arc<dyn ExecutionEnvironment>) {
         if !self.sessions.can_open() {
             return;
         }
@@ -366,9 +368,7 @@ impl State {
         {
             return;
         }
-        if own {
-            self.session_envs.insert(id, env);
-        }
+        self.session_envs.insert(id, env);
         let (cols, lines) = self.grid;
         let fresh = Console::new(Terminal::new(cols, lines));
         let behind = std::mem::replace(&mut self.console, fresh);
@@ -479,6 +479,7 @@ impl State {
     }
 
     fn key(&mut self, text: &str, mods: Modifiers) -> bool {
+        self.pristine = None;
         let latched = self.take_latched();
         let mods = Modifiers {
             ctrl: mods.ctrl || latched.ctrl,
@@ -594,6 +595,7 @@ impl State {
     }
 
     fn extra_key(&mut self, id: &str) {
+        self.pristine = None;
         match extra_key(id) {
             Some(ExtraKey::Ctrl) => self.latched.ctrl = !self.latched.ctrl,
             Some(ExtraKey::Alt) => self.latched.alt = !self.latched.alt,
@@ -799,6 +801,7 @@ pub(crate) fn install(
         report,
         clock,
         reported: Vec::new(),
+        pristine: None,
         logged: Vec::new(),
     }));
     state.borrow_mut().redraw();
@@ -873,6 +876,7 @@ pub fn attach(environment: Arc<dyn ExecutionEnvironment>) {
         s.console = Console::new(Terminal::new(cols, lines));
         s.environment = Some(environment);
         s.open_tab();
+        s.pristine = s.front;
     });
 }
 
@@ -887,7 +891,43 @@ pub fn open_in(environment: Arc<dyn ExecutionEnvironment>) {
             let (cols, lines) = s.grid;
             s.console = Console::new(Terminal::new(cols, lines));
         }
-        s.open_tab_in(environment, true);
+        s.open_tab_in(environment);
+    });
+}
+
+/// Opens new tabs (the "+" button) in `environment` from now on: the
+/// default environment changed (Stage 8). Open tabs stay where they are.
+/// UI thread.
+pub fn use_for_new_tabs(environment: Arc<dyn ExecutionEnvironment>) {
+    with_state(|s| {
+        let d = environment.describe();
+        if s.environment
+            .as_ref()
+            .is_some_and(|e| Arc::ptr_eq(e, &environment))
+        {
+            return;
+        }
+        tracing::info!(target: "pd::terminal", "new tabs open in {} ({})", d.name, d.kind);
+        if s.environment.is_none() && s.front.is_none() {
+            // The demo is not a session: leave it behind.
+            let (cols, lines) = s.grid;
+            s.console = Console::new(Terminal::new(cols, lines));
+            s.environment = Some(environment);
+            s.open_tab();
+            return;
+        }
+        s.environment = Some(environment);
+        // The start-up tab, untouched and alone, moves to the default.
+        if let Some(id) = s.pristine.take()
+            && s.front == Some(id)
+            && s.sessions.len() == 1
+        {
+            s.close_tab(id);
+            s.open_tab();
+            return;
+        }
+        s.publish_tabs();
+        s.redraw();
     });
 }
 

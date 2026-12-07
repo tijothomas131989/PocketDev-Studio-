@@ -18,6 +18,8 @@ pub enum EnvironmentAction {
     Remove,
     SetUp,
     TryAgain,
+    /// Set up again: updates what an earlier set-up installed.
+    Update,
 }
 
 impl EnvironmentAction {
@@ -28,6 +30,25 @@ impl EnvironmentAction {
             Self::Remove => "Remove",
             Self::SetUp => "Set up",
             Self::TryAgain => "Try again",
+            Self::Update => "Update",
+        }
+    }
+}
+
+/// The default-environment button (Stage 8).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DefaultAction {
+    /// Make this the environment new terminals open in.
+    Make,
+    /// Go back to the device's own.
+    Unset,
+}
+
+impl DefaultAction {
+    const fn label(self) -> &'static str {
+        match self {
+            Self::Make => "Make default",
+            Self::Unset => "Unset default",
         }
     }
 }
@@ -42,6 +63,7 @@ pub struct EnvironmentItem {
     pub action: Option<EnvironmentAction>,
     /// "Open terminal": installed, and this device can run it (proot).
     pub open: bool,
+    pub default_action: Option<DefaultAction>,
 }
 
 /// What the Environments card shows.
@@ -120,24 +142,48 @@ fn job_item(job: &InstallJob) -> EnvironmentItem {
         failed: matches!(job.phase, Phase::Failed { .. }),
         action: busy.then_some(EnvironmentAction::Cancel),
         open: false,
+        default_action: None,
     }
 }
 
-fn installed_item(record: &EnvRecord, can_remove: bool, open: bool) -> EnvironmentItem {
-    let when = record.installed_at.to_utc_string();
+/// "2026-12-07T14:03:11.120Z" → "2026-12-07 14:03 UTC".
+fn utc_minute(t: pd_core::Timestamp) -> String {
+    let s = t.to_utc_string();
+    format!("{} {} UTC", &s[..10], &s[11..16])
+}
+
+/// `default`: `Some(true)` when it is the default, `Some(false)` when it
+/// could be made the default, `None` when that cannot change now.
+fn installed_item(
+    record: &EnvRecord,
+    can_remove: bool,
+    open: bool,
+    default: Option<bool>,
+    is_default: bool,
+) -> EnvironmentItem {
+    let mut detail = format!(
+        "{} · {} unpacked · installed {}",
+        record.id,
+        size(record.unpacked_bytes),
+        utc_minute(record.installed_at)
+    );
+    if is_default {
+        detail.insert_str(0, "Default: new terminals open here · ");
+    }
     EnvironmentItem {
         name: format!("{} {}", record.name, record.version),
-        detail: format!(
-            "{} · {} unpacked · installed {} {} UTC",
-            record.id,
-            size(record.unpacked_bytes),
-            &when[..10],
-            &when[11..16]
-        ),
+        detail,
         busy: false,
         failed: false,
         action: can_remove.then_some(EnvironmentAction::Remove),
         open,
+        default_action: default.map(|d| {
+            if d {
+                DefaultAction::Unset
+            } else {
+                DefaultAction::Make
+            }
+        }),
     }
 }
 
@@ -153,37 +199,52 @@ fn offer_item(offer: &Offer, can_install: bool) -> EnvironmentItem {
         failed: false,
         action: can_install.then_some(EnvironmentAction::Install),
         open: false,
+        default_action: None,
     }
 }
 
 /// The developer tools row under an installed environment (Stage 6).
-fn tools_item(state: Option<&SetupState>, can_run: bool) -> EnvironmentItem {
-    let (detail, busy, failed, action) = match state {
-        None => (
+/// `tools_at`: when an earlier set-up finished (Stage 8 remembers it).
+fn tools_item(
+    state: Option<&SetupState>,
+    tools_at: Option<pd_core::Timestamp>,
+    can_run: bool,
+) -> EnvironmentItem {
+    let (detail, busy, failed, action) = match (state, tools_at) {
+        (None, Some(at)) => (
+            format!(
+                "Set up {}: git, gcc, make, Python and curl. Update installs Ubuntu's fixes.",
+                utc_minute(at)
+            ),
+            false,
+            false,
+            Some(EnvironmentAction::Update),
+        ),
+        (None, None) => (
             "git, gcc, make, Python and curl, from Ubuntu's archive".to_owned(),
             false,
             false,
             Some(EnvironmentAction::SetUp),
         ),
-        Some(SetupState::Running { step, of, label }) => (
+        (Some(SetupState::Running { step, of, label }), _) => (
             format!("Step {step} of {of}: {label}"),
             true,
             false,
             Some(EnvironmentAction::Cancel),
         ),
-        Some(SetupState::Done) => (
+        (Some(SetupState::Done), _) => (
             "Set up: the Toolchains card lists what this environment has".to_owned(),
             false,
             false,
             None,
         ),
-        Some(SetupState::Failed { label, reason }) => (
+        (Some(SetupState::Failed { label, reason }), _) => (
             format!("{label} failed: {reason}"),
             false,
             true,
             Some(EnvironmentAction::TryAgain),
         ),
-        Some(SetupState::Cancelled) => (
+        (Some(SetupState::Cancelled), _) => (
             "Cancelled. Setting up again carries on where apt stopped.".to_owned(),
             false,
             false,
@@ -198,12 +259,18 @@ fn tools_item(state: Option<&SetupState>, can_run: bool) -> EnvironmentItem {
         // Starting needs a launcher; a running set-up can always be cancelled.
         action: action.filter(|a| can_run || *a == EnvironmentAction::Cancel),
         open: false,
+        default_action: None,
     }
 }
 
-/// One row: what it shows, the command its button sends, and the
-/// environment its "Open terminal" opens.
-type Row = (EnvironmentItem, Option<AppCommand>, Option<EnvId>);
+/// One row: what it shows, the command its button sends, the environment
+/// its "Open terminal" opens, and the command its default button sends.
+type Row = (
+    EnvironmentItem,
+    Option<AppCommand>,
+    Option<EnvId>,
+    Option<AppCommand>,
+);
 
 /// The rows in display order. Shared by the presenter and the click
 /// handlers, so an index always means the same row.
@@ -221,7 +288,7 @@ fn rows(snapshot: &AppSnapshot) -> Vec<Row> {
         let command = item
             .action
             .map(|_| AppCommand::CancelInstall(job.id.clone()));
-        rows.push((item, command, None));
+        rows.push((item, command, None, None));
     }
     let busy = |id| {
         envs.jobs
@@ -233,11 +300,26 @@ fn rows(snapshot: &AppSnapshot) -> Vec<Row> {
         let can_remove = envs.available && envs.loaded && !busy(&record.id);
         // Not while a new version is being swapped in.
         let open = envs.can_open && !busy(&record.id);
-        let item = installed_item(record, can_remove, open);
+        let is_default = envs.default_env.as_ref() == Some(&record.id);
+        // Made default only where it can run, and once the registry is read
+        // (the choice is saved in it).
+        let default = (envs.loaded && (is_default || open)).then_some(is_default);
+        let item = installed_item(record, can_remove, open, default, is_default);
         let command = item
             .action
             .map(|_| AppCommand::RemoveEnvironment(record.id.clone()));
-        rows.push((item, command, open.then(|| record.id.clone())));
+        let default_command = item.default_action.map(|a| {
+            AppCommand::SetDefaultEnvironment(match a {
+                DefaultAction::Make => Some(record.id.clone()),
+                DefaultAction::Unset => None,
+            })
+        });
+        rows.push((
+            item,
+            command,
+            open.then(|| record.id.clone()),
+            default_command,
+        ));
         // Developer tools, for what the catalogue offers (an Ubuntu: the
         // set-up uses apt).
         if envs.offers.iter().any(|o| o.id == record.id) && !busy(&record.id) {
@@ -246,12 +328,12 @@ fn rows(snapshot: &AppSnapshot) -> Vec<Row> {
                 .iter()
                 .find(|j| j.id == record.id)
                 .map(|j| &j.state);
-            let item = tools_item(state, envs.can_open);
+            let item = tools_item(state, record.tools_at, envs.can_open);
             let command = item.action.map(|a| match a {
                 EnvironmentAction::Cancel => AppCommand::CancelSetup(record.id.clone()),
                 _ => AppCommand::SetUpFoundation(record.id.clone()),
             });
-            rows.push((item, command, None));
+            rows.push((item, command, None, None));
         }
     }
     // What the catalogue offers, unless installed or being installed. A
@@ -264,7 +346,7 @@ fn rows(snapshot: &AppSnapshot) -> Vec<Row> {
         let command = item
             .action
             .map(|_| AppCommand::InstallFromCatalogue(offer.id.clone()));
-        rows.push((item, command, None));
+        rows.push((item, command, None, None));
     }
     rows
 }
@@ -301,13 +383,22 @@ impl EnvironmentsViewModel {
         rows(snapshot)
             .into_iter()
             .nth(index)
-            .and_then(|(_, c, _)| c)
+            .and_then(|(_, c, ..)| c)
+    }
+
+    /// The command for the default button on row `index`.
+    #[must_use]
+    pub fn default_at(snapshot: &AppSnapshot, index: usize) -> Option<AppCommand> {
+        rows(snapshot).into_iter().nth(index).and_then(|(.., d)| d)
     }
 
     /// The environment to open for "Open terminal" on row `index`.
     #[must_use]
     pub fn open_at(snapshot: &AppSnapshot, index: usize) -> Option<EnvId> {
-        rows(snapshot).into_iter().nth(index).and_then(|(.., o)| o)
+        rows(snapshot)
+            .into_iter()
+            .nth(index)
+            .and_then(|(_, _, o, _)| o)
     }
 
     pub(crate) fn apply(&self, window: &AppWindow) {
@@ -322,6 +413,9 @@ impl EnvironmentsViewModel {
                 failed: e.failed,
                 action: SharedString::from(e.action.map_or("", EnvironmentAction::label)),
                 open: e.open,
+                default_action: SharedString::from(
+                    e.default_action.map_or("", DefaultAction::label),
+                ),
             })
             .collect();
         window.set_environments(ModelRc::new(VecModel::from(rows)));
@@ -352,6 +446,7 @@ mod tests {
             download_bytes: 1000,
             unpacked_bytes: 3 * 1024 * 1024,
             installed_at: Timestamp::from_unix_millis(1_765_020_795_000),
+            tools_at: None,
         }
     }
 
@@ -596,5 +691,72 @@ mod tests {
         // Without a launcher, nothing can be set up.
         s.environments.can_open = false;
         assert_eq!(EnvironmentsViewModel::present(&s).items[1].action, None);
+    }
+
+    #[test]
+    fn the_default_is_marked_and_can_be_changed() {
+        let mut s = AppSnapshot::default();
+        s.environments.available = true;
+        s.environments.loaded = true;
+        s.environments.can_open = true;
+        s.environments.installed = vec![record("alpine"), record("debian")];
+        s.environments.default_env = Some(id("debian"));
+        let vm = EnvironmentsViewModel::present(&s);
+        assert_eq!(vm.items[0].default_action, Some(DefaultAction::Make));
+        assert_eq!(vm.items[1].default_action, Some(DefaultAction::Unset));
+        assert!(
+            vm.items[1]
+                .detail
+                .starts_with("Default: new terminals open here · debian · "),
+            "{}",
+            vm.items[1].detail
+        );
+        assert!(!vm.items[0].detail.contains("Default"));
+        assert_eq!(
+            EnvironmentsViewModel::default_at(&s, 0),
+            Some(AppCommand::SetDefaultEnvironment(Some(id("alpine"))))
+        );
+        assert_eq!(
+            EnvironmentsViewModel::default_at(&s, 1),
+            Some(AppCommand::SetDefaultEnvironment(None))
+        );
+
+        // Where nothing can run, only the default can be unset; before the
+        // registry is read, nothing changes.
+        s.environments.can_open = false;
+        let vm = EnvironmentsViewModel::present(&s);
+        assert_eq!(vm.items[0].default_action, None);
+        assert_eq!(vm.items[1].default_action, Some(DefaultAction::Unset));
+        s.environments.loaded = false;
+        assert_eq!(EnvironmentsViewModel::default_at(&s, 1), None);
+    }
+
+    #[test]
+    fn an_earlier_set_up_is_remembered_and_can_be_updated() {
+        let ubuntu = id("ubuntu-24-04");
+        let mut s = AppSnapshot::default();
+        s.environments.available = true;
+        s.environments.loaded = true;
+        s.environments.can_open = true;
+        let mut r = record("ubuntu-24-04");
+        r.tools_at = Some(Timestamp::from_unix_millis(1_796_652_000_000));
+        s.environments.installed = vec![r];
+        s.environments.offers = vec![Offer {
+            id: ubuntu.clone(),
+            name: "Ubuntu 24.04 LTS".into(),
+            version: "24.04.5".into(),
+            download_bytes: None,
+        }];
+        let tools = &EnvironmentsViewModel::present(&s).items[1];
+        assert_eq!(tools.action, Some(EnvironmentAction::Update));
+        assert!(
+            tools.detail.starts_with("Set up 2026-12-07 "),
+            "{}",
+            tools.detail
+        );
+        assert_eq!(
+            EnvironmentsViewModel::action_at(&s, 1),
+            Some(AppCommand::SetUpFoundation(ubuntu))
+        );
     }
 }

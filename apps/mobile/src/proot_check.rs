@@ -149,6 +149,7 @@ fn check(
         download_bytes: installed.download_bytes,
         unpacked_bytes: installed.unpacked_bytes,
         installed_at: pd_core::Timestamp::from_unix_millis(0),
+        tools_at: None,
     };
     let env = launcher.open(&record)?;
     let env = env.as_ref();

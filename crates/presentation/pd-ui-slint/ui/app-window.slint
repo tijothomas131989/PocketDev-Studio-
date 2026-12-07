@@ -66,6 +66,7 @@ export component AppWindow inherits Window {
     in property <[EnvironmentRow]> environments;
     callback environment-action(int);
     callback environment-open(int);
+    callback environment-default(int);
     in property <string> report-status;
     in property <bool> report-busy;
     callback copy-report();
@@ -266,6 +267,7 @@ export component AppWindow inherits Window {
                     environments: root.environments;
                     environment-action(i) => { root.environment-action(i); }
                     environment-open(i) => { root.environment-open(i); }
+                    environment-default(i) => { root.environment-default(i); }
                     report-status: root.report-status;
                     report-busy: root.report-busy;
                     run-self-check => { root.run-self-check(); }
