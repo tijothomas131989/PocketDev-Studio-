@@ -1658,3 +1658,81 @@ programs from app storage (ADR 0009). Stage 5 installs Ubuntu itself.
     lookup.
 - **Full CI (run 47803163204, a66e072):** **all 15 jobs green**. Apple was first cancelled by GitHub (no macOS runner free) and passed
   on its re-run.
+
+## Stage 5: Ubuntu
+
+The scope: install Ubuntu from inside the app, set it up so it works as a developer
+expects (names resolve, `apt` installs packages), and prove it on Android.
+
+| Step | What | State |
+|---|---|---|
+| 5.1 | A pinned catalogue (Ubuntu 24.04 LTS), and guest files the installer writes into it | Done (2026-12-07) |
+| 5.2 | **Install** in the app, wherever installed environments can run | Done (2026-12-07) |
+| 5.3 | On the emulator: install from the catalogue, then DNS, `apt-get update` and `apt-get install` | Done (2026-12-07) |
+
+### 5.1 The catalogue and guest files (2026-12-07)
+
+- **Catalogue** (`pd-install::catalogue`): Ubuntu 24.04.5 LTS base, for amd64 and arm64,
+  from cdimage.ubuntu.com. Digests and sizes come from Ubuntu's `SHA256SUMS`. A new
+  release is a reviewed code change, never a server's decision. `Arch::this_device()`
+  picks the entry; there is none for other architectures.
+- **Guest files** (`InstallRequest::files`): small files the installer writes into an
+  environment after unpacking it, before it is published.
+  - Ubuntu gets `/etc/resolv.conf` (1.1.1.1 and 8.8.8.8) and `/etc/hosts`. The archive
+    ships an empty `resolv.conf`, and Android has none to share, so the guest could not
+    resolve any name.
+  - Checked before downloading: a safe relative path, at most 64 KiB, mode up to `0o777`,
+    at most 32 files. Older requests without `files` still read.
+  - The engine writes them under the archive rules: a link at the path is replaced, never
+    written through, and a link on the way fails the install (nothing outside is
+    touched, and the installed version stays).
+- **Tests:** 3 domain tests (validation, the catalogue is valid and pinned, name
+  servers) and 1 installer test (a `resolv.conf` link to a file outside the environment
+  is replaced, that file is untouched, a guest file under a link is refused).
+
+### 5.2 Install in the app (2026-12-07)
+
+- **Controller:** when a launcher is attached (Android always; desktop with
+  `POCKETDEV_PROOT`), the catalogue for this device's architecture is offered
+  (`Environments::offers`). `InstallFromCatalogue(id)` installs an offered entry and
+  refuses anything else. 1 new test.
+- **Diagnostics:** the Environments card shows each offer that is not installed or being
+  installed, with **Install** and its download size. While it installs, the job's row
+  (progress, **Cancel**) takes its place. After a failure, both show: what went wrong,
+  and **Install** again. 1 new presenter test.
+- **Real desktop app (Xvfb, release build):**
+  - The card read "Nothing installed yet. Install Ubuntu to get a Linux terminal on this
+    device." with Ubuntu 24.04 LTS 24.04.5, 28.6 MiB (`docs/evidence/stage5.2-install-offer.png`).
+  - **Install** showed the download's progress (`stage5.2-installing.png`). It installed
+    in 2.2 s: 3416 entries, 74.5 MiB, then showed **Open terminal** and **Remove**
+    (`stage5.2-installed.png`).
+  - **Open terminal**, then `cat /etc/resolv.conf /etc/hosts`, showed PocketDev's files
+    in Ubuntu 24.04.5 (`stage5.2-guest-files.png`).
+  - That desktop run used Ubuntu's own proot 5.1 (the developer opt-in), so its shell
+    still printed `lesspipe: command not found`. The cause is proot 5.1, not Ubuntu: the
+    guest's `[ -x /usr/bin/lesspipe ]` saw the host's file, which the guest does not
+    have. The pinned proot the app ships answers from the guest (5.3).
+
+### 5.3 Ubuntu on the emulator (2026-12-07)
+
+The emulator check now installs from the catalogue (Ubuntu for x86_64) with the app's
+installer and opens it with the app's launcher. Full CI run 47822487330: **all 15 jobs
+green**, emulator check **14/14 passed**:
+
+- install: 3416 entries, 82 MB, in 5.8 s;
+- the 4.3 checks (Ubuntu, fake root, clean environment, `stat` from the guest, hard
+  links, packages, apt present, timeout, start-up median 49 ms);
+- name servers: 2 in `/etc/resolv.conf`;
+- no host files: `[ -x /usr/bin/lesspipe ]` is false, so the `lesspipe` warning is gone
+  with the pinned proot;
+- DNS: `archive.ubuntu.com` resolves;
+- `apt-get update`: 11.6 s;
+- `apt-get install hello`: 1.8 s, then `hello` printed `Hello, world!`.
+
+**Local gate:** `cargo xtask ci` passes. The mobile crate's Android-only code was
+checked with clippy by building it once as Linux (the files restored afterwards).
+
+**Still open:**
+- The guest's host name is the device's (`vm` on the desktop, `localhost` on Android):
+  proot cannot change what `uname` reports.
+- Separate Play and full distribution channels (Part 4 of the plan) are not set up yet.
