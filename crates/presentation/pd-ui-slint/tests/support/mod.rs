@@ -199,10 +199,36 @@ impl ReportExporter for NoExport {
     }
 }
 
+/// Runs each task as far as it goes without waiting (the test store's
+/// answers are ready at once), so saved settings are read on the spot.
+#[derive(Default)]
+pub struct InlineExecutor {
+    shutdown: CancellationToken,
+}
+
+impl Executor for InlineExecutor {
+    fn spawn(&self, _name: &'static str, mut task: BoxTask) {
+        let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+        let _ = task.as_mut().poll(&mut cx);
+    }
+    fn shutdown_token(&self) -> CancellationToken {
+        self.shutdown.clone()
+    }
+}
+
 /// Controller wired to inert ports and the UI's own ports.
 pub fn controller(ui: UiPorts) -> AppController {
+    controller_on(ui, Arc::new(IdleExecutor::default()))
+}
+
+/// [`controller`], with saved settings read at once.
+pub fn ready_controller(ui: UiPorts) -> AppController {
+    controller_on(ui, Arc::new(InlineExecutor::default()))
+}
+
+fn controller_on(ui: UiPorts, executor: Arc<dyn Executor>) -> AppController {
     AppController::new(AppPorts {
-        executor: Arc::new(IdleExecutor::default()),
+        executor,
         clock: Arc::new(FixedClock),
         logs: Arc::new(NoLogs),
         sink: ui.sink,

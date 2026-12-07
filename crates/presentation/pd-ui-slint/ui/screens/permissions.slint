@@ -1,0 +1,142 @@
+import { PocketDevTheme, PdBrush, PdType } from "../theme/tokens.slint";
+import { BodyText, CaptionText, CardA, CardB, PrimaryButton, SectionTitle, StatusPill } from "../theme/components.slint";
+import { Page } from "../shell/page.slint";
+
+// U2: what Android lets the app do while nobody watches it. Each row opens
+// the system's own dialog or settings page; its state is read back while
+// this screen is shown. On a first run it is the whole window, with
+// Continue; later it is a Settings page.
+
+export struct PermissionRow {
+    // pd_ports::PermissionKind::ALL index.
+    kind: int,
+    title: string,
+    why: string,
+    state: string,
+    // 0 allowed, 1 not allowed, 2 cannot be read.
+    tone: int,
+    // The button's text; empty when there is nothing to do.
+    action: string,
+}
+
+export component PermissionsScreen inherits Page {
+    in property <[PermissionRow]> rows;
+    in property <string> summary;
+    in property <bool> first-run;
+    callback request(int);
+    callback finish();
+
+    if root.first-run: CardB {
+        VerticalLayout {
+            padding: 16px;
+            spacing: 6px;
+            Image {
+                source: @image-url("../../../../../assets/icon/web/icon-512.png");
+                height: 64px;
+                image-fit: contain;
+                accessible-role: image;
+                accessible-label: "PocketDev Studio icon";
+            }
+            Text {
+                text: "Welcome to PocketDev Studio";
+                font-size: PdType.heading;
+                font-weight: 700;
+                wrap: word-wrap;
+                horizontal-alignment: center;
+                color: PocketDevTheme.text-heading;
+                accessible-role: text;
+            }
+            BodyText {
+                text: "Installing Linux and developer tools takes a while and downloads hundreds of MB. Allow these so it can finish in the background, without you watching it.";
+                accessible-role: text;
+            }
+        }
+    }
+
+    CardA {
+        accessible-role: groupbox;
+        accessible-label: "Background work";
+        VerticalLayout {
+            padding: 12px;
+            spacing: 4px;
+            SectionTitle { text: root.summary; }
+            for row in root.rows: VerticalLayout {
+                padding-top: 8px;
+                padding-bottom: 8px;
+                spacing: 4px;
+                HorizontalLayout {
+                    spacing: 8px;
+                    Text {
+                        text: row.title;
+                        font-size: PdType.body;
+                        font-weight: 600;
+                        wrap: word-wrap;
+                        horizontal-alignment: left;
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                        color: PocketDevTheme.text-primary;
+                        accessible-role: text;
+                    }
+                    StatusPill {
+                        text: row.state;
+                        tone: row.tone == 0 ? PocketDevTheme.status-success
+                            : row.tone == 1 ? PocketDevTheme.status-warning : PocketDevTheme.text-muted;
+                        accessible-role: text;
+                        accessible-label: row.title + ": " + row.state;
+                    }
+                }
+                Text {
+                    text: row.why;
+                    font-size: PdType.caption;
+                    wrap: word-wrap;
+                    horizontal-alignment: left;
+                    color: PocketDevTheme.text-secondary;
+                    accessible-role: text;
+                }
+                if row.action != "": HorizontalLayout {
+                    alignment: start;
+                    padding-top: 4px;
+                    PrimaryButton {
+                        text: row.action;
+                        clicked => { root.request(row.kind); }
+                    }
+                }
+            }
+        }
+    }
+
+    if root.first-run: VerticalLayout {
+        spacing: 6px;
+        padding-bottom: 8px;
+        HorizontalLayout {
+            alignment: center;
+            PrimaryButton {
+                text: "Continue";
+                clicked => { root.finish(); }
+            }
+        }
+        CaptionText {
+            text: "You can change these later in Settings, Background work.";
+            accessible-role: text;
+        }
+    }
+}
+
+// Shown while saved settings are read, so a returning user does not see
+// the first-run screen flash by.
+export component SplashScreen inherits Rectangle {
+    background: PdBrush.background;
+    accessible-role: groupbox;
+    accessible-label: "Starting";
+    VerticalLayout {
+        alignment: center;
+        spacing: 12px;
+        Image {
+            source: @image-url("../../../../../assets/icon/web/icon-512.png");
+            height: 96px;
+            image-fit: contain;
+            accessible-role: image;
+            accessible-label: "PocketDev Studio icon";
+        }
+    }
+}

@@ -8,6 +8,7 @@ export component SettingsScreen inherits Page {
     in property <string> environments-summary;
     in property <string> runtimes-summary;
     in property <string> health-summary;
+    in property <string> permissions-summary;
     in property <string> appearance-title;
     in property <string> app-version;
     callback navigate(int);
@@ -31,6 +32,12 @@ export component SettingsScreen inherits Page {
                 title: "Runtimes";
                 summary: root.runtimes-summary;
                 clicked => { root.navigate(PdRoute.runtimes); }
+            }
+            LinkRow {
+                icon: PdIconName.shield;
+                title: "Background work";
+                summary: root.permissions-summary;
+                clicked => { root.navigate(PdRoute.permissions); }
             }
         }
     }

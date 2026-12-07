@@ -132,6 +132,7 @@ fn adaptive_layout_end_to_end() -> Result<(), Box<dyn std::error::Error>> {
         (Route::Diagnostics, r.get_health()),
         (Route::Appearance, r.get_themes()),
         (Route::About, r.get_about()),
+        (Route::Permissions, r.get_permissions()),
     ] {
         assert_eq!(
             usize::try_from(index).ok(),

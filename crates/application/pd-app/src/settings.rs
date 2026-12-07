@@ -8,6 +8,7 @@
 //! theme.family=arctic_cyan
 //! theme.mode=light
 //! motion.reduced=off
+//! firstrun=done
 //! ```
 //!
 //! Lines this build does not know are ignored (a newer version may add
@@ -21,11 +22,40 @@ pub const SETTINGS_NAMESPACE: &str = "settings";
 /// Key of the settings record. A new format gets a new key.
 pub const SETTINGS_KEY: &str = "ui.v1";
 
+/// How far the first-run flow has got. Saved, so it resumes after a
+/// restart and runs once.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum FirstRun {
+    /// Asking for notifications, background work and battery use.
+    #[default]
+    Permissions,
+    /// Finished: the app opens on Home.
+    Done,
+}
+
+impl FirstRun {
+    const fn slug(self) -> &'static str {
+        match self {
+            Self::Permissions => "permissions",
+            Self::Done => "done",
+        }
+    }
+
+    fn from_slug(slug: &str) -> Option<Self> {
+        match slug {
+            "permissions" => Some(Self::Permissions),
+            "done" => Some(Self::Done),
+            _ => None,
+        }
+    }
+}
+
 /// Everything the user can set today.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Settings {
     pub appearance: Appearance,
     pub reduced_motion: bool,
+    pub first_run: FirstRun,
 }
 
 /// The result of reading a stored record: the settings, and the lines that
@@ -48,10 +78,11 @@ impl Settings {
     #[must_use]
     pub fn encode(&self) -> Vec<u8> {
         format!(
-            "theme.family={}\ntheme.mode={}\nmotion.reduced={}\n",
+            "theme.family={}\ntheme.mode={}\nmotion.reduced={}\nfirstrun={}\n",
             self.appearance.family.slug(),
             mode_slug(self.appearance.mode),
             if self.reduced_motion { "on" } else { "off" },
+            self.first_run.slug(),
         )
         .into_bytes()
     }
@@ -90,6 +121,9 @@ impl Settings {
                 }
                 .map(|r| settings.reduced_motion = r)
                 .is_some(),
+                "firstrun" => FirstRun::from_slug(value)
+                    .map(|f| settings.first_run = f)
+                    .is_some(),
                 // A setting from a newer version: keep going.
                 _ => true,
             };
@@ -113,6 +147,7 @@ mod tests {
                     let s = Settings {
                         appearance: Appearance::new(family, mode),
                         reduced_motion,
+                        first_run: FirstRun::Done,
                     };
                     let d = Settings::decode(&s.encode());
                     assert_eq!(d.settings, s);
@@ -128,11 +163,16 @@ mod tests {
         let s = Settings {
             appearance: Appearance::new(ThemeFamily::ArcticCyan, ThemeMode::Light),
             reduced_motion: true,
+            first_run: FirstRun::Done,
         };
         assert_eq!(
             String::from_utf8(s.encode()).ok().as_deref(),
-            Some("theme.family=arctic_cyan\ntheme.mode=light\nmotion.reduced=on\n")
+            Some("theme.family=arctic_cyan\ntheme.mode=light\nmotion.reduced=on\nfirstrun=done\n")
         );
+        // Saved before the first-run flow existed: it runs once.
+        let d = Settings::decode(b"theme.family=arctic_cyan\ntheme.mode=light\n");
+        assert_eq!(d.settings.first_run, FirstRun::Permissions);
+        assert!(d.rejected.is_empty());
     }
 
     #[test]

@@ -9,6 +9,7 @@ authors.workspace = true
 
 [dependencies]
 pd-ports.workspace = true
+tracing.workspace = true
 zeroize.workspace = true
 
 [target.'cfg(target_os = "android")'.dependencies]

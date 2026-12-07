@@ -1,0 +1,189 @@
+package studio.pocketdev;
+
+import android.Manifest;
+import android.app.Activity;
+import android.app.ActivityManager;
+import android.content.Context;
+import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.net.Uri;
+import android.os.Build;
+import android.os.PowerManager;
+import android.provider.Settings;
+import android.util.Log;
+
+/**
+ * What the Rust app asks of Android that needs Java: permission states, the
+ * system dialogs and settings pages that change them, and the foreground
+ * service. Rust calls these static methods over JNI
+ * (crates/platform/pd-platform-android/src/device.rs) with the NativeActivity.
+ *
+ * Kinds and states are the Rust enums' order (pd_ports::PermissionKind and
+ * PermissionState); keep them in step.
+ */
+public final class PocketDevBridge {
+    private static final String TAG = "PocketDev";
+
+    // pd_ports::PermissionKind, in PermissionKind::ALL order.
+    static final int NOTIFICATIONS = 0;
+    static final int BATTERY = 1;
+    static final int BACKGROUND = 2;
+    static final int CHILD_PROCESSES = 3;
+
+    // pd_ports::PermissionState.
+    static final int GRANTED = 0;
+    static final int DENIED = 1;
+    static final int NOT_NEEDED = 2;
+    static final int UNKNOWN = 3;
+
+    private static final int REQUEST_NOTIFICATIONS = 7301;
+
+    /** Asked for notifications once in this process: the dialog may not show again. */
+    private static volatile boolean askedNotifications;
+
+    private PocketDevBridge() {}
+
+    /** One state per kind, in kind order. */
+    public static int[] permissionStates(Activity activity) {
+        return new int[] {
+            notifications(activity), battery(activity), background(activity), childProcesses(),
+        };
+    }
+
+    private static int notifications(Context c) {
+        if (Build.VERSION.SDK_INT < 33) {
+            return NOT_NEEDED;
+        }
+        return c.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
+                        == PackageManager.PERMISSION_GRANTED
+                ? GRANTED
+                : DENIED;
+    }
+
+    private static int battery(Context c) {
+        PowerManager pm = (PowerManager) c.getSystemService(Context.POWER_SERVICE);
+        if (pm == null) {
+            return UNKNOWN;
+        }
+        return pm.isIgnoringBatteryOptimizations(c.getPackageName()) ? GRANTED : DENIED;
+    }
+
+    private static int background(Context c) {
+        if (Build.VERSION.SDK_INT < 28) {
+            return NOT_NEEDED;
+        }
+        ActivityManager am = (ActivityManager) c.getSystemService(Context.ACTIVITY_SERVICE);
+        if (am == null) {
+            return UNKNOWN;
+        }
+        return am.isBackgroundRestricted() ? DENIED : GRANTED;
+    }
+
+    /**
+     * Android 14 added a developer option that lifts the limit on an app's
+     * child processes. No API reads it, so it is "unknown" there.
+     */
+    private static int childProcesses() {
+        return Build.VERSION.SDK_INT >= 34 ? UNKNOWN : NOT_NEEDED;
+    }
+
+    /**
+     * Opens the system's dialog for a kind, or the settings page where the
+     * user changes it. Runs on the UI thread; returns at once.
+     */
+    public static void requestPermission(final Activity activity, final int kind) {
+        activity.runOnUiThread(
+                new Runnable() {
+                    @Override
+                    public void run() {
+                        try {
+                            request(activity, kind);
+                        } catch (RuntimeException e) {
+                            Log.w(TAG, "request " + kind + " failed", e);
+                        }
+                    }
+                });
+    }
+
+    private static void request(Activity activity, int kind) {
+        String pkg = activity.getPackageName();
+        switch (kind) {
+            case NOTIFICATIONS:
+                if (Build.VERSION.SDK_INT >= 33 && !askedNotifications) {
+                    askedNotifications = true;
+                    activity.requestPermissions(
+                            new String[] {Manifest.permission.POST_NOTIFICATIONS},
+                            REQUEST_NOTIFICATIONS);
+                } else {
+                    // Asked before (Android stops showing the dialog after
+                    // two refusals): the app's notification settings.
+                    Intent i = new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS);
+                    i.putExtra(Settings.EXTRA_APP_PACKAGE, pkg);
+                    start(activity, i, appDetails(pkg));
+                }
+                break;
+            case BATTERY:
+                // The one-tap "Allow" dialog; the list of apps if it is refused.
+                Intent ask = new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS);
+                ask.setData(Uri.parse("package:" + pkg));
+                start(activity, ask, new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS));
+                break;
+            case BACKGROUND:
+                // "Background usage" is on the app's own page.
+                start(activity, appDetails(pkg), null);
+                break;
+            case CHILD_PROCESSES:
+                start(
+                        activity,
+                        new Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS),
+                        new Intent(Settings.ACTION_DEVICE_INFO_SETTINGS));
+                break;
+            default:
+                Log.w(TAG, "unknown permission kind " + kind);
+        }
+    }
+
+    private static Intent appDetails(String pkg) {
+        Intent i = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS);
+        i.setData(Uri.parse("package:" + pkg));
+        return i;
+    }
+
+    private static void start(Activity activity, Intent first, Intent fallback) {
+        try {
+            activity.startActivity(first);
+        } catch (RuntimeException e) {
+            if (fallback == null) {
+                throw e;
+            }
+            Log.i(TAG, "falling back from " + first.getAction(), e);
+            activity.startActivity(fallback);
+        }
+    }
+
+    /**
+     * Starts, updates or stops the foreground service. {@code permille} is
+     * -1 when the progress is unknown; {@code transfer} is a download or
+     * install rather than running terminals.
+     */
+    public static void setWork(
+            Context context,
+            boolean active,
+            String title,
+            String text,
+            int permille,
+            boolean transfer) {
+        Context app = context.getApplicationContext();
+        try {
+            if (active) {
+                PocketDevService.show(app, title, text, permille, transfer);
+            } else {
+                PocketDevService.stop(app);
+            }
+        } catch (RuntimeException e) {
+            // Android 12+ refuses to start one from the background; the next
+            // update while the app is in front starts it.
+            Log.w(TAG, "foreground service: " + e);
+        }
+    }
+}

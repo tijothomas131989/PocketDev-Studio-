@@ -135,10 +135,13 @@ pub enum Route {
     Diagnostics,
     Appearance,
     About,
+    /// What Android lets the app do in the background (U2). Also the first
+    /// screen of a first run.
+    Permissions,
 }
 
 impl Route {
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 12] = [
         Self::Home,
         Self::Projects,
         Self::Chat,
@@ -150,6 +153,7 @@ impl Route {
         Self::Diagnostics,
         Self::Appearance,
         Self::About,
+        Self::Permissions,
     ];
 
     /// The navigation destinations, in order.
@@ -163,9 +167,10 @@ impl Route {
     ];
 
     /// The pages listed on Settings, in order.
-    pub const SETTINGS_PAGES: [Self; 5] = [
+    pub const SETTINGS_PAGES: [Self; 6] = [
         Self::Environments,
         Self::Runtimes,
+        Self::Permissions,
         Self::Diagnostics,
         Self::Appearance,
         Self::About,
@@ -186,6 +191,7 @@ impl Route {
             Self::Diagnostics => "Health",
             Self::Appearance => "Themes",
             Self::About => "About",
+            Self::Permissions => "Background work",
         }
     }
 
@@ -208,7 +214,8 @@ impl Route {
             | Self::Runtimes
             | Self::Diagnostics
             | Self::Appearance
-            | Self::About => Some(Self::Settings),
+            | Self::About
+            | Self::Permissions => Some(Self::Settings),
             _ => None,
         }
     }

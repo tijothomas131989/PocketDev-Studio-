@@ -9,6 +9,7 @@ use slint::SharedString;
 
 use crate::environments::EnvironmentsViewModel;
 use crate::navigation::RouteViewModel;
+use crate::permissions::PermissionsViewModel;
 use crate::self_check::SelfCheckViewModel;
 use crate::theme::{self, AppearanceViewModel};
 use crate::toolchains::ToolchainsViewModel;
@@ -23,6 +24,7 @@ pub(crate) struct ScreenUpdate {
     environments: EnvironmentsViewModel,
     appearance: AppearanceViewModel,
     route: RouteViewModel,
+    permissions: PermissionsViewModel,
 }
 
 impl ScreenUpdate {
@@ -33,6 +35,7 @@ impl ScreenUpdate {
             environments: EnvironmentsViewModel::present(snapshot),
             appearance: AppearanceViewModel::present(snapshot),
             route: RouteViewModel::present(snapshot),
+            permissions: PermissionsViewModel::present(snapshot),
         }
     }
 
@@ -43,6 +46,7 @@ impl ScreenUpdate {
         self.environments.apply(window);
         self.appearance.apply(window);
         self.route.apply(window);
+        self.permissions.apply(window);
         theme::animate_to(
             self.appearance.appearance,
             self.appearance.reduced_motion,

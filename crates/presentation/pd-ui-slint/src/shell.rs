@@ -1,6 +1,7 @@
 //! The platform-shell screen: presenter, view model and binding.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use pd_app::{AppCommand, AppController, AppSnapshot};
 use pd_core::{Capability, Platform, Route, Support};
@@ -193,12 +194,46 @@ pub fn launch(
     window.on_copy_report(move || c.dispatch(AppCommand::CopyReport));
     let c = controller.clone();
     window.on_export_report(move || c.dispatch(AppCommand::ExportReport));
+    install_permissions(&window, &controller);
     crate::logs::install(&window, controller.clone());
     // Saved settings first, so the self-check's first result can join the
     // incident history that was saved before.
     controller.dispatch(AppCommand::RestoreSettings);
     controller.dispatch(AppCommand::RunStartupSelfCheck);
     Ok((window, controller))
+}
+
+/// The permissions screen's buttons. While it is on screen, the permissions
+/// are read again every second: the user comes back from a system dialog
+/// or settings page with an answer.
+fn install_permissions(window: &AppWindow, controller: &AppController) {
+    let c = controller.clone();
+    window.on_request_permission(move |index| {
+        let kind = usize::try_from(index)
+            .ok()
+            .and_then(|i| pd_ports::PermissionKind::ALL.get(i).copied());
+        if let Some(kind) = kind {
+            c.dispatch(AppCommand::RequestPermission(kind));
+        }
+    });
+    let c = controller.clone();
+    window.on_finish_permissions(move || c.dispatch(AppCommand::FinishPermissions));
+    let controller = controller.clone();
+    thread_local! {
+        static REFRESH: slint::Timer = slint::Timer::default();
+    }
+    let weak = window.as_weak();
+    REFRESH.with(|timer| {
+        timer.start(
+            slint::TimerMode::Repeated,
+            Duration::from_secs(1),
+            move || {
+                if weak.upgrade().is_some_and(|w| w.get_permissions_shown()) {
+                    controller.dispatch(AppCommand::RefreshPermissions);
+                }
+            },
+        );
+    });
 }
 
 #[cfg(test)]

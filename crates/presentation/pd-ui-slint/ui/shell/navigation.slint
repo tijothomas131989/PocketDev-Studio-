@@ -28,6 +28,7 @@ export global PdRoute {
     out property <int> health: 8;
     out property <int> themes: 9;
     out property <int> about: 10;
+    out property <int> permissions: 11;
 }
 
 // The bottom bar has seven slots (six destinations and Add), so its labels
@@ -48,6 +49,7 @@ export global PdNavIcons {
         if index == 7 { return PdIconName.box; }
         if index == 8 { return PdIconName.health; }
         if index == 9 { return PdIconName.themes; }
+        if index == 11 { return PdIconName.shield; }
         PdIconName.about
     }
 }

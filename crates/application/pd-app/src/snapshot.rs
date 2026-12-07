@@ -36,6 +36,12 @@ pub struct AppSnapshot {
     pub toolchains: ToolchainState,
     /// Installed environments and installations in progress.
     pub environments: Environments,
+    /// How far the first-run flow has got (saved with the settings).
+    pub first_run: crate::FirstRun,
+    /// What the operating system lets the app do in the background, in
+    /// [`pd_ports::PermissionKind::ALL`] order (read on Android; empty until
+    /// read).
+    pub permissions: Vec<pd_ports::PermissionStatus>,
 }
 
 /// What is installed, and what is being installed.
@@ -137,6 +143,8 @@ impl AppSnapshot {
             sessions: Vec::new(),
             toolchains: ToolchainState::NoEnvironment,
             environments: Environments::default(),
+            first_run: crate::FirstRun::Permissions,
+            permissions: Vec::new(),
         }
     }
 }

@@ -21,6 +21,7 @@ import { RuntimesScreen, ToolchainRow } from "screens/runtimes.slint";
 import { SettingsScreen } from "screens/settings.slint";
 import { ComingScreen } from "screens/coming.slint";
 import { AboutScreen } from "screens/about.slint";
+import { PermissionRow, PermissionsScreen, SplashScreen } from "screens/permissions.slint";
 
 // Rust needs these to apply tokens, settings and view models.
 export { PocketDevTheme, PdRoute, PdLayout, PdMetrics, PdMotion, PdType, WindowSizeClass, NavDestination, FamilyChip, CapabilityRow, CheckRow, IncidentRow, SessionRow, ToolchainRow, EnvironmentRow, LogChip, LogLineRow, TerminalTab }
@@ -138,6 +139,17 @@ export component AppWindow inherits Window {
     in property <string> runtimes-summary;
     in property <string> health-summary;
 
+    // U2: background-work permissions. `first-run-gate`: 0 = the app, 1 =
+    // the splash while saved settings load, 2 = the first-run permissions.
+    in property <[PermissionRow]> permission-rows;
+    in property <string> permissions-summary;
+    in property <int> first-run-gate;
+    // The permissions are on screen: Rust reads them again every second
+    // (the user comes back from a system page).
+    out property <bool> permissions-shown: root.first-run-gate == 2 || root.route == PdRoute.permissions;
+    callback request-permission(int);
+    callback finish-permissions();
+
     // UI-local state that must survive theme switches, resizes and rotation.
     in-out property <int> tap-count;
     in-out property <string> draft-text;
@@ -213,6 +225,8 @@ export component AppWindow inherits Window {
     }
 
     VerticalLayout {
+        // Hidden (and out of the accessibility tree) behind the first run.
+        visible: root.first-run-gate == 0;
         // Sideways (landscape) the system bars sit at the sides; without a
         // bottom navigation, the content keeps clear of the bottom one.
         padding-left: root.insets.left;
@@ -307,6 +321,7 @@ export component AppWindow inherits Window {
                     environments-summary: root.environments-summary;
                     runtimes-summary: root.runtimes-summary;
                     health-summary: root.health-summary;
+                    permissions-summary: root.permissions-summary;
                     appearance-title: root.appearance-title;
                     app-version: root.app-version;
                     navigate(i) => { root.navigate(i); }
@@ -362,6 +377,11 @@ export component AppWindow inherits Window {
                     set-reduced-motion(on) => { root.set-reduced-motion(on); }
                     settings-status: root.settings-status;
                 }
+                if root.route == PdRoute.permissions: PermissionsScreen {
+                    rows: root.permission-rows;
+                    summary: root.permissions-summary;
+                    request(kind) => { root.request-permission(kind); }
+                }
                 if root.route == PdRoute.about: AboutScreen {
                     app-version: root.app-version;
                     platform-name: root.platform-name;
@@ -378,6 +398,27 @@ export component AppWindow inherits Window {
             inset-bottom: root.insets.bottom;
             navigate(i) => { root.navigate(i); }
             add => { root.add-open = true; }
+        }
+    }
+
+    if root.first-run-gate == 1: SplashScreen {
+        width: root.width;
+        height: root.height;
+    }
+    if root.first-run-gate == 2: Rectangle {
+        background: PdBrush.background;
+        VerticalLayout {
+            padding-top: root.insets.top;
+            padding-bottom: root.insets.bottom;
+            padding-left: root.insets.left;
+            padding-right: root.insets.right;
+            PermissionsScreen {
+                first-run: true;
+                rows: root.permission-rows;
+                summary: root.permissions-summary;
+                request(kind) => { root.request-permission(kind); }
+                finish => { root.finish-permissions(); }
+            }
         }
     }
 

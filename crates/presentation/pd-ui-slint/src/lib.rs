@@ -7,6 +7,7 @@
 mod environments;
 mod logs;
 mod navigation;
+mod permissions;
 mod self_check;
 mod shell;
 mod sink;

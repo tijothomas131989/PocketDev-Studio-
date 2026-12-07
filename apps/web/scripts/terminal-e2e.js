@@ -19,8 +19,9 @@ function check(ok, what) {
   await page.waitForTimeout(5000);
   check(!page.url().includes('token'), `the token is removed from the address bar (${page.url()})`);
 
-  // Workspace ("Code" in the drawer), then click into the terminal pane.
-  await page.mouse.click(86, 144);
+  // Terminal in the drawer (under Add, Home, Projects and Chat), then click
+  // into the terminal pane.
+  await page.mouse.click(86, 316);
   await page.waitForTimeout(1000);
   await page.mouse.click(770, 400);
   await page.keyboard.type('echo pd-web-$((6*7))', { delay: 40 });
@@ -45,9 +46,11 @@ function check(ok, what) {
   await page.waitForTimeout(1200);
   await page.screenshot({ path: `${outDir}/stage1.4-web-terminal.png` });
 
-  // Health: the first visit scans the toolchains, each probe a command run
-  // through the gateway (Stage 3.2).
-  await page.mouse.click(86, 248);
+  // Runtimes, from Home's "Your workspace" card: the first visit scans the
+  // toolchains, each probe a command run through the gateway (Stage 3.2).
+  await page.mouse.click(86, 160);
+  await page.waitForTimeout(1000);
+  await page.mouse.click(600, 360);
   for (let i = 0; i < 60 && !logs.some((l) => l.includes('toolchains in')); i++) {
     await page.waitForTimeout(500);
   }

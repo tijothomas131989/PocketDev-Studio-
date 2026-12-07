@@ -25,8 +25,11 @@ use crate::settings::{SETTINGS_KEY, SETTINGS_NAMESPACE, Settings};
 use crate::snapshot::{AppSnapshot, ReportAction, ReportState, SelfCheckState, SettingsStatus};
 use crate::toolchains::{self, ToolchainScan, ToolchainState};
 
+mod device;
 mod environments;
 mod foundation;
+
+pub use device::work_notice;
 
 use environments::{REGISTRY_KEY, REGISTRY_NAMESPACE};
 
@@ -74,6 +77,12 @@ pub enum AppCommand {
     SetUpFoundation(EnvId),
     /// Stop a set-up in progress.
     CancelSetup(EnvId),
+    /// Read the device's permissions again (the app is back on screen).
+    RefreshPermissions,
+    /// Open the system's dialog or page for one permission.
+    RequestPermission(pd_ports::PermissionKind),
+    /// The first-run permissions are done, whatever was allowed.
+    FinishPermissions,
 }
 
 /// The ports the controller depends on, supplied by the composition root.
@@ -146,6 +155,8 @@ struct Shared {
     installs: Mutex<HashMap<EnvId, CancellationToken>>,
     /// Cancels each developer-tool set-up in progress.
     setups: Mutex<HashMap<EnvId, CancellationToken>>,
+    /// Permissions and the foreground service (U2).
+    device: device::DeviceSlot,
 }
 
 /// Single entry point for the UI. Cheap to clone (shared state).
@@ -166,6 +177,7 @@ fn settings_of(s: &AppSnapshot) -> Settings {
     Settings {
         appearance: s.appearance,
         reduced_motion: s.reduced_motion,
+        first_run: s.first_run,
     }
 }
 
@@ -181,12 +193,29 @@ impl Shared {
 
     /// Applies `change` and publishes the new snapshot (outside the lock).
     fn update(&self, change: impl FnOnce(&mut AppSnapshot)) {
+        self.update_if(|s| {
+            change(s);
+            true
+        });
+    }
+
+    /// Like [`update`](Self::update), but publishes only when `change`
+    /// returns `true` (it changed something).
+    fn update_if(&self, change: impl FnOnce(&mut AppSnapshot) -> bool) {
         let snapshot = {
             let mut state = self.lock();
-            change(&mut state);
+            if !change(&mut state) {
+                return;
+            }
             state.revision += 1;
             state.clone()
         };
+        self.publish(snapshot);
+    }
+
+    /// Hands a snapshot to the UI, and to the foreground service.
+    fn publish(&self, snapshot: AppSnapshot) {
+        self.notify_work(&snapshot);
         self.ports.sink.publish(snapshot);
     }
 
@@ -297,6 +326,7 @@ impl AppController {
                 guests: Mutex::new(None),
                 setups: Mutex::new(HashMap::new()),
                 installs: Mutex::new(HashMap::new()),
+                device: Mutex::new(device::Device::default()),
             }),
         }
     }
@@ -456,6 +486,9 @@ impl AppController {
             AppCommand::CancelSetup(id) => self.cancel_setup(&id),
             AppCommand::RemoveEnvironment(id) => self.start_remove(id),
             AppCommand::SetDefaultEnvironment(id) => self.set_default(id.as_ref()),
+            AppCommand::RefreshPermissions => self.refresh_permissions(),
+            AppCommand::RequestPermission(kind) => self.request_permission(kind),
+            AppCommand::FinishPermissions => self.finish_permissions(),
             AppCommand::SessionsChanged(sessions) => {
                 let next = sessions.clone();
                 self.change(|s| s.sessions != sessions, |s| s.sessions = next);
@@ -501,7 +534,7 @@ impl AppController {
             route = %snapshot.route,
             "ui state changed"
         );
-        self.shared.ports.sink.publish(snapshot.clone());
+        self.shared.publish(snapshot.clone());
         Some(snapshot)
     }
 
@@ -551,6 +584,7 @@ impl AppController {
                     } else if let Some(d) = &decoded {
                         s.appearance = d.settings.appearance;
                         s.reduced_motion = d.settings.reduced_motion;
+                        s.first_run = d.settings.first_run;
                     }
                     if let Some(stored) = stored {
                         let recorded_since_start = !s.incidents.is_empty();
@@ -595,7 +629,10 @@ impl AppController {
                     shared.spawn_writer();
                 }
                 // Stage 8: the saved default, if this device can open it.
-                AppController { shared }.apply_default(false);
+                let controller = AppController { shared };
+                controller.apply_default(false);
+                // U2: a first run with nothing to ask moves on.
+                controller.refresh_permissions();
             }),
         );
     }
@@ -1069,6 +1106,7 @@ mod tests {
                 ThemeMode::Light,
             ),
             reduced_motion: true,
+            first_run: crate::FirstRun::Done,
         };
         store
             .data
@@ -1105,6 +1143,9 @@ mod tests {
         let r = rig_with(Arc::default(), Vec::new());
         r.controller.dispatch(AppCommand::RestoreSettings);
         settle(&r.executor);
+        // A first run with nothing to ask saves that it is done.
+        assert_eq!(r.controller.snapshot().first_run, crate::FirstRun::Done);
+        let before = r.store.puts.load(Ordering::SeqCst);
         for family in ThemeFamily::ALL {
             r.controller.dispatch(AppCommand::SetThemeFamily(family));
         }
@@ -1120,7 +1161,7 @@ mod tests {
         );
         assert_eq!(last.map(|s| s.appearance.mode), Some(ThemeMode::Light));
         assert_eq!(
-            r.store.puts.load(Ordering::SeqCst),
+            r.store.puts.load(Ordering::SeqCst) - before,
             1,
             "coalesced into one write"
         );
@@ -2284,5 +2325,144 @@ mod tests {
             r.controller.snapshot().report,
             ReportState::Failed(ReportAction::CopyLogs, "No log records match".into())
         );
+    }
+
+    /// A phone that has not allowed notifications yet (U2).
+    #[derive(Default)]
+    struct FakePhone {
+        notifications: Mutex<bool>,
+        asked: Mutex<Vec<pd_ports::PermissionKind>>,
+        notices: Mutex<Vec<Option<pd_ports::WorkNotice>>>,
+    }
+
+    impl pd_ports::DevicePermissions for FakePhone {
+        fn statuses(&self) -> Vec<pd_ports::PermissionStatus> {
+            use pd_ports::{PermissionKind, PermissionState, PermissionStatus};
+            let granted = *self
+                .notifications
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            PermissionKind::ALL
+                .iter()
+                .map(|&kind| PermissionStatus {
+                    kind,
+                    state: match kind {
+                        PermissionKind::Notifications if granted => PermissionState::Granted,
+                        PermissionKind::Notifications => PermissionState::Denied,
+                        PermissionKind::ChildProcesses => PermissionState::Unknown,
+                        _ => PermissionState::Granted,
+                    },
+                })
+                .collect()
+        }
+
+        fn request(&self, kind: pd_ports::PermissionKind) -> Result<(), String> {
+            self.asked
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push(kind);
+            Ok(())
+        }
+    }
+
+    impl pd_ports::BackgroundWork for FakePhone {
+        fn set(&self, notice: Option<pd_ports::WorkNotice>) {
+            self.notices
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push(notice);
+        }
+    }
+
+    #[test]
+    fn the_first_run_asks_once_and_moves_on_when_told() {
+        use pd_ports::{PermissionKind, PermissionState};
+        let store = Arc::new(MemStore::default());
+        let r = rig_with(store.clone(), Vec::new());
+        let phone = Arc::new(FakePhone::default());
+        r.controller.attach_device(phone.clone(), phone.clone());
+        r.controller.dispatch(AppCommand::RestoreSettings);
+        settle(&r.executor);
+        let s = r.controller.snapshot();
+        assert_eq!(
+            s.first_run,
+            crate::FirstRun::Permissions,
+            "something to ask"
+        );
+        assert_eq!(s.permissions.len(), PermissionKind::ALL.len());
+        assert_eq!(s.permissions[0].state, PermissionState::Denied);
+
+        // Allow: the system's dialog opens; the answer is read back.
+        r.controller
+            .dispatch(AppCommand::RequestPermission(PermissionKind::Notifications));
+        assert_eq!(
+            *phone.asked.lock().unwrap_or_else(PoisonError::into_inner),
+            [PermissionKind::Notifications]
+        );
+        *phone
+            .notifications
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = true;
+        let before = r.controller.snapshot().revision;
+        r.controller.dispatch(AppCommand::RefreshPermissions);
+        assert_eq!(
+            r.controller.snapshot().permissions[0].state,
+            PermissionState::Granted
+        );
+        // Reading again without a change publishes nothing.
+        let after = r.controller.snapshot().revision;
+        assert_eq!(after, before + 1);
+        r.controller.dispatch(AppCommand::RefreshPermissions);
+        assert_eq!(r.controller.snapshot().revision, after);
+
+        // Continue: saved, so the next launch opens on Home.
+        r.controller.dispatch(AppCommand::FinishPermissions);
+        settle(&r.executor);
+        assert_eq!(r.controller.snapshot().first_run, crate::FirstRun::Done);
+        assert_eq!(
+            saved_settings(&store).map(|s| s.first_run),
+            Some(crate::FirstRun::Done)
+        );
+        let again = rig_with(store, Vec::new());
+        again.controller.attach_device(phone.clone(), phone);
+        again.controller.dispatch(AppCommand::RestoreSettings);
+        settle(&again.executor);
+        assert_eq!(again.controller.snapshot().first_run, crate::FirstRun::Done);
+    }
+
+    #[test]
+    fn long_work_starts_and_stops_the_foreground_service() {
+        let r = rig_with(Arc::default(), Vec::new());
+        let phone = Arc::new(FakePhone::default());
+        r.controller.attach_device(phone.clone(), phone.clone());
+        r.controller
+            .attach_installer(Arc::new(FakeInstaller::default()));
+        r.controller.dispatch(AppCommand::RestoreSettings);
+        settle(&r.executor);
+        assert!(
+            phone
+                .notices
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .is_empty()
+        );
+
+        r.controller
+            .dispatch(AppCommand::InstallEnvironment(Box::new(install_request(
+                "ubuntu",
+            ))));
+        settle(&r.executor);
+        let notices = phone
+            .notices
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        let first = notices.first().cloned().flatten();
+        assert!(
+            first.is_some_and(|n| n.transfer && n.title == "Installing Env ubuntu 1.0"),
+            "{notices:?}"
+        );
+        // Installed: the service stops.
+        assert_eq!(notices.last(), Some(&None), "{notices:?}");
     }
 }

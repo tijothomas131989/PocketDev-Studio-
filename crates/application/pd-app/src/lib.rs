@@ -24,13 +24,13 @@ pub mod settings;
 mod snapshot;
 pub mod toolchains;
 
-pub use controller::{AppCommand, AppController, AppPorts};
+pub use controller::{AppCommand, AppController, AppPorts, work_notice};
 pub use incidents::Incident;
 pub use logs::{AreaSummary, LevelFilter, LogFilter, LogLine, LogView};
 pub use report::{AppInfo, HealthReport};
 pub use self_check::SelfCheckDepth;
 pub use sessions::SessionSummary;
-pub use settings::Settings;
+pub use settings::{FirstRun, Settings};
 pub use snapshot::{
     AppSnapshot, CheckResult, Environments, InstallJob, Offer, ReportAction, ReportState,
     SelfCheckReport, SelfCheckState, SettingsStatus, SetupJob, SetupState,

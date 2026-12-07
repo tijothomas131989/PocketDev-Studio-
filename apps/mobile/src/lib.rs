@@ -56,7 +56,7 @@ pub fn run(data_dir: PathBuf) -> Result<(), Box<dyn std::error::Error>> {
 
     #[cfg_attr(not(target_os = "android"), allow(unused_variables))]
     let (window, controller) = pd_ui_slint::launch(|ui| {
-        AppController::new(AppPorts {
+        let controller = AppController::new(AppPorts {
             executor: executor.clone(),
             clock,
             logs,
@@ -77,7 +77,17 @@ pub fn run(data_dir: PathBuf) -> Result<(), Box<dyn std::error::Error>> {
                 }),
                 Arc::new(StorageProbe { store }),
             ],
-        })
+        });
+        // U2: the first-run permissions and the foreground service that
+        // keeps installs and terminals running in the background. Before
+        // the saved settings are read, so a first run is not skipped as
+        // having nothing to ask.
+        #[cfg(target_os = "android")]
+        {
+            let device = Arc::new(pd_platform_android::AndroidDevice);
+            controller.attach_device(device.clone(), device);
+        }
+        controller
     })?;
     // Android: the system shell, running from the app's own folder (Stage
     // 1.3). The Ubuntu rootfs through proot comes with Stage 4. iOS has no

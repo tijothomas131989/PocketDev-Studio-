@@ -8,6 +8,7 @@
 
 pub mod cancel;
 pub mod clock;
+pub mod device;
 pub mod environment;
 pub mod executor;
 pub mod id_generator;
@@ -22,6 +23,10 @@ pub mod vault;
 
 pub use cancel::{CancellationToken, Cancelled, Outcome, with_cancellation};
 pub use clock::Clock;
+pub use device::{
+    BackgroundWork, DevicePermissions, NothingToAsk, PermissionKind, PermissionState,
+    PermissionStatus, WorkNotice,
+};
 pub use environment::{Capabilities, CommandOutput, CommandSpec, ExecError, ExecutionEnvironment};
 pub use executor::{BoxTask, Executor, boxed};
 pub use id_generator::{IdGenerator, IdGeneratorExt};

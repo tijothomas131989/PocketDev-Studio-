@@ -1991,3 +1991,78 @@ clippy with its `cfg` pointed at Linux.
 - The macOS test gate for this commit: re-run it when runners are available.
 - The Runtime Manager still scans one environment at a time: now the default.
 - An environment the catalogue does not know has no Developer tools row (unchanged).
+
+## UX rework (plan: `docs/UX_REWORK_PLAN.md`)
+
+### U1 Navigation as in the design (2026-12-07, commit cc4e647)
+
+- The bottom bar, rail and drawer have Home, Projects, Chat, Terminal, Notes and
+  Settings, with a raised **Add** button in the middle slot. Add opens a sheet: New
+  terminal, Install an environment, Install a runtime, Import a script.
+- Environments, Runtimes, Health, Themes and About are pages under Settings. The
+  navigation marks Settings on them, and the top bar shows **Back**.
+- Home shows the logo, the version and a "Your workspace" card that links to
+  Environments and Runtimes, each with a one-line summary.
+- Projects, Chat and Notes say what they will hold; they come with later stages.
+- **Full CI run 47886180884:** 14 of 15 jobs green. The web end-to-end test failed. It
+  clicked fixed drawer positions from before U1, so it never reached the Terminal or the
+  toolchain scan. It was fixed in U2 (below).
+- **APK:** `apk-6-cc4e647`.
+
+### U2 First-run permissions (2026-12-07)
+
+- **Ports:** `pd_ports::device` adds `DevicePermissions` (read the states, ask for one)
+  and `BackgroundWork` (start, update or stop the foreground service). `NothingToAsk` is
+  used on the desktop, iOS and the web.
+- **Controller:**
+  - `FirstRun` is saved with the settings (`firstrun=permissions|done`). Older records
+    read as `permissions`.
+  - `RefreshPermissions`, `RequestPermission` and `FinishPermissions`.
+  - Where nothing needs asking, the first run ends by itself once the saved settings
+    are read.
+  - Every published snapshot updates the foreground service through `work_notice`, in
+    this order:
+    1. An install: "Installing Ubuntu 24.04", "Downloading 7.5 of 30.0 MB", with a
+       progress bar.
+    2. A set-up: "Step 2 of 5: …".
+    3. Running terminals.
+    Progress alone updates the notification at most once a second.
+- **Android:**
+  - **Java bridge** (`studio.pocketdev.PocketDevBridge`), called over JNI through the
+    activity's class loader. Each item opens the system's own screen directly:
+    - Notifications: the system dialog (Android 13+), then the app's notification
+      settings.
+    - Battery: the one-tap "Allow unrestricted" dialog, falling back to the list of
+      apps.
+    - Background use: the app's own settings page.
+    - Child processes (Android 14+): Developer options.
+  - **Foreground service** `PocketDevService`:
+    - type `dataSync` for installs and `specialUse` for terminals;
+    - a progress notification and a partial wake lock.
+  - **Manifest:** POST_NOTIFICATIONS, FOREGROUND_SERVICE (plus DATA_SYNC and
+    SPECIAL_USE), WAKE_LOCK, REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, the service with its
+    special-use subtype, and `hasCode="true"`.
+  - The device is attached before the saved settings are read, so a first run is
+    never skipped.
+- **UI:**
+  - A splash shows while the settings load.
+  - Then the full-window welcome lists each item with its state and a button.
+    **Continue** opens the app.
+  - The same list is **Settings → Background work**.
+  - While the list is on screen, the states are read again every second, so a choice
+    made on a system page shows up as soon as the user comes back.
+- **Tests:**
+  - presenter tests (gate, summary, buttons);
+  - a UI test, `tests/first_run.rs`: welcome → allow → state read back → Continue → app
+    → the Settings page;
+  - controller tests for the first run and the foreground service.
+- **Checks:**
+  - `cargo xtask ci` passes.
+  - The Android-only code (`device.rs`, `jni_util.rs`, the mobile wiring) passes clippy
+    with its `cfg` pointed at Linux.
+  - The Java compiles with `javac -Xlint:all -Werror` against Android API stubs.
+  - The web end-to-end test passes locally (7 of 7).
+  - Screenshots: `first-run.png`, `settings-page.png` (rendered by the UI test at
+    400 × 800).
+- **Still open:** the bridge and the service are only proven on the emulator and
+  phones by the APK job; the emulator run does not tap the system dialogs.

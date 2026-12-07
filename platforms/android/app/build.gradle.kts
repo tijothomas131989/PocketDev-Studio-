@@ -1,7 +1,7 @@
-// Minimal Android host for the Rust/Slint app. There is no Java/Kotlin code
-// yet: a NativeActivity loads libpocketdev_mobile.so, which `cargo ndk` places
-// in src/main/jniLibs (see platforms/android/README.md). Kotlin bridges for
-// Keystore, SAF and foreground services arrive in later milestones.
+// Android host for the Rust/Slint app: a NativeActivity loads
+// libpocketdev_mobile.so, which `cargo ndk` places in src/main/jniLibs (see
+// platforms/android/README.md). src/main/java holds the small Java bridge
+// Rust calls over JNI (permissions, system pages, the foreground service).
 plugins {
     id("com.android.application")
 }
