@@ -1484,3 +1484,74 @@ tests. The Windows gate failed.
   installer tests on Windows.
 
 **Stage 3.5 is complete.** Next: Stage 4, PRoot (FOUNDATION_PLAN Part 4).
+
+## Stage 4: PRoot
+
+The scope: run an installed Linux root file system through proot, as an
+`ExecutionEnvironment` (commands and terminals). On Android, proot is the only way to run
+programs from app storage (ADR 0009). Stage 5 installs Ubuntu itself.
+
+| Step | What | State |
+|---|---|---|
+| 4.1 | `ProotEnvironment`: the command line, commands and terminals, tested against real proot | Done (2026-12-07) |
+| 4.2 | Opening a terminal in an installed environment, in the app | Planned |
+| 4.3 | Android: proot and talloc built from pinned sources in CI, run end to end on the emulator | Planned |
+
+### 4.1 The PRoot environment (2026-12-07)
+
+- **In `pd-exec`** (proot runs on this device, and reuses its runner):
+  - `proot::invocation` is a pure function from a guest command to the host command line.
+    - `-0` (fake root), `-r ROOTFS`, `-b` binds (`/dev`, `/proc`, `/sys` by default), and
+      `-w CWD` (`/root` by default).
+    - `--kill-on-exit`, `--link2symlink` and `--sysvipc` only when the proot build has them.
+      They are read from `proot --help`: the Termux fork that Android uses has all three,
+      upstream 5.1 has none.
+    - The guest gets **only** its own variables, through `/usr/bin/env -i`: `HOME=/root`,
+      `USER`, `PATH`, `TERM`, `LANG=C.UTF-8`, plus the request's. The app's variables never
+      reach it. proot's own variables (`PROOT_TMP_DIR`, its loaders, the talloc library
+      path) go to proot's process only.
+    - Refused before anything starts: invalid variable names, NUL bytes, relative guest
+      paths, a program named like an assignment.
+  - `ProotEnvironment`:
+    - Commands go through the same runner as the device's: timeouts, output limits, and
+      stopping proot together with every guest process, which are all in its process
+      group.
+    - Terminals run the guest's login shell (`bash -l`, else `sh -l`) through the device's
+      pty.
+    - Only a real root file system opens (it must have `/usr/bin/env` and a shell). Guest
+      paths are resolved through the guest's own links (usr-merged `/bin`) without
+      leaving the root file system.
+    - Supported on Linux and Android only.
+- **Tests:**
+  - 4 unit tests: the full command line, features from the help text, refused input, and
+    guest path resolution (relative and absolute links, `..` past the root, a link
+    loop).
+  - 7 end-to-end tests against a real proot. The root file system is built from the
+    host's own `sh`, `env`, `cat`, `tr`, `id` and `sleep`, with their libraries. The tests
+    check:
+    - the guest sees its own files, uid 0, `HOME=/root` and `TERM=dumb`, and **not** the
+      test's own `CARGO_MANIFEST_DIR`;
+    - standard input, the working folder, variables and the exit code (7) pass through;
+    - a missing guest program exits 127, as in a shell;
+    - an invalid variable name is refused;
+    - a timeout stops the guest's background `sleep`: proot does not hide process IDs, so
+      it is checked by its host PID;
+    - a terminal runs the guest shell: `$((6*7))`, `TERM=xterm-256color`, exit code 3;
+    - a folder that is not a root file system is refused, and so is a missing proot.
+  - CI's Linux gate installs proot and sets `PD_REQUIRE_PROOT`, so these tests cannot
+    skip there.
+- **Mutation check:** without `env -i`, the clean-environment test fails, because it sees
+  the test's own `CARGO_MANIFEST_DIR`.
+- **Real Ubuntu** (`examples/proot.rs`, on Ubuntu 24.04.5 base amd64 installed with
+  `pd-installer`'s example: 3416 entries, 78 MB):
+  - `bash` as uid 0; 91 packages in `dpkg -l`; `apt 2.8.3`; 173 ms for the whole
+    command, 79 ms for proot alone.
+- **Found: upstream proot 5.1 (Debian and Ubuntu's package) does not translate `statx`.**
+  - Current coreutils use `statx`, so `ls -l` inside the guest showed the **host's**
+    `/root/.bashrc` metadata for the guest's file.
+  - The Termux fork translates `statx`.
+  - Decision: the app only runs proot builds we pin and ship (4.3), never a system proot.
+    The Linux CI tests use the system proot only with tools that do not call `statx`.
+- Building the Termux fork locally was blocked by this session's permission rules. It is
+  built in CI in 4.3.
+- Clippy is clean for `pd-exec` on Linux, Android (64- and 32-bit), Windows, iOS and wasm.

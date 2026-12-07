@@ -12,6 +12,7 @@ pd-ports.workspace = true
 pd-session.workspace = true
 pd-pty.workspace = true
 tracing.workspace = true
+thiserror.workspace = true
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 pd-platform-process.workspace = true

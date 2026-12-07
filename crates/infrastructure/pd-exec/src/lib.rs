@@ -14,6 +14,9 @@
 //! executor. iOS cannot start programs, and the web has no processes (it
 //! uses the gateway's environment instead): both report `Unsupported`.
 //!
+//! [`ProotEnvironment`] (Stage 4) runs a Linux root file system through
+//! proot, with the same runner.
+//!
 //! A process that leaves the command's group on purpose (`setsid`, as
 //! daemons do) is not stopped.
 //!
@@ -25,7 +28,11 @@ mod completion;
 #[cfg(not(target_arch = "wasm32"))]
 mod local;
 #[cfg(not(target_arch = "wasm32"))]
+pub mod proot;
+#[cfg(not(target_arch = "wasm32"))]
 mod run;
 
 #[cfg(not(target_arch = "wasm32"))]
 pub use local::LocalEnvironment;
+#[cfg(not(target_arch = "wasm32"))]
+pub use proot::{ProotConfig, ProotEnvironment, ProotError, ProotFeatures, ProotGuest};
