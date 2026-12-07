@@ -1656,4 +1656,5 @@ programs from app storage (ADR 0009). Stage 5 installs Ubuntu itself.
   - Windows: an import used only by a Unix test.
   - The app had no `INTERNET` permission: the first emulator check failed at the DNS
     lookup.
-- **Full CI (run 47803163204, a66e072):** every job passed except Apple, which GitHub cancelled (no macOS runner was free); its re-run is pending. Apple passed on 6f14ece, and only the Android manifest changed since.
+- **Full CI (run 47803163204, a66e072):** **all 16 jobs green**. Apple was first cancelled by GitHub (no macOS runner free) and passed
+  on its re-run.
