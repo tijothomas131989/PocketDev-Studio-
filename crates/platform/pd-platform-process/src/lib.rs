@@ -106,3 +106,5 @@ impl ProcessTree {
 
 #[cfg(all(test, unix))]
 mod tests;
+#[cfg(all(test, windows))]
+mod tests_windows;

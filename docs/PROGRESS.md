@@ -1293,6 +1293,9 @@ and stop a command together with every process it started.
   - `pd-platform-process`: a shell with two background `sleep`s. Both are gone after
     `kill`, checked with `ps` (zombies count as gone). Killing again, and killing a
     command that already ended, are not errors.
+  - `pd-platform-process` on Windows (runs in the Windows CI gate): `cmd /C ping -n 30`.
+    After `kill`, the output pipe must reach its end within 10 s. That happens only if
+    `ping`, which holds the pipe, was stopped with `cmd`.
   - `pd-exec`: `sleep 30 & …; wait` with a 300 ms timeout. The `sleep` is stopped. **Run
     against the previous `run.rs`, the same test fails** ("sleep 29644 outlived its
     command").
