@@ -1308,3 +1308,12 @@ and stop a command together with every process it started.
   Android, iOS and wasm. Both crates were added to the cross-target CI checks.
 
 **Local gate:** `cargo xtask ci` passes (32 crates).
+
+**Full CI for 3.3:** run 47723710253 on 89ddaa1. 13 of 14 jobs passed; the macOS gate
+failed.
+- The failing test killed the group of a command that had ended but was not yet reaped.
+  macOS answered `EPERM`, where Linux answers `ESRCH`. Darwin does this when a group holds
+  only zombies.
+- In real use, the same thing would log a spurious warning when a timeout lands just after
+  the command ends.
+- Fix: on Apple platforms, `EPERM` from the group kill counts as "already ended".

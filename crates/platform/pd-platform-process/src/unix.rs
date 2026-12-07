@@ -29,11 +29,14 @@ impl Group {
             return Ok(());
         }
         let e = io::Error::last_os_error();
-        // Everyone in the group has already ended.
-        if e.raw_os_error() == Some(libc::ESRCH) {
-            Ok(())
-        } else {
-            Err(e)
+        match e.raw_os_error() {
+            // Everyone in the group has already ended.
+            Some(libc::ESRCH) => Ok(()),
+            // Darwin answers EPERM, not ESRCH, when the group holds only
+            // processes that ended and are not yet reaped (zombies). Our
+            // own children never deny us otherwise.
+            Some(libc::EPERM) if cfg!(target_vendor = "apple") => Ok(()),
+            _ => Err(e),
         }
     }
 }
