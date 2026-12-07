@@ -100,6 +100,39 @@ fn a_command_that_runs_too_long_is_stopped() {
     assert!(t.elapsed() < Duration::from_secs(5), "{:?}", t.elapsed());
 }
 
+/// Alive: listed by `ps`, and not a zombie waiting to be reaped.
+fn alive(pid: &str) -> bool {
+    let out = std::process::Command::new("ps")
+        .args(["-o", "stat=", "-p", pid])
+        .output()
+        .unwrap();
+    let stat = String::from_utf8_lossy(&out.stdout);
+    let stat = stat.trim();
+    !stat.is_empty() && !stat.starts_with('Z')
+}
+
+#[test]
+fn stopping_a_command_stops_the_processes_it_started() {
+    let file = std::env::temp_dir().join(format!("pd-exec-tree-{}", std::process::id()));
+    let _ = std::fs::remove_file(&file);
+    // A shell waiting on a child, as `sh -c make` waits on make.
+    let mut spec = sh(&format!("sleep 30 & echo $! > '{}'; wait", file.display()));
+    spec.timeout = Duration::from_millis(300);
+    let err = block_on(env().run(spec, CancellationToken::new())).unwrap_err();
+    assert_eq!(err, ExecError::TimedOut(Duration::from_millis(300)));
+    let pid = std::fs::read_to_string(&file).unwrap();
+    let pid = pid.trim();
+    let _ = std::fs::remove_file(&file);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while alive(pid) {
+        assert!(
+            Instant::now() < deadline,
+            "sleep {pid} outlived its command"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
 #[test]
 fn cancelling_stops_the_command() {
     let cancel = CancellationToken::new();

@@ -974,7 +974,7 @@ The plan says: Session + `ExecutionEnvironment` trait, the trait in `pd-ports`, 
   - a terminal through the PTY.
 - **Known limit:** killing stops the command, not the processes it started. That needs
   signals to a process group, which `std` cannot send without `unsafe`. It comes with the
-  Runtime Manager (Stage 3), in a platform crate.
+  Runtime Manager (Stage 3), in a platform crate. *(Resolved in 3.3.)*
 - `pd-session` and `pd-exec` were added to the cross-target CI checks.
 - The disk allowance filled up again (41 GB of old builds in `target/debug/deps`);
   `target/debug` was rebuilt from scratch.
@@ -1170,7 +1170,7 @@ and stop a command together with every process it started.
 |---|---|---|
 | 3.1 | `pd-toolchain`: the catalogue and version parsing | Done |
 | 3.2 | The scan through `ExecutionEnvironment::run`, and the Diagnostics card | Done (2026-12-07) |
-| 3.3 | Stopping a command's whole process group (Unix), or its Job Object (Windows) | Next |
+| 3.3 | Stopping a command's whole process group (Unix), or its Job Object (Windows) | Done (2026-12-07) |
 
 ### 3.1 The toolchain catalogue (2026-12-07)
 
@@ -1250,3 +1250,44 @@ and stop a command together with every process it started.
     which also shows the session's real open time after the clock fix).
   - This is the first end-to-end test of command runs from the browser, a gap noted in
     2.4.
+
+### 3.3 Stopping a command with everything it started (2026-12-07)
+
+- **Before:** a timeout or cancel killed only the command. With `sh -c make`, `sh` stopped
+  while `make` and the compilers it started carried on.
+- **New platform crate `pd-platform-process`** (FFI is allowed only under
+  `crates/platform`):
+  - **Unix** (Linux, Android, macOS):
+    - `prepare` makes the command lead a new process group, using `std`'s safe
+      `process_group(0)`;
+    - `ProcessTree::kill` sends `SIGKILL` to the whole group with `libc::kill(-pgid)`;
+    - it never signals group 0 or 1, and "already gone" (`ESRCH`) is not an error.
+  - **Windows:** the command joins an unnamed Job Object as soon as it starts, and its
+    children join too. `kill` calls `TerminateJobObject`.
+    - Closing the job does not kill anything, so a finished command's background
+      processes keep running, as on Unix.
+    - If the job cannot be created, the command alone is stopped and a warning is logged.
+  - The web has no processes, so the crate does nothing there.
+- **`pd-exec`:**
+  - every command is prepared and adopted;
+  - a timeout or cancel kills the tree first, then the command, then reaps it. Killing
+    before reaping means the group ID cannot have been reused yet.
+  - The gateway runs commands through `pd-exec`, so a client's cancel and a dropped
+    connection now stop whole trees too.
+- **Known limit:** a process that leaves the group on purpose (`setsid`, as daemons do) is
+  not stopped. Interactive terminals are unchanged: closing one hangs up its session, as
+  before.
+- **Tests:**
+  - `pd-platform-process`: a shell with two background `sleep`s. Both are gone after
+    `kill`, checked with `ps` (zombies count as gone). Killing again, and killing a
+    command that already ended, are not errors.
+  - `pd-exec`: `sleep 30 & …; wait` with a 300 ms timeout. The `sleep` is stopped. **Run
+    against the previous `run.rs`, the same test fails** ("sleep 29644 outlived its
+    command").
+  - `pd-gateway`: the cancel test used `sh -c "sleep 30"`, where the shell typically just
+    becomes `sleep`, so there was no child to stop. It now runs a shell with a background
+    child, cancels through the WebSocket, and checks that the child is gone.
+- Clippy is clean for `pd-platform-process` and `pd-exec` on Linux, Windows (gnu),
+  Android, iOS and wasm. Both crates were added to the cross-target CI checks.
+
+**Local gate:** `cargo xtask ci` passes (32 crates).

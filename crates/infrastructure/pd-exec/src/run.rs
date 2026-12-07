@@ -6,6 +6,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
+use pd_platform_process::ProcessTree;
 use pd_ports::{CancellationToken, CommandOutput, CommandSpec, ExecError};
 
 /// How long to wait for output after the command exited (a process it
@@ -52,7 +53,13 @@ fn take(c: &Shared) -> (Vec<u8>, bool) {
     (std::mem::take(&mut c.bytes), c.truncated)
 }
 
-fn stop(child: &mut Child) {
+/// Stops the command and every process it started, then reaps it. The
+/// tree is killed before the command is reaped, while its group ID is
+/// still reserved.
+fn stop(child: &mut Child, tree: &ProcessTree) {
+    if let Err(e) = tree.kill() {
+        tracing::warn!(target: "pd::exec", "stopping the command's processes: {e}");
+    }
     let _ = child.kill();
     let _ = child.wait();
 }
@@ -83,6 +90,7 @@ fn command(spec: &CommandSpec, home: Option<&str>) -> Command {
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         cmd.creation_flags(CREATE_NO_WINDOW);
     }
+    pd_platform_process::prepare(&mut cmd);
     cmd
 }
 
@@ -99,6 +107,10 @@ pub fn run_blocking(
     let mut child = command(&spec, home)
         .spawn()
         .map_err(|e| ExecError::Spawn(format!("{}: {e}", spec.program)))?;
+    let (tree, warning) = ProcessTree::adopt(&child);
+    if let Some(w) = warning {
+        tracing::warn!(target: "pd::exec", "{}: {w}", spec.program);
+    }
     if let (Some(input), Some(mut stdin)) = (spec.stdin, child.stdin.take()) {
         // Its own thread: a command that does not read its input must not
         // stop us from reading its output.
@@ -107,7 +119,7 @@ pub fn run_blocking(
         });
     }
     let (Some(out), Some(err)) = (child.stdout.take(), child.stderr.take()) else {
-        stop(&mut child);
+        stop(&mut child, &tree);
         return Err(ExecError::Environment("no output pipes".into()));
     };
     let (stdout, out_reader) = reader(out, spec.max_output);
@@ -119,18 +131,18 @@ pub fn run_blocking(
             Ok(Some(status)) => break status,
             Ok(None) => {}
             Err(e) => {
-                stop(&mut child);
+                stop(&mut child, &tree);
                 return Err(ExecError::Environment(format!(
                     "waiting for the command: {e}"
                 )));
             }
         }
         if cancel.is_cancelled() {
-            stop(&mut child);
+            stop(&mut child, &tree);
             return Err(ExecError::Cancelled);
         }
         if started.elapsed() >= spec.timeout {
-            stop(&mut child);
+            stop(&mut child, &tree);
             return Err(ExecError::TimedOut(spec.timeout));
         }
         std::thread::sleep(pause);

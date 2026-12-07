@@ -362,11 +362,15 @@ async fn a_run_can_be_cancelled() {
     let (g, _) = start(false).await;
     let mut ws = connect_plain(&g, Some(ORIGIN)).await.unwrap();
     welcomed(&mut ws).await;
-    let spec = CommandSpec::new("/bin/sh", &["-c", "sleep 30"]);
+    // A shell waiting on a child: cancelling stops both.
+    let file = std::env::temp_dir().join(format!("pd-gateway-cancel-{}", std::process::id()));
+    let _ = std::fs::remove_file(&file);
+    let script = format!("sleep 30 & echo $! > '{}'; wait", file.display());
+    let spec = CommandSpec::new("/bin/sh", &["-c", &script]);
     ws.send(json(&ClientMessage::Run(RunRequest::from_spec(&spec))))
         .await
         .unwrap();
-    tokio::time::sleep(Duration::from_millis(200)).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
     let t = std::time::Instant::now();
     ws.send(json(&ClientMessage::Cancel)).await.unwrap();
     assert!(matches!(
@@ -377,6 +381,24 @@ async fn a_run_can_be_cancelled() {
         })
     ));
     assert!(t.elapsed() < Duration::from_secs(5));
+    let pid = std::fs::read_to_string(&file).unwrap();
+    let _ = std::fs::remove_file(&file);
+    let gone = || {
+        let out = std::process::Command::new("ps")
+            .args(["-o", "stat=", "-p", pid.trim()])
+            .output()
+            .unwrap();
+        let stat = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+        stat.is_empty() || stat.starts_with('Z')
+    };
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while !gone() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the command's child outlived the cancel"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]

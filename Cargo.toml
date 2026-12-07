@@ -19,6 +19,7 @@ members = [
     "crates/infrastructure/pd-gateway",
     "crates/platform/pd-platform-sqlite",
     "crates/platform/pd-platform-windows",
+    "crates/platform/pd-platform-process",
     "crates/platform/pd-platform-apple",
     "crates/platform/pd-platform-android",
     "crates/platform/pd-platform-web",
@@ -52,6 +53,7 @@ default-members = [
     "crates/infrastructure/pd-gateway",
     "crates/platform/pd-platform-sqlite",
     "crates/platform/pd-platform-windows",
+    "crates/platform/pd-platform-process",
     "crates/platform/pd-platform-apple",
     "crates/platform/pd-platform-android",
     "crates/presentation/pd-ui-slint",
@@ -90,6 +92,7 @@ pd-vault = { path = "crates/infrastructure/pd-vault" }
 pd-pty = { path = "crates/infrastructure/pd-pty" }
 pd-platform-sqlite = { path = "crates/platform/pd-platform-sqlite" }
 pd-platform-windows = { path = "crates/platform/pd-platform-windows" }
+pd-platform-process = { path = "crates/platform/pd-platform-process" }
 pd-platform-apple = { path = "crates/platform/pd-platform-apple" }
 pd-platform-android = { path = "crates/platform/pd-platform-android" }
 pd-platform-web = { path = "crates/platform/pd-platform-web" }
@@ -140,6 +143,8 @@ rusqlite = { version = "0.43", features = ["bundled-sqlcipher-vendored-openssl"]
 sqlite-vec = "=0.1.9"
 # OS key stores (platform shims). Versions match what Slint already pulls in.
 windows-sys = "0.61"
+# Signalling process groups (pd-platform-process, Unix); already in the lockfile.
+libc = "0.2"
 security-framework = "3"
 jni = "0.21"
 ndk-context = "0.1"

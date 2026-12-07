@@ -3892,6 +3892,7 @@ dependencies = [
 name = "pd-exec"
 version = "0.1.0"
 dependencies = [
+ "pd-platform-process",
  "pd-ports",
  "pd-pty",
  "pd-session",
@@ -3964,6 +3965,14 @@ version = "0.1.0"
 dependencies = [
  "security-framework",
  "zeroize",
+]
+
+[[package]]
+name = "pd-platform-process"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
