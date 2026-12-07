@@ -1467,3 +1467,20 @@ Ubuntu) build on this. Stage 9 adds APT, npm, pip and Cargo.
 
 **Local gate:** `cargo xtask ci` passes (34 crates). The wasm check of `pd-app`,
 `pd-ui-slint` and the web app passes.
+
+**Full CI for 3.5:** run 47779974662 on d5a3c05. 13 of 14 jobs passed, including the
+first Android APK build with the installer, and the macOS gate running the installer
+tests. The Windows gate failed.
+- The cause was clippy's `unnecessary_wraps` on the Windows-only link skip, which always
+  succeeds. It keeps the Unix version's signature, so the lint is allowed there with a
+  reason.
+- The gate stopped before the tests. Reading them showed two would fail on Windows:
+  - The sample root file system has a `File::Spec` man page. Windows refuses names with
+    `:`, as intended. On Windows the sample now uses a name without the colon, and a
+    Windows-only hostile case checks that a `:` name is refused.
+  - The two "write through a link" cases only make a folder inside the tree there,
+    because links are skipped. They are not run on Windows.
+- Run 47782093367 on 554c4d5, with the fix: **all 14 jobs passed**, including the
+  installer tests on Windows.
+
+**Stage 3.5 is complete.** Next: Stage 4, PRoot (FOUNDATION_PLAN Part 4).
