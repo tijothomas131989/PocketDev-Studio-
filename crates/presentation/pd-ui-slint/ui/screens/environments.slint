@@ -1,0 +1,99 @@
+import { PocketDevTheme, PdMetrics, PdType } from "../theme/tokens.slint";
+import { BusyIndicator, CardA, PrimaryButton, ProgressBar, SectionTitle } from "../theme/components.slint";
+import { Page } from "../shell/page.slint";
+
+// Environment Manager: the Linux systems installed on this device, what the
+// catalogue offers, their developer tools, and which one new terminals use.
+
+export struct EnvironmentRow {
+    name: string,
+    detail: string,
+    busy: bool,
+    failed: bool,
+    // "Cancel", "Remove" or empty (no button).
+    action: string,
+    // Shows "Open terminal" (installed, and this device can run it).
+    open: bool,
+    // Stage 8: "Make default", "Unset default" or empty.
+    default-action: string,
+    // 0–1 while a download or install reports how far it is; -1 otherwise.
+    progress: float,
+}
+
+export component EnvironmentsScreen inherits Page {
+    in property <string> environments-status;
+    in property <[EnvironmentRow]> environments;
+    callback environment-action(int);
+    callback environment-open(int);
+    callback environment-default(int);
+
+    CardA {
+        VerticalLayout {
+            padding: 12px;
+            spacing: 4px;
+            SectionTitle { text: "On this device"; }
+            Text {
+                text: root.environments-status;
+                font-size: PdType.body;
+                wrap: word-wrap;
+                horizontal-alignment: center;
+                color: PocketDevTheme.text-secondary;
+                accessible-role: text;
+            }
+            // Buttons wrap under the text when the row is narrow.
+            for env[index] in root.environments: FlexboxLayout {
+                alignment: stretch;
+                cross-axis-alignment: center;
+                spacing-horizontal: 12px;
+                spacing-vertical: 8px;
+                padding-top: 4px;
+                padding-bottom: 4px;
+                VerticalLayout {
+                    alignment: center;
+                    horizontal-stretch: 1;
+                    min-width: 200px;
+                    accessible-role: text;
+                    accessible-label: env.name + ": " + env.detail;
+                    Text {
+                        text: env.name;
+                        font-size: PdType.body;
+                        font-weight: 600;
+                        horizontal-alignment: left;
+                        overflow: elide;
+                        color: PocketDevTheme.text-primary;
+                    }
+                    Text {
+                        text: env.detail;
+                        font-size: PdType.caption;
+                        horizontal-alignment: left;
+                        wrap: word-wrap;
+                        color: env.failed ? PocketDevTheme.status-error : PocketDevTheme.text-secondary;
+                    }
+                    if env.progress >= 0: ProgressBar {
+                        value: env.progress;
+                        label: env.name + " progress";
+                    }
+                }
+                if env.busy: BusyIndicator {
+                    width: 16px;
+                    height: 16px;
+                }
+                if env.open: PrimaryButton {
+                    text: "Open terminal";
+                    horizontal-stretch: 0;
+                    clicked => { root.environment-open(index); }
+                }
+                if env.default-action != "": PrimaryButton {
+                    text: env.default-action;
+                    horizontal-stretch: 0;
+                    clicked => { root.environment-default(index); }
+                }
+                if env.action != "": PrimaryButton {
+                    text: env.action;
+                    horizontal-stretch: 0;
+                    clicked => { root.environment-action(index); }
+                }
+            }
+        }
+    }
+}

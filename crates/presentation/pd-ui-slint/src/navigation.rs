@@ -18,7 +18,7 @@ pub struct DestinationsViewModel {
 impl DestinationsViewModel {
     #[must_use]
     pub fn present() -> Self {
-        let labels: Vec<&'static str> = Route::ALL.iter().map(|r| r.label()).collect();
+        let labels: Vec<&'static str> = Route::NAV.iter().map(|r| r.label()).collect();
         let widest_label = labels
             .iter()
             .copied()
@@ -59,7 +59,10 @@ impl RouteViewModel {
     }
 
     pub(crate) fn apply(self, window: &AppWindow) {
-        window.set_route(i32::try_from(self.route.index()).unwrap_or(0));
+        let index = |r: Route| i32::try_from(r.index()).unwrap_or(0);
+        window.set_route(index(self.route));
+        window.set_destination(index(self.route.destination()));
+        window.set_back_route(self.route.parent().map_or(-1, index));
         window.set_page_title(self.route.title().into());
     }
 }
@@ -71,8 +74,11 @@ mod tests {
     #[test]
     fn destinations_follow_the_route_order() {
         let vm = DestinationsViewModel::present();
-        assert_eq!(vm.labels, ["Home", "Code", "Themes", "Health", "About"]);
+        assert_eq!(
+            vm.labels,
+            ["Home", "Projects", "Chat", "Terminal", "Notes", "Settings"]
+        );
         // Ties go to the later label; char count is only a hint, the bar measures it.
-        assert_eq!(vm.widest_label, "Health");
+        assert_eq!(vm.widest_label, "Settings");
     }
 }

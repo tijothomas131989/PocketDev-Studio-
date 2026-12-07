@@ -1,0 +1,36 @@
+import { PocketDevTheme, PdType } from "../theme/tokens.slint";
+import { BodyText, CaptionText, CardA, PdIcon, PdIconName } from "../theme/components.slint";
+import { Page } from "../shell/page.slint";
+
+// A destination whose stage is not built yet: what it will do, and when.
+export component ComingScreen inherits Page {
+    in property <PdIconName> icon;
+    in property <string> heading;
+    in property <string> description;
+    in property <string> stage;
+
+    CardA {
+        VerticalLayout {
+            padding: 24px;
+            spacing: 10px;
+            alignment: center;
+            HorizontalLayout {
+                alignment: center;
+                PdIcon {
+                    name: root.icon;
+                    tint: PocketDevTheme.accent-text;
+                    width: 40px;
+                    height: 40px;
+                }
+            }
+            BodyText {
+                text: root.heading;
+                font-size: PdType.heading;
+                font-weight: 700;
+                color: PocketDevTheme.text-heading;
+            }
+            BodyText { text: root.description; }
+            CaptionText { text: root.stage; }
+        }
+    }
+}

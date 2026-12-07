@@ -438,10 +438,10 @@ impl AppController {
             }
             AppCommand::Navigate(route) => {
                 self.change(|s| s.route != route, |s| s.route = route);
-                // Diagnostics shows the toolchains: find them on the first
+                // Runtimes shows the toolchains: find them on the first
                 // visit.
                 let unscanned = matches!(self.shared.lock().toolchains, ToolchainState::NotScanned);
-                if route == Route::Diagnostics && unscanned {
+                if route == Route::Runtimes && unscanned {
                     self.start_toolchain_scan();
                 }
             }
@@ -1387,11 +1387,12 @@ mod tests {
         for route in Route::ALL.into_iter().rev() {
             controller.dispatch(AppCommand::Navigate(route));
         }
-        // About, Diagnostics, Appearance, Workspace, Home: 5 real changes.
-        assert_eq!(published(), before + 5);
+        // From About back to Home: every page is a real change.
+        let pages = Route::ALL.len();
+        assert_eq!(published(), before + pages);
         // Already on Home: nothing to publish.
         controller.dispatch(AppCommand::Navigate(Route::Home));
-        assert_eq!(published(), before + 5);
+        assert_eq!(published(), before + pages);
         controller.dispatch(AppCommand::Navigate(Route::Diagnostics));
         executor.run_all();
         let s = controller.snapshot();
@@ -1485,7 +1486,7 @@ mod tests {
         controller.attach_environment(env.clone());
         assert_eq!(controller.snapshot().toolchains, ToolchainState::NotScanned);
 
-        controller.dispatch(AppCommand::Navigate(Route::Diagnostics));
+        controller.dispatch(AppCommand::Navigate(Route::Runtimes));
         assert_eq!(
             controller.snapshot().toolchains,
             ToolchainState::Scanning {
@@ -1505,7 +1506,7 @@ mod tests {
 
         // Visiting again does not rescan; asking does.
         controller.dispatch(AppCommand::Navigate(Route::Home));
-        controller.dispatch(AppCommand::Navigate(Route::Diagnostics));
+        controller.dispatch(AppCommand::Navigate(Route::Runtimes));
         assert!(matches!(
             controller.snapshot().toolchains,
             ToolchainState::Done(_)
@@ -1522,7 +1523,7 @@ mod tests {
             commands: false,
             runs: std::sync::atomic::AtomicUsize::new(0),
         }));
-        controller.dispatch(AppCommand::Navigate(Route::Diagnostics));
+        controller.dispatch(AppCommand::Navigate(Route::Runtimes));
         assert_eq!(
             controller.snapshot().toolchains,
             ToolchainState::NoEnvironment

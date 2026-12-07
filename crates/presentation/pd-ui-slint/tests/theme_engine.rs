@@ -24,6 +24,7 @@ fn top_left(screen: &Screen) -> pd_theme_model::Rgba {
 }
 
 #[test]
+#[allow(clippy::too_many_lines)] // one scenario, step by step
 fn theme_engine_end_to_end() -> Result<(), Box<dyn std::error::Error>> {
     let screen = Screen::install()?;
     let (app, controller) = launch(support::controller)?;
@@ -65,8 +66,10 @@ fn theme_engine_end_to_end() -> Result<(), Box<dyn std::error::Error>> {
 
     // 2b. Real taps (pointer events at the element's position) reach the
     //     controller through hit-testing, the callbacks and the sink.
-    //     The swatches live on the Themes screen, reached through the bottom
-    //     navigation (480 px is Compact).
+    //     The swatches live on the Themes screen, reached through Settings
+    //     on the bottom navigation (480 px is Compact).
+    screen.render(W, H);
+    support::tap(&app, "Settings")?;
     screen.render(W, H);
     support::tap(&app, "Themes")?;
     screen.render(W, H);
@@ -74,11 +77,16 @@ fn theme_engine_end_to_end() -> Result<(), Box<dyn std::error::Error>> {
     support::tap(&app, "Dark")?;
     screen.pump();
     assert_eq!(app.get_appearance_title(), "Arctic Cyan · Light");
-    support::tap(&app, "Home")?;
+    // The layout demo is on About, also reached through Settings.
+    support::tap(&app, "Back")?;
+    screen.render(W, H);
+    support::tap(&app, "About")?;
     screen.render(W, H);
     support::tap(&app, "Tapped 7 times")?;
     screen.pump();
     assert_eq!(app.get_tap_count(), 8);
+    support::tap(&app, "Back")?;
+    screen.render(W, H);
     support::tap(&app, "Themes")?;
     screen.render(W, H);
     support::tap(&app, "Dark")?;

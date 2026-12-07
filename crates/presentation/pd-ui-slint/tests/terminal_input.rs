@@ -108,7 +108,7 @@ fn keys_reach_the_shell_and_output_reaches_the_screen(
     screen: &Screen,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let (app, controller) = launch(support::controller)?;
-    controller.dispatch(AppCommand::Navigate(Route::Workspace));
+    controller.dispatch(AppCommand::Navigate(Route::Terminal));
     screen.render(1000, 800);
     let shell = Arc::new(Shell::default());
     attach_terminal(Arc::new(Launcher(shell.clone())));
@@ -119,7 +119,8 @@ fn keys_reach_the_shell_and_output_reaches_the_screen(
 
     // Click into the terminal, then type.
     let term = ElementHandle::find_by_accessible_label(&app, "Terminal")
-        .next()
+        // The pane, not the navigation's "Terminal" item.
+        .find(|e| e.accessible_role() != Some(i_slint_backend_testing::AccessibleRole::Tab))
         .ok_or("no terminal")?;
     let (pos, size) = (term.absolute_position(), term.size());
     let position = LogicalPosition::new(pos.x + size.width / 2.0, pos.y + size.height / 2.0);
@@ -173,12 +174,13 @@ type Started = (
 
 fn started(screen: &Screen) -> Result<Started, Box<dyn std::error::Error>> {
     let (app, controller) = launch(support::controller)?;
-    controller.dispatch(AppCommand::Navigate(Route::Workspace));
+    controller.dispatch(AppCommand::Navigate(Route::Terminal));
     screen.render(1000, 800);
     let shell = Arc::new(Shell::default());
     attach_terminal(Arc::new(Launcher(shell.clone())));
     let term = ElementHandle::find_by_accessible_label(&app, "Terminal")
-        .next()
+        // The pane, not the navigation's "Terminal" item.
+        .find(|e| e.accessible_role() != Some(i_slint_backend_testing::AccessibleRole::Tab))
         .ok_or("no terminal")?;
     let (pos, size) = (term.absolute_position(), term.size());
     let centre = LogicalPosition::new(pos.x + size.width / 2.0, pos.y + size.height / 2.0);

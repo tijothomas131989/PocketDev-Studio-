@@ -1,11 +1,15 @@
 import { AboutSlint } from "std-widgets.slint";
-import { PocketDevTheme, PdType } from "../theme/tokens.slint";
-import { BodyText, CaptionText, CardA, SectionTitle } from "../theme/components.slint";
+import { PocketDevTheme, PdMetrics, PdType } from "../theme/tokens.slint";
+import { BodyText, CaptionText, CardA, CardB, PrimaryButton, SectionTitle, StatusPill, TextField } from "../theme/components.slint";
 import { Page } from "../shell/page.slint";
+import { LayoutSummary } from "home.slint";
 
 export component AboutScreen inherits Page {
     in property <string> app-version;
     in property <string> platform-name;
+    in property <length> window-width;
+    in-out property <int> tap-count;
+    in-out property <string> draft-text;
 
     Image {
         source: @image-url("../../../../../assets/icon/web/icon-512.png");
@@ -38,6 +42,67 @@ export component AboutScreen inherits Page {
                 AboutSlint { max-width: 240px; }
             }
             CaptionText { text: "Rust · Slint · OKLCH theme engine"; }
+        }
+    }
+
+    // The adaptive layout, and UI-local state that survives theme
+    // switches, resizes and rotation.
+    CardB {
+        accessible-role: groupbox;
+        accessible-label: "Layout status";
+        LayoutSummary {
+            padding: 16px;
+            window-width: root.window-width;
+        }
+    }
+
+    CardA {
+        VerticalLayout {
+            padding: 16px;
+            spacing: PdMetrics.gap;
+            SectionTitle { text: "Resize, rotate or switch themes: this state stays"; }
+            HorizontalLayout {
+                alignment: center;
+                PrimaryButton {
+                    text: "Tapped " + root.tap-count + " times";
+                    clicked => { root.tap-count += 1; }
+                }
+            }
+            TextField {
+                placeholder: "Type something, then resize";
+                text <=> root.draft-text;
+            }
+            // Status pills never wrap mid-word, so they reflow instead: two
+            // rows of two, or one column from 150% text (two pills side by
+            // side need ~303px at 200% with wide fonts such as DejaVu Sans).
+            if PdType.scale < 1.5: VerticalLayout {
+                spacing: 8px;
+                HorizontalLayout {
+                    alignment: center;
+                    spacing: 8px;
+                    StatusPill { text: "Success"; tone: PocketDevTheme.status-success; }
+                    StatusPill { text: "Warning"; tone: PocketDevTheme.status-warning; }
+                }
+                HorizontalLayout {
+                    alignment: center;
+                    spacing: 8px;
+                    StatusPill { text: "Error"; tone: PocketDevTheme.status-error; }
+                    StatusPill { text: "Info"; tone: PocketDevTheme.status-info; }
+                }
+            }
+            if PdType.scale >= 1.5: VerticalLayout {
+                spacing: 8px;
+                alignment: center;
+                for pill in [
+                    { text: "Success", tone: PocketDevTheme.status-success },
+                    { text: "Warning", tone: PocketDevTheme.status-warning },
+                    { text: "Error", tone: PocketDevTheme.status-error },
+                    { text: "Info", tone: PocketDevTheme.status-info },
+                ]: HorizontalLayout {
+                    alignment: center;
+                    StatusPill { text: pill.text; tone: pill.tone; }
+                }
+            }
         }
     }
 }

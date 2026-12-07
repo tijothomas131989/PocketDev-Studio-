@@ -16,7 +16,7 @@ use i_slint_backend_testing::{ElementHandle, ElementRoot as _};
 use pd_app::AppCommand;
 use pd_core::{NavigationChrome, Route, WindowSizeClass};
 use pd_ui_slint::launch;
-use pd_ui_slint::ui::{AppWindow, PdLayout, PdType, WindowSizeClass as UiClass};
+use pd_ui_slint::ui::{AppWindow, PdLayout, PdRoute, PdType, WindowSizeClass as UiClass};
 use slint::ComponentHandle as _;
 use slint::platform::{Key, WindowEvent};
 use support::Screen;
@@ -62,8 +62,16 @@ fn overflowing(app: &AppWindow, width: f32) -> Vec<String> {
             x < -0.5 || x + e.size().width > width + 0.5
         })
         .map(|e| {
+            let inner: Vec<String> = e
+                .query_descendants()
+                .find_all()
+                .iter()
+                .filter_map(|d| d.accessible_label().map(|l| l.to_string()))
+                .filter(|l| !l.is_empty())
+                .take(4)
+                .collect();
             format!(
-                "{:?} {:?} {:?} x={} w={}",
+                "{:?} {:?} {:?} x={} w={} containing {inner:?}",
                 e.type_name(),
                 e.id(),
                 e.accessible_label(),
@@ -110,6 +118,28 @@ fn adaptive_layout_end_to_end() -> Result<(), Box<dyn std::error::Error>> {
     controller.dispatch(AppCommand::SetReducedMotion(true));
     screen.pump();
 
+    // 0. The route numbers the screens use are the Rust enum's.
+    let r = app.global::<PdRoute<'_>>();
+    for (route, index) in [
+        (Route::Home, r.get_home()),
+        (Route::Projects, r.get_projects()),
+        (Route::Chat, r.get_chat()),
+        (Route::Terminal, r.get_terminal()),
+        (Route::Notes, r.get_notes()),
+        (Route::Settings, r.get_settings()),
+        (Route::Environments, r.get_environments()),
+        (Route::Runtimes, r.get_runtimes()),
+        (Route::Diagnostics, r.get_health()),
+        (Route::Appearance, r.get_themes()),
+        (Route::About, r.get_about()),
+    ] {
+        assert_eq!(
+            usize::try_from(index).ok(),
+            Some(route.index()),
+            "{route:?}"
+        );
+    }
+
     // 1. Breakpoints match the domain rule, on both sides of every edge.
     let widths = [320, 599, 600, 839, 840, 1199, 1200, 1599, 1600, 2560];
     for w in widths {
@@ -139,7 +169,10 @@ fn adaptive_layout_end_to_end() -> Result<(), Box<dyn std::error::Error>> {
         assert_eq!(count(&app, "Page title: PocketDev Studio"), 1, "{w}px");
     }
 
-    // 3. State survives resizing across every breakpoint, up and down.
+    // 3. State survives resizing across every breakpoint, up and down. The
+    //    layout demo lives on About.
+    resize(&screen, 360, H);
+    controller.dispatch(AppCommand::Navigate(Route::About));
     resize(&screen, 360, H);
     for _ in 0..3 {
         support::tap(&app, "Tapped 0 times").or_else(|_| {
@@ -148,18 +181,44 @@ fn adaptive_layout_end_to_end() -> Result<(), Box<dyn std::error::Error>> {
         })?;
     }
     app.set_draft_text("survives resizing".into());
-    support::tap(&app, "Health")?; // real tap on the bottom navigation
+    support::tap(&app, "Settings")?; // real tap on the bottom navigation
     screen.pump();
-    assert_eq!(controller.snapshot().route, Route::Diagnostics);
+    assert_eq!(controller.snapshot().route, Route::Settings);
     let sweep = [360, 700, 1000, 1400, 1800, 1000, 700, 360, 1800, 360];
     for w in sweep {
         resize(&screen, w, H);
         assert_eq!(app.get_tap_count(), 3, "{w}px");
         assert_eq!(app.get_draft_text(), "survives resizing", "{w}px");
-        assert_eq!(controller.snapshot().route, Route::Diagnostics, "{w}px");
+        assert_eq!(controller.snapshot().route, Route::Settings, "{w}px");
         // One navigation model: whichever chrome is shown marks the route.
-        assert_eq!(selected_tabs(&app), ["Health"], "{w}px");
-        assert_eq!(count(&app, "Page title: Diagnostics"), 1, "{w}px");
+        assert_eq!(selected_tabs(&app), ["Settings"], "{w}px");
+        assert_eq!(count(&app, "Page title: Settings"), 1, "{w}px");
+    }
+
+    // 3b. A Settings page marks Settings, shows Back, and Back returns.
+    resize(&screen, 360, H);
+    support::tap(&app, "Environments")?;
+    resize(&screen, 360, H);
+    assert_eq!(controller.snapshot().route, Route::Environments);
+    assert_eq!(selected_tabs(&app), ["Settings"]);
+    assert_eq!(count(&app, "Page title: Environments"), 1);
+    support::tap(&app, "Back")?;
+    resize(&screen, 360, H);
+    assert_eq!(controller.snapshot().route, Route::Settings);
+    assert_eq!(count(&app, "Back"), 0, "no Back on a destination");
+
+    // 3c. Add opens its sheet from every chrome; an action closes it and
+    //     opens its page.
+    for w in [360, 700, 1000] {
+        resize(&screen, w, H);
+        support::tap(&app, "Add")?;
+        resize(&screen, w, H);
+        assert!(app.get_overlay_open(), "{w}px");
+        support::tap(&app, "Install a runtime")?;
+        resize(&screen, w, H);
+        assert!(!app.get_overlay_open(), "{w}px");
+        assert_eq!(controller.snapshot().route, Route::Runtimes, "{w}px");
+        controller.dispatch(AppCommand::Navigate(Route::Settings));
     }
 
     // 4. Overlay reset rule: a size class change closes quick actions...
@@ -215,11 +274,11 @@ fn adaptive_layout_end_to_end() -> Result<(), Box<dyn std::error::Error>> {
     support::tap(&app, "Home")?; // focuses the Home item
     press(&app, Key::DownArrow);
     screen.pump();
-    assert_eq!(controller.snapshot().route, Route::Workspace);
+    assert_eq!(controller.snapshot().route, Route::Projects);
     press(&app, Key::UpArrow);
     press(&app, Key::UpArrow);
     screen.pump();
-    assert_eq!(controller.snapshot().route, Route::About, "wraps around");
+    assert_eq!(controller.snapshot().route, Route::Settings, "wraps around");
 
     // 6. The drawer collapses to icons and expands again; route unchanged.
     resize(&screen, 1000, H);
@@ -229,15 +288,16 @@ fn adaptive_layout_end_to_end() -> Result<(), Box<dyn std::error::Error>> {
     support::tap(&app, "Expand navigation")?;
     resize(&screen, 1000, H);
     assert!(!app.get_drawer_collapsed());
-    assert_eq!(controller.snapshot().route, Route::About);
+    assert_eq!(controller.snapshot().route, Route::Settings);
 
     // 7. Workspace panes: stacked on Compact/Medium, side by side above.
-    controller.dispatch(AppCommand::Navigate(Route::Workspace));
+    controller.dispatch(AppCommand::Navigate(Route::Terminal));
     for w in [360, 700, 1000, 1400, 1800] {
         resize(&screen, w, H);
         let pos = |label: &str| {
+            // Not the navigation's "Terminal" item: the pane.
             ElementHandle::find_by_accessible_label(&app, label)
-                .next()
+                .find(|e| e.accessible_role() != Some(i_slint_backend_testing::AccessibleRole::Tab))
                 .map(|e| (e.absolute_position(), e.size()))
                 .ok_or_else(|| format!("{label} missing at {w}px"))
         };
@@ -272,12 +332,7 @@ fn adaptive_layout_end_to_end() -> Result<(), Box<dyn std::error::Error>> {
             (app.global::<PdType<'_>>().get_scale() - scale).abs() < 1e-3,
             "font scale for {override_px}px"
         );
-        for route in [
-            Route::Home,
-            Route::Appearance,
-            Route::Diagnostics,
-            Route::About,
-        ] {
+        for route in Route::ALL.into_iter().filter(|r| *r != Route::Terminal) {
             controller.dispatch(AppCommand::Navigate(route));
             resize(&screen, 320, H);
             let over = overflowing(&app, 320.0);
@@ -286,7 +341,7 @@ fn adaptive_layout_end_to_end() -> Result<(), Box<dyn std::error::Error>> {
                 "{route} at {override_px}px text: {over:#?}"
             );
         }
-        controller.dispatch(AppCommand::Navigate(Route::Workspace));
+        controller.dispatch(AppCommand::Navigate(Route::Terminal));
         resize(&screen, 320, H);
         let over = overflowing_panes(&app, 320.0);
         assert!(

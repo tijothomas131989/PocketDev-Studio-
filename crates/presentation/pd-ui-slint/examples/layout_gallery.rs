@@ -44,10 +44,10 @@ const fn shot(name: &'static str, width: u32, height: u32, route: Route) -> Shot
 
 const SHOTS: [Shot; 12] = [
     shot("compact-360-home", 360, 780, Route::Home),
-    shot("compact-360-workspace", 360, 780, Route::Workspace),
+    shot("compact-360-workspace", 360, 780, Route::Terminal),
     Shot {
         touched: true,
-        ..shot("compact-360-workspace-touch", 360, 780, Route::Workspace)
+        ..shot("compact-360-workspace-touch", 360, 780, Route::Terminal)
     },
     shot("compact-360-themes", 360, 780, Route::Appearance),
     shot("compact-360-health", 360, 780, Route::Diagnostics),
@@ -61,9 +61,9 @@ const SHOTS: [Shot; 12] = [
         ..shot("compact-360-quick-actions", 360, 780, Route::Home)
     },
     shot("medium-720-home", 720, 900, Route::Home),
-    shot("expanded-1024-workspace", 1024, 768, Route::Workspace),
+    shot("expanded-1024-workspace", 1024, 768, Route::Terminal),
     shot("large-1366-themes", 1366, 860, Route::Appearance),
-    shot("extra-large-1920-workspace", 1920, 1080, Route::Workspace),
+    shot("extra-large-1920-workspace", 1920, 1080, Route::Terminal),
 ];
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {

@@ -26,26 +26,6 @@ export struct SessionRow {
     live: bool,
 }
 
-export struct ToolchainRow {
-    name: string,
-    detail: string,
-    found: bool,
-    failed: bool,
-}
-
-export struct EnvironmentRow {
-    name: string,
-    detail: string,
-    busy: bool,
-    failed: bool,
-    // "Cancel", "Remove" or empty (no button).
-    action: string,
-    // Shows "Open terminal" (installed, and this device can run it).
-    open: bool,
-    // Stage 8: "Make default", "Unset default" or empty.
-    default-action: string,
-}
-
 export struct LogChip {
     label: string,
     // What a screen reader says ("Installer, 12 records, 1 warning").
@@ -101,16 +81,6 @@ export component DiagnosticsScreen inherits Page {
     in property <[CheckRow]> checks;
     in property <[IncidentRow]> incidents;
     in property <[SessionRow]> sessions;
-    in property <string> toolchains-status;
-    in property <[ToolchainRow]> toolchains;
-    in property <bool> toolchains-busy;
-    in property <bool> toolchains-can-scan;
-    callback scan-toolchains();
-    in property <string> environments-status;
-    in property <[EnvironmentRow]> environments;
-    callback environment-action(int);
-    callback environment-open(int);
-    callback environment-default(int);
     in property <string> report-status;
     in property <bool> report-busy;
     callback run-self-check();
@@ -401,135 +371,6 @@ export component DiagnosticsScreen inherits Page {
                         horizontal-alignment: left;
                         wrap: word-wrap;
                         color: PocketDevTheme.text-muted;
-                    }
-                }
-            }
-        }
-
-        CardA {
-            VerticalLayout {
-                padding: 12px;
-                spacing: 4px;
-                SectionTitle { text: "Toolchains"; }
-                HorizontalLayout {
-                    alignment: center;
-                    spacing: 8px;
-                    if root.toolchains-busy: BusyIndicator {
-                        width: 16px;
-                        height: 16px;
-                    }
-                    Text {
-                        text: root.toolchains-status;
-                        font-size: PdType.body;
-                        wrap: word-wrap;
-                        horizontal-alignment: center;
-                        color: PocketDevTheme.text-secondary;
-                        accessible-role: text;
-                    }
-                }
-                for tool in root.toolchains: HorizontalLayout {
-                    spacing: 12px;
-                    padding-top: 2px;
-                    padding-bottom: 2px;
-                    accessible-role: text;
-                    accessible-label: tool.name + ": " + tool.detail;
-                    Text {
-                        text: tool.found ? "✓" : (tool.failed ? "!" : "–");
-                        width: 16px;
-                        font-size: PdType.body;
-                        font-weight: 700;
-                        color: tool.found ? PocketDevTheme.status-success : (tool.failed ? PocketDevTheme.status-warning : PocketDevTheme.text-muted);
-                    }
-                    Text {
-                        text: tool.name;
-                        width: 96px;
-                        font-size: PdType.body;
-                        font-weight: 600;
-                        horizontal-alignment: left;
-                        color: tool.found ? PocketDevTheme.text-primary : PocketDevTheme.text-muted;
-                    }
-                    Text {
-                        text: tool.detail;
-                        font-size: PdType.caption;
-                        horizontal-alignment: left;
-                        vertical-alignment: center;
-                        wrap: word-wrap;
-                        color: tool.failed ? PocketDevTheme.status-warning : PocketDevTheme.text-secondary;
-                    }
-                }
-                if root.toolchains-can-scan: HorizontalLayout {
-                    alignment: center;
-                    padding-top: 4px;
-                    PrimaryButton {
-                        text: "Scan again";
-                        enabled: !root.toolchains-busy;
-                        clicked => { root.scan-toolchains(); }
-                    }
-                }
-            }
-        }
-
-        CardA {
-            VerticalLayout {
-                padding: 12px;
-                spacing: 4px;
-                SectionTitle { text: "Environments"; }
-                Text {
-                    text: root.environments-status;
-                    font-size: PdType.body;
-                    wrap: word-wrap;
-                    horizontal-alignment: center;
-                    color: PocketDevTheme.text-secondary;
-                    accessible-role: text;
-                }
-                // Buttons wrap under the text when the row is narrow.
-                for env[index] in root.environments: FlexboxLayout {
-                    alignment: stretch;
-                    cross-axis-alignment: center;
-                    spacing-horizontal: 12px;
-                    spacing-vertical: 8px;
-                    padding-top: 4px;
-                    padding-bottom: 4px;
-                    VerticalLayout {
-                        alignment: center;
-                        horizontal-stretch: 1;
-                        min-width: 200px;
-                        accessible-role: text;
-                        accessible-label: env.name + ": " + env.detail;
-                        Text {
-                            text: env.name;
-                            font-size: PdType.body;
-                            font-weight: 600;
-                            horizontal-alignment: left;
-                            overflow: elide;
-                            color: PocketDevTheme.text-primary;
-                        }
-                        Text {
-                            text: env.detail;
-                            font-size: PdType.caption;
-                            horizontal-alignment: left;
-                            wrap: word-wrap;
-                            color: env.failed ? PocketDevTheme.status-error : PocketDevTheme.text-secondary;
-                        }
-                    }
-                    if env.busy: BusyIndicator {
-                        width: 16px;
-                        height: 16px;
-                    }
-                    if env.open: PrimaryButton {
-                        text: "Open terminal";
-                        horizontal-stretch: 0;
-                        clicked => { root.environment-open(index); }
-                    }
-                    if env.default-action != "": PrimaryButton {
-                        text: env.default-action;
-                        horizontal-stretch: 0;
-                        clicked => { root.environment-default(index); }
-                    }
-                    if env.action != "": PrimaryButton {
-                        text: env.action;
-                        horizontal-stretch: 0;
-                        clicked => { root.environment-action(index); }
                     }
                 }
             }

@@ -45,6 +45,8 @@ impl ToolchainItem {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ToolchainsViewModel {
     pub status: String,
+    /// One line for Home and Settings.
+    pub summary: String,
     pub items: Vec<ToolchainItem>,
     pub busy: bool,
     pub can_scan: bool,
@@ -91,8 +93,23 @@ impl ToolchainsViewModel {
                 true,
             ),
         };
+        let summary = match &snapshot.toolchains {
+            ToolchainState::NoEnvironment => "No environment can run programs".to_owned(),
+            ToolchainState::NotScanned => "Not scanned yet · open to scan".to_owned(),
+            ToolchainState::Scanning { environment } => format!("Scanning {environment}…"),
+            ToolchainState::Done(scan) => format!(
+                "{} of {} found in {}",
+                scan.found(),
+                scan.toolchains.len(),
+                scan.environment
+            ),
+            ToolchainState::Failed { environment, .. } => {
+                format!("Could not scan {environment}")
+            }
+        };
         Self {
             status,
+            summary,
             items,
             busy,
             can_scan,
@@ -101,6 +118,7 @@ impl ToolchainsViewModel {
 
     pub(crate) fn apply(&self, window: &AppWindow) {
         window.set_toolchains_status(SharedString::from(self.status.as_str()));
+        window.set_runtimes_summary(SharedString::from(self.summary.as_str()));
         window.set_toolchains_busy(self.busy);
         window.set_toolchains_can_scan(self.can_scan);
         let rows: Vec<ToolchainRow> = self

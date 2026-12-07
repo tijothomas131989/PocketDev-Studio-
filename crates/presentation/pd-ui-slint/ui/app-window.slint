@@ -10,16 +10,20 @@
 
 import { PocketDevTheme, PdBrush, PdLayout, PdMetrics, PdMotion, PdType, WindowSizeClass } from "theme/tokens.slint";
 import { ColorSchemeSync, PdIconName, PocketDevTopBar, TerminalTab } from "theme/components.slint";
-import { NavDestination, PocketDevBottomNavigation, PocketDevNavigationDrawer, PocketDevNavigationRail } from "shell/navigation.slint";
-import { QuickActionsSheet } from "shell/sheet.slint";
+import { NavDestination, PdRoute, PocketDevBottomNavigation, PocketDevNavigationDrawer, PocketDevNavigationRail } from "shell/navigation.slint";
+import { AddSheet, QuickActionsSheet } from "shell/sheet.slint";
 import { HomeScreen } from "screens/home.slint";
 import { WorkspaceScreen } from "screens/workspace.slint";
 import { AppearanceScreen, FamilyChip } from "screens/appearance.slint";
-import { CapabilityRow, CheckRow, DiagnosticsScreen, IncidentRow, SessionRow, ToolchainRow, EnvironmentRow, LogChip, LogLineRow } from "screens/diagnostics.slint";
+import { CapabilityRow, CheckRow, DiagnosticsScreen, IncidentRow, SessionRow, LogChip, LogLineRow } from "screens/diagnostics.slint";
+import { EnvironmentRow, EnvironmentsScreen } from "screens/environments.slint";
+import { RuntimesScreen, ToolchainRow } from "screens/runtimes.slint";
+import { SettingsScreen } from "screens/settings.slint";
+import { ComingScreen } from "screens/coming.slint";
 import { AboutScreen } from "screens/about.slint";
 
 // Rust needs these to apply tokens, settings and view models.
-export { PocketDevTheme, PdLayout, PdMetrics, PdMotion, PdType, WindowSizeClass, NavDestination, FamilyChip, CapabilityRow, CheckRow, IncidentRow, SessionRow, ToolchainRow, EnvironmentRow, LogChip, LogLineRow, TerminalTab }
+export { PocketDevTheme, PdRoute, PdLayout, PdMetrics, PdMotion, PdType, WindowSizeClass, NavDestination, FamilyChip, CapabilityRow, CheckRow, IncidentRow, SessionRow, ToolchainRow, EnvironmentRow, LogChip, LogLineRow, TerminalTab }
 
 export component AppWindow inherits Window {
     in property <string> app-version;
@@ -120,11 +124,19 @@ export component AppWindow inherits Window {
     in property <string> settings-status;
 
     // Navigation (0.5): one model, owned by Rust (AppSnapshot.route).
+    // `route` is the page shown; `destination` the navigation item marked
+    // (Settings for its pages); `back-route` the page Back opens, or -1.
     in property <[NavDestination]> destinations;
     in property <int> route;
+    in property <int> destination;
+    in property <int> back-route: -1;
     in property <string> page-title;
     in property <string> widest-label;
     callback navigate(int);
+    // One-line summaries for Home and Settings.
+    in property <string> environments-summary;
+    in property <string> runtimes-summary;
+    in property <string> health-summary;
 
     // UI-local state that must survive theme switches, resizes and rotation.
     in-out property <int> tap-count;
@@ -141,8 +153,9 @@ export component AppWindow inherits Window {
         : root.width >= 1200px ? WindowSizeClass.large
         : root.width >= 840px ? WindowSizeClass.expanded
         : root.width >= 600px ? WindowSizeClass.medium : WindowSizeClass.compact;
-    out property <bool> overlay-open: root.quick-actions-open;
+    out property <bool> overlay-open: root.quick-actions-open || root.add-open;
     private property <bool> quick-actions-open;
+    private property <bool> add-open;
     private property <length> platform-rem: 1rem;
 
     init => {
@@ -153,9 +166,13 @@ export component AppWindow inherits Window {
         PdLayout.size-class = root.size-class;
         // Overlay reset rule: a size class change closes every overlay.
         root.quick-actions-open = false;
+        root.add-open = false;
     }
     changed platform-rem => { PdType.platform-body = root.platform-rem; }
-    changed route => { root.quick-actions-open = false; }
+    changed route => {
+        root.quick-actions-open = false;
+        root.add-open = false;
+    }
 
     // Safe area: space the system's bars (Android's status and navigation
     // bars, the iPhone's notch) draw over. Tests and the desktop can
@@ -204,10 +221,18 @@ export component AppWindow inherits Window {
         PocketDevTopBar {
             inset-top: root.insets.top;
             title: root.page-title;
-            has-leading: PdLayout.uses-drawer;
-            leading-icon: PdIconName.menu;
-            leading-label: root.drawer-collapsed ? "Expand navigation" : "Collapse navigation";
-            leading-clicked => { root.drawer-collapsed = !root.drawer-collapsed; }
+            // Back on a Settings page; otherwise the drawer's toggle.
+            has-leading: root.back-route >= 0 || PdLayout.uses-drawer;
+            leading-icon: root.back-route >= 0 ? PdIconName.back : PdIconName.menu;
+            leading-label: root.back-route >= 0 ? "Back"
+                : root.drawer-collapsed ? "Expand navigation" : "Collapse navigation";
+            leading-clicked => {
+                if root.back-route >= 0 {
+                    root.navigate(root.back-route);
+                } else {
+                    root.drawer-collapsed = !root.drawer-collapsed;
+                }
+            }
             has-trailing: true;
             trailing-icon: PdIconName.more;
             trailing-label: "Quick actions";
@@ -216,29 +241,43 @@ export component AppWindow inherits Window {
         HorizontalLayout {
             if PdLayout.uses-rail: PocketDevNavigationRail {
                 destinations: root.destinations;
-                current: root.route;
+                current: root.destination;
                 navigate(i) => { root.navigate(i); }
+                add => { root.add-open = true; }
             }
             if PdLayout.uses-drawer: PocketDevNavigationDrawer {
                 destinations: root.destinations;
-                current: root.route;
+                current: root.destination;
                 collapsed: root.drawer-collapsed;
                 navigate(i) => { root.navigate(i); }
+                add => { root.add-open = true; }
             }
             // The content area: the same element at every size class.
             content := Rectangle {
                 horizontal-stretch: 1;
                 accessible-role: groupbox;
                 accessible-label: "Content";
-                if root.route == 0: HomeScreen {
+                if root.route == PdRoute.home: HomeScreen {
                     app-version: root.app-version;
                     platform-name: root.platform-name;
                     milestone: root.milestone;
-                    window-width: root.width;
-                    tap-count <=> root.tap-count;
-                    draft-text <=> root.draft-text;
+                    environments-summary: root.environments-summary;
+                    runtimes-summary: root.runtimes-summary;
+                    navigate(i) => { root.navigate(i); }
                 }
-                if root.route == 1: WorkspaceScreen {
+                if root.route == PdRoute.projects: ComingScreen {
+                    icon: PdIconName.folder;
+                    heading: "Projects";
+                    description: "Open a folder or clone a Git repository, then edit, build and run it in any environment.";
+                    stage: "Comes with the editor and Git stages.";
+                }
+                if root.route == PdRoute.chat: ComingScreen {
+                    icon: PdIconName.chat;
+                    heading: "Chat";
+                    description: "Ask the on-device assistant about your code, errors and terminal output.";
+                    stage: "Comes with the assistant stages.";
+                }
+                if root.route == PdRoute.terminal: WorkspaceScreen {
                     window-width: root.width;
                     terminal-rows: root.terminal-rows;
                     terminal-cell-height: root.terminal-cell-height;
@@ -258,34 +297,41 @@ export component AppWindow inherits Window {
                     terminal-new-tab => { root.terminal-new-tab(); }
                     terminal-focus-changed(on) => { root.terminal-focus-changed(on); }
                 }
-                if root.route == 2: AppearanceScreen {
-                    appearance-title: root.appearance-title;
-                    dark-mode: root.dark-mode;
-                    reduced-motion: root.reduced-motion;
-                    families-top: root.families-top;
-                    families-bottom: root.families-bottom;
-                    select-family(i) => { root.select-family(i); }
-                    set-dark-mode(on) => { root.set-dark-mode(on); }
-                    set-reduced-motion(on) => { root.set-reduced-motion(on); }
-                    settings-status: root.settings-status;
+                if root.route == PdRoute.notes: ComingScreen {
+                    icon: PdIconName.note;
+                    heading: "Notes";
+                    description: "Keep notes, snippets and checklists next to your projects.";
+                    stage: "Comes with the projects stages.";
                 }
-                if root.route == 3: DiagnosticsScreen {
+                if root.route == PdRoute.settings: SettingsScreen {
+                    environments-summary: root.environments-summary;
+                    runtimes-summary: root.runtimes-summary;
+                    health-summary: root.health-summary;
+                    appearance-title: root.appearance-title;
+                    app-version: root.app-version;
+                    navigate(i) => { root.navigate(i); }
+                }
+                if root.route == PdRoute.environments: EnvironmentsScreen {
+                    environments-status: root.environments-status;
+                    environments: root.environments;
+                    environment-action(i) => { root.environment-action(i); }
+                    environment-open(i) => { root.environment-open(i); }
+                    environment-default(i) => { root.environment-default(i); }
+                }
+                if root.route == PdRoute.runtimes: RuntimesScreen {
+                    toolchains-status: root.toolchains-status;
+                    toolchains: root.toolchains;
+                    toolchains-busy: root.toolchains-busy;
+                    toolchains-can-scan: root.toolchains-can-scan;
+                    scan-toolchains => { root.scan-toolchains(); }
+                }
+                if root.route == PdRoute.health: DiagnosticsScreen {
                     capabilities: root.capabilities;
                     self-check-status: root.self-check-status;
                     self-check-running: root.self-check-running;
                     checks: root.checks;
                     incidents: root.incidents;
                     sessions: root.sessions;
-                    toolchains-status: root.toolchains-status;
-                    toolchains: root.toolchains;
-                    toolchains-busy: root.toolchains-busy;
-                    toolchains-can-scan: root.toolchains-can-scan;
-                    scan-toolchains => { root.scan-toolchains(); }
-                    environments-status: root.environments-status;
-                    environments: root.environments;
-                    environment-action(i) => { root.environment-action(i); }
-                    environment-open(i) => { root.environment-open(i); }
-                    environment-default(i) => { root.environment-default(i); }
                     report-status: root.report-status;
                     report-busy: root.report-busy;
                     run-self-check => { root.run-self-check(); }
@@ -305,18 +351,33 @@ export component AppWindow inherits Window {
                     log-search-edited(t) => { root.log-search-edited(t); }
                     copy-logs => { root.copy-logs(); }
                 }
-                if root.route == 4: AboutScreen {
+                if root.route == PdRoute.themes: AppearanceScreen {
+                    appearance-title: root.appearance-title;
+                    dark-mode: root.dark-mode;
+                    reduced-motion: root.reduced-motion;
+                    families-top: root.families-top;
+                    families-bottom: root.families-bottom;
+                    select-family(i) => { root.select-family(i); }
+                    set-dark-mode(on) => { root.set-dark-mode(on); }
+                    set-reduced-motion(on) => { root.set-reduced-motion(on); }
+                    settings-status: root.settings-status;
+                }
+                if root.route == PdRoute.about: AboutScreen {
                     app-version: root.app-version;
                     platform-name: root.platform-name;
+                    window-width: root.width;
+                    tap-count <=> root.tap-count;
+                    draft-text <=> root.draft-text;
                 }
             }
         }
         if PdLayout.uses-bottom-bar: PocketDevBottomNavigation {
             destinations: root.destinations;
-            current: root.route;
+            current: root.destination;
             widest-label: root.widest-label;
             inset-bottom: root.insets.bottom;
             navigate(i) => { root.navigate(i); }
+            add => { root.add-open = true; }
         }
     }
 
@@ -329,6 +390,22 @@ export component AppWindow inherits Window {
         close => { root.quick-actions-open = false; }
         toggle-dark-mode => { root.set-dark-mode(!root.dark-mode); }
         run-self-check => { root.run-self-check(); }
-        open-about => { root.navigate(4); }
+        open-about => { root.navigate(PdRoute.about); }
+    }
+
+    if root.add-open: AddSheet {
+        width: root.width;
+        height: root.height;
+        inset-top: root.insets.top;
+        inset-bottom: root.insets.bottom;
+        close => { root.add-open = false; }
+        new-terminal => {
+            root.navigate(PdRoute.terminal);
+            root.terminal-new-tab();
+        }
+        install-environment => { root.navigate(PdRoute.environments); }
+        install-runtime => { root.navigate(PdRoute.runtimes); }
+        // U5 brings the import sheet; until then, the terminal.
+        import-script => { root.navigate(PdRoute.terminal); }
     }
 }

@@ -1,5 +1,6 @@
 import { PocketDevTheme, PdLayout, PdMetrics, PdType } from "../theme/tokens.slint";
-import { BodyText, CaptionText, CardA, CardB, PrimaryButton, SectionTitle, StatusPill, TextField } from "../theme/components.slint";
+import { BodyText, CaptionText, CardA, CardB, LinkRow, PdIconName, PrimaryButton, SectionTitle, StatusPill, TextField } from "../theme/components.slint";
+import { PdRoute } from "../shell/navigation.slint";
 import { Page } from "../shell/page.slint";
 
 // The live adaptive state of the window, in words (Home and Workspace).
@@ -27,9 +28,9 @@ export component HomeScreen inherits Page {
     in property <string> app-version;
     in property <string> platform-name;
     in property <string> milestone;
-    in property <length> window-width;
-    in-out property <int> tap-count;
-    in-out property <string> draft-text;
+    in property <string> environments-summary;
+    in property <string> runtimes-summary;
+    callback navigate(int);
 
     Image {
         source: @image-url("../../../../../assets/icon/web/icon-512.png");
@@ -44,61 +45,35 @@ export component HomeScreen inherits Page {
     }
     CaptionText { text: root.milestone; }
 
-    CardB {
-        accessible-role: groupbox;
-        accessible-label: "Layout status";
-        LayoutSummary {
-            padding: 16px;
-            window-width: root.window-width;
-        }
-    }
-
-    // UI-local state that must survive theme switches, resizes and rotation.
+    // What is on this device, and the way to each manager.
     CardA {
+        accessible-role: groupbox;
+        accessible-label: "Your workspace";
         VerticalLayout {
-            padding: 16px;
-            spacing: PdMetrics.gap;
-            SectionTitle { text: "Resize, rotate or switch themes: this state stays"; }
+            padding: 8px;
+            spacing: 2px;
+            SectionTitle {
+                text: "Your workspace";
+                horizontal-alignment: left;
+            }
+            LinkRow {
+                icon: PdIconName.layers;
+                title: "Environments";
+                summary: root.environments-summary;
+                clicked => { root.navigate(PdRoute.environments); }
+            }
+            LinkRow {
+                icon: PdIconName.box;
+                title: "Runtimes";
+                summary: root.runtimes-summary;
+                clicked => { root.navigate(PdRoute.runtimes); }
+            }
             HorizontalLayout {
                 alignment: center;
+                padding: 8px;
                 PrimaryButton {
-                    text: "Tapped " + root.tap-count + " times";
-                    clicked => { root.tap-count += 1; }
-                }
-            }
-            TextField {
-                placeholder: "Type something, then resize";
-                text <=> root.draft-text;
-            }
-            // Status pills never wrap mid-word, so they reflow instead: two
-            // rows of two, or one column from 150% text (two pills side by
-            // side need ~303px at 200% with wide fonts such as DejaVu Sans).
-            if PdType.scale < 1.5: VerticalLayout {
-                spacing: 8px;
-                HorizontalLayout {
-                    alignment: center;
-                    spacing: 8px;
-                    StatusPill { text: "Success"; tone: PocketDevTheme.status-success; }
-                    StatusPill { text: "Warning"; tone: PocketDevTheme.status-warning; }
-                }
-                HorizontalLayout {
-                    alignment: center;
-                    spacing: 8px;
-                    StatusPill { text: "Error"; tone: PocketDevTheme.status-error; }
-                    StatusPill { text: "Info"; tone: PocketDevTheme.status-info; }
-                }
-            }
-            if PdType.scale >= 1.5: VerticalLayout {
-                spacing: 8px;
-                alignment: center;
-                for pill in [
-                    { text: "Success", tone: PocketDevTheme.status-success },
-                    { text: "Warning", tone: PocketDevTheme.status-warning },
-                    { text: "Error", tone: PocketDevTheme.status-error },
-                    { text: "Info", tone: PocketDevTheme.status-info },
-                ]: HorizontalLayout {
-                    alignment: center;
-                    StatusPill { text: pill.text; tone: pill.tone; }
+                    text: "Open terminal";
+                    clicked => { root.navigate(PdRoute.terminal); }
                 }
             }
         }

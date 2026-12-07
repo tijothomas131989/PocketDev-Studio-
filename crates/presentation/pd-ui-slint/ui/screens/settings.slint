@@ -1,0 +1,65 @@
+import { PocketDevTheme, PdMetrics, PdType } from "../theme/tokens.slint";
+import { CardA, LinkRow, PdIconName, SectionTitle } from "../theme/components.slint";
+import { Page } from "../shell/page.slint";
+import { PdRoute } from "../shell/navigation.slint";
+
+// Settings: the hub for the pages that manage the app and this device.
+export component SettingsScreen inherits Page {
+    in property <string> environments-summary;
+    in property <string> runtimes-summary;
+    in property <string> health-summary;
+    in property <string> appearance-title;
+    in property <string> app-version;
+    callback navigate(int);
+
+    CardA {
+        VerticalLayout {
+            padding: 8px;
+            spacing: 2px;
+            SectionTitle {
+                text: "Development";
+                horizontal-alignment: left;
+            }
+            LinkRow {
+                icon: PdIconName.layers;
+                title: "Environments";
+                summary: root.environments-summary;
+                clicked => { root.navigate(PdRoute.environments); }
+            }
+            LinkRow {
+                icon: PdIconName.box;
+                title: "Runtimes";
+                summary: root.runtimes-summary;
+                clicked => { root.navigate(PdRoute.runtimes); }
+            }
+        }
+    }
+    CardA {
+        VerticalLayout {
+            padding: 8px;
+            spacing: 2px;
+            SectionTitle {
+                text: "App";
+                horizontal-alignment: left;
+            }
+            LinkRow {
+                icon: PdIconName.health;
+                title: "Health";
+                summary: root.health-summary;
+                clicked => { root.navigate(PdRoute.health); }
+            }
+            LinkRow {
+                icon: PdIconName.themes;
+                title: "Themes";
+                summary: root.appearance-title;
+                clicked => { root.navigate(PdRoute.themes); }
+            }
+            LinkRow {
+                icon: PdIconName.about;
+                title: "About";
+                summary: "Version " + root.app-version;
+                clicked => { root.navigate(PdRoute.about); }
+            }
+        }
+    }
+}

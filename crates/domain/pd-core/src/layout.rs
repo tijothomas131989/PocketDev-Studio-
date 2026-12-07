@@ -118,23 +118,56 @@ impl NavigationChrome {
     }
 }
 
-/// Top-level destinations. One list feeds every navigation chrome.
+/// Every page. The first six are the navigation destinations, in the order
+/// the bottom bar, the rail and the drawer show them; the rest are pages
+/// reached from Settings, which the navigation marks as Settings.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum Route {
     #[default]
     Home,
-    Workspace,
-    Appearance,
+    Projects,
+    Chat,
+    Terminal,
+    Notes,
+    Settings,
+    Environments,
+    Runtimes,
     Diagnostics,
+    Appearance,
     About,
 }
 
 impl Route {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 11] = [
         Self::Home,
-        Self::Workspace,
-        Self::Appearance,
+        Self::Projects,
+        Self::Chat,
+        Self::Terminal,
+        Self::Notes,
+        Self::Settings,
+        Self::Environments,
+        Self::Runtimes,
         Self::Diagnostics,
+        Self::Appearance,
+        Self::About,
+    ];
+
+    /// The navigation destinations, in order.
+    pub const NAV: [Self; 6] = [
+        Self::Home,
+        Self::Projects,
+        Self::Chat,
+        Self::Terminal,
+        Self::Notes,
+        Self::Settings,
+    ];
+
+    /// The pages listed on Settings, in order.
+    pub const SETTINGS_PAGES: [Self; 5] = [
+        Self::Environments,
+        Self::Runtimes,
+        Self::Diagnostics,
+        Self::Appearance,
         Self::About,
     ];
 
@@ -143,9 +176,15 @@ impl Route {
     pub const fn title(self) -> &'static str {
         match self {
             Self::Home => "PocketDev Studio",
-            Self::Workspace => "Workspace",
-            Self::Appearance => "Appearance",
-            Self::Diagnostics => "Diagnostics",
+            Self::Projects => "Projects",
+            Self::Chat => "Chat",
+            Self::Terminal => "Terminal",
+            Self::Notes => "Notes",
+            Self::Settings => "Settings",
+            Self::Environments => "Environments",
+            Self::Runtimes => "Runtimes",
+            Self::Diagnostics => "Health",
+            Self::Appearance => "Themes",
             Self::About => "About",
         }
     }
@@ -154,11 +193,32 @@ impl Route {
     #[must_use]
     pub const fn label(self) -> &'static str {
         match self {
-            Self::Home => "Home",
-            Self::Workspace => "Code",
-            Self::Appearance => "Themes",
             Self::Diagnostics => "Health",
-            Self::About => "About",
+            Self::Home => "Home",
+            other => other.title(),
+        }
+    }
+
+    /// The page "Back" returns to: Settings for its pages, none for the
+    /// navigation destinations.
+    #[must_use]
+    pub const fn parent(self) -> Option<Self> {
+        match self {
+            Self::Environments
+            | Self::Runtimes
+            | Self::Diagnostics
+            | Self::Appearance
+            | Self::About => Some(Self::Settings),
+            _ => None,
+        }
+    }
+
+    /// The navigation destination marked while this page is shown.
+    #[must_use]
+    pub const fn destination(self) -> Self {
+        match self.parent() {
+            Some(parent) => parent,
+            None => self,
         }
     }
 
@@ -229,10 +289,23 @@ mod tests {
         for (i, r) in Route::ALL.into_iter().enumerate() {
             assert_eq!(r.index(), i);
             assert_eq!(Route::from_index(i), Some(r));
-            // Bottom navigation has five fixed slots (72 px each on a
-            // 360 px phone): labels stay short so they fit at 100% text.
-            assert!(r.label().chars().count() <= 6, "{r:?}");
         }
+        // The bottom bar has seven slots (six destinations and Add), about
+        // 51 px each on a 360 px phone: labels stay short.
+        for r in Route::NAV {
+            assert!(r.label().chars().count() <= 8, "{r:?}");
+            assert_eq!(r.parent(), None, "{r:?}");
+            assert_eq!(r.destination(), r);
+        }
+        for r in Route::SETTINGS_PAGES {
+            assert_eq!(r.parent(), Some(Route::Settings), "{r:?}");
+            assert_eq!(r.destination(), Route::Settings);
+        }
+        assert_eq!(
+            Route::NAV.len() + Route::SETTINGS_PAGES.len(),
+            Route::ALL.len(),
+            "every page is a destination or a Settings page"
+        );
         assert_eq!(Route::from_index(Route::ALL.len()), None);
         assert_eq!(Route::default(), Route::Home);
     }

@@ -142,7 +142,7 @@ pub fn launch(
         // A failure is logged by the controller; the row stays as it was.
         if let Ok(env) = c.open_guest(&id) {
             crate::terminal::open_in(env);
-            c.dispatch(AppCommand::Navigate(Route::Workspace));
+            c.dispatch(AppCommand::Navigate(Route::Terminal));
         }
     });
     let c = controller.clone();

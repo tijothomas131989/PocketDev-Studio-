@@ -64,6 +64,8 @@ pub struct EnvironmentItem {
     /// "Open terminal": installed, and this device can run it (proot).
     pub open: bool,
     pub default_action: Option<DefaultAction>,
+    /// How far a download is, in thousandths, when its size is known.
+    pub progress: Option<u16>,
 }
 
 /// What the Environments card shows.
@@ -71,6 +73,22 @@ pub struct EnvironmentItem {
 pub struct EnvironmentsViewModel {
     pub status: String,
     pub items: Vec<EnvironmentItem>,
+    /// One line for Home and Settings.
+    pub summary: String,
+}
+
+/// Thousandths done, for a download whose size is known.
+fn permille(phase: &Phase) -> Option<u16> {
+    match phase {
+        Phase::Downloading {
+            received,
+            total: Some(total),
+            ..
+        } if *total > 0 => u16::try_from(received.saturating_mul(1000) / total)
+            .ok()
+            .map(|p| p.min(1000)),
+        _ => None,
+    }
 }
 
 /// `1536` → "1.5 KiB".
@@ -143,6 +161,35 @@ fn job_item(job: &InstallJob) -> EnvironmentItem {
         action: busy.then_some(EnvironmentAction::Cancel),
         open: false,
         default_action: None,
+        progress: permille(&job.phase),
+    }
+}
+
+/// One line for Home and Settings: what is happening or installed.
+fn summary(snapshot: &AppSnapshot) -> String {
+    let envs = &snapshot.environments;
+    if !envs.available {
+        return "Not available on this device".to_owned();
+    }
+    if let Some(job) = envs.jobs.iter().rev().find(|j| j.phase.step().is_some()) {
+        return format!("{} {}: {}", job.name, job.version, progress(&job.phase));
+    }
+    if !envs.loaded {
+        return "Reading…".to_owned();
+    }
+    let default = envs
+        .default_env
+        .as_ref()
+        .and_then(|id| envs.installed.iter().find(|r| &r.id == id));
+    match (envs.installed.len(), default) {
+        (0, _) if envs.offers.is_empty() => "Nothing installed".to_owned(),
+        (0, _) => "Nothing installed yet · install Ubuntu".to_owned(),
+        (n, Some(d)) => format!(
+            "{n} installed · new terminals open in {} {}",
+            d.name, d.version
+        ),
+        (1, None) => "1 installed · new terminals open on the device".to_owned(),
+        (n, None) => format!("{n} installed · new terminals open on the device"),
     }
 }
 
@@ -184,6 +231,7 @@ fn installed_item(
                 DefaultAction::Make
             }
         }),
+        progress: None,
     }
 }
 
@@ -200,6 +248,7 @@ fn offer_item(offer: &Offer, can_install: bool) -> EnvironmentItem {
         action: can_install.then_some(EnvironmentAction::Install),
         open: false,
         default_action: None,
+        progress: None,
     }
 }
 
@@ -260,6 +309,7 @@ fn tools_item(
         action: action.filter(|a| can_run || *a == EnvironmentAction::Cancel),
         open: false,
         default_action: None,
+        progress: None,
     }
 }
 
@@ -374,7 +424,11 @@ impl EnvironmentsViewModel {
                 n => format!("{n} environments installed"),
             }
         };
-        Self { status, items }
+        Self {
+            status,
+            summary: summary(snapshot),
+            items,
+        }
     }
 
     /// The command for a click on row `index` of what `snapshot` shows.
@@ -416,9 +470,11 @@ impl EnvironmentsViewModel {
                 default_action: SharedString::from(
                     e.default_action.map_or("", DefaultAction::label),
                 ),
+                progress: e.progress.map_or(-1.0, |p| f32::from(p) / 1000.0),
             })
             .collect();
         window.set_environments(ModelRc::new(VecModel::from(rows)));
+        window.set_environments_summary(SharedString::from(self.summary.as_str()));
     }
 }
 
@@ -757,6 +813,59 @@ mod tests {
         assert_eq!(
             EnvironmentsViewModel::action_at(&s, 1),
             Some(AppCommand::SetUpFoundation(ubuntu))
+        );
+    }
+
+    #[test]
+    fn downloads_show_a_bar_and_home_shows_one_line() {
+        let mut s = AppSnapshot::default();
+        assert_eq!(
+            EnvironmentsViewModel::present(&s).summary,
+            "Not available on this device"
+        );
+        s.environments.available = true;
+        assert_eq!(EnvironmentsViewModel::present(&s).summary, "Reading…");
+        s.environments.loaded = true;
+        assert_eq!(
+            EnvironmentsViewModel::present(&s).summary,
+            "Nothing installed"
+        );
+
+        // A download of known size has a bar; one of unknown size does not.
+        s.environments.jobs = vec![job(
+            "ubuntu",
+            Phase::Downloading {
+                received: 3 * 1024 * 1024,
+                total: Some(12 * 1024 * 1024),
+                resumed_from: 0,
+            },
+        )];
+        let vm = EnvironmentsViewModel::present(&s);
+        assert_eq!(vm.items[0].progress, Some(250));
+        assert_eq!(
+            vm.summary,
+            "ubuntu 2.0: Downloading 3.0 MiB of 12.0 MiB (25%)"
+        );
+        s.environments.jobs[0].phase = Phase::Downloading {
+            received: 10,
+            total: None,
+            resumed_from: 0,
+        };
+        assert_eq!(EnvironmentsViewModel::present(&s).items[0].progress, None);
+        s.environments.jobs[0].phase = Phase::Verifying;
+        assert_eq!(EnvironmentsViewModel::present(&s).items[0].progress, None);
+
+        // Installed: how many, and where new terminals open.
+        s.environments.jobs.clear();
+        s.environments.installed = vec![record("ubuntu")];
+        assert_eq!(
+            EnvironmentsViewModel::present(&s).summary,
+            "1 installed · new terminals open on the device"
+        );
+        s.environments.default_env = Some(id("ubuntu"));
+        assert_eq!(
+            EnvironmentsViewModel::present(&s).summary,
+            "1 installed · new terminals open in ubuntu 1.0"
         );
     }
 }

@@ -18,28 +18,46 @@ Two bugs seen in the phone screenshot:
 - A stray `e` at the right of the terminal's prompt line, which needs a look at the raster's last column.
 - Nothing visible draws under the status bar. The safe-area fix in `0b85ee3` should cover the top; confirm on the device.
 
-## 2. Decisions this plan makes (change any of them before work starts)
+## 2. Decisions (confirmed by the user, 2026-12-07)
 
-1. **Terminal targets are honest.** The mock-up offers Android, Linux, macOS, Windows, WSL, SSH, Cloud and Docker. On a phone, the app can run only **Device** (`sh`) and the environments installed on it (**Ubuntu**, `bash`). The New terminal sheet lists those. SSH comes with the remote work in a later stage. Windows, macOS, WSL and Docker are not shown on Android.
-2. **Navigation.** The phone's bottom bar becomes **Home · Terminal · Environments · Runtimes · More**. More opens a sheet with Health, Themes, Settings and About. The mock-up's Projects, Chat and Notes belong to later stages (10–23), so they are not added as empty pages. The wide-screen drawer lists every page.
-3. **Look.** The mock-up's style becomes a new theme, **Midnight Blue**: navy gradient, raised "3D" tiles with a coloured lip, blue/amber/lime accents. It is the default for new installs, and the other 20 appearances stay. The new components (tile button, tab card, sheet, toggle, slider, progress bar, toast) go in `components.slint`, so every page can use them.
-4. **Java.** The foundation adds OpenJDK 21 (headless), with `JAVA_HOME` set. The foundation becomes a list of **items**, each with its own packages, checks and environment: Core tools, C/C++, Python and Java. More (Node.js, Rust) can be added to the list later.
-5. **No dead end.** Home stays hidden until set-up finishes. But if a step still fails after its automatic fixes, the card shows **Retry**, **Copy log** and a small **Set up later** link, so a phone that is offline is not locked out. Set-up then waits on Home as a banner.
+1. **Terminals work for every environment.** A terminal runs in any environment the app knows: the device's own shell, Ubuntu, and whatever is installed later (other distributions, language runtimes inside them). The New terminal sheet lists environments from the registry, not a fixed list, so a new environment appears there by itself. Every toolbar action (start, pause, stop, clear, copy, import, inspect, history) works the same in each. The mock-up's Windows, macOS, WSL and Docker tiles are not shown on a phone, because nothing there can run them.
+2. **Navigation follows the mock-up:** Home · Projects · Chat · **Add** (the raised round button) · Terminal · Notes · Settings.
+   - **Settings** is the hub for Environments, Runtimes, Health, Themes and About, each a full page.
+   - **Add** opens a sheet: New terminal, Install an environment, Install a runtime, Import a script.
+   - **Projects, Chat and Notes** show what each will do and which stage brings it, until those stages are built.
+   - The wide-screen drawer lists the same pages.
+3. **Look: the app's own themes.** The mock-up's shapes (raised tiles with a lip, tab cards, sheets, toggles, sliders, progress bars, toasts) become components drawn from the current theme's tokens. They follow whichever of the 20 appearances is chosen. No theme is added or made default.
+4. **The foundation is for building in every major language.** Set-up installs, as separate items each verified on its own:
+   - Core tools: ca-certificates, curl, wget, git, unzip/zip, xz, less, nano;
+   - C/C++: build-essential, cmake, pkg-config, gdb;
+   - Python 3 with pip and venv;
+   - Java: OpenJDK 21 (headless), with `JAVA_HOME` set;
+   - Node.js with npm.
+
+   The **Runtimes** page installs more on demand: Go, Rust (`rustup`), Kotlin, Gradle, Maven, Ruby, PHP, .NET, and so on, each through the same download → verify → install → verify → configure → verify steps.
+5. **No dead end.** Home stays hidden until set-up finishes. If a step still fails after its automatic fixes, the card shows **Retry**, **Copy log** and a small **Set up later** link, so a phone that is offline is not locked out. Set-up then waits on Home as a banner.
+6. **Ready for Google Play.** Long installs keep running without anyone watching, by means Play's policies allow:
+   - **During set-up and installs:** a foreground service of type `dataSync` with a progress notification. On Android 14 and later, large downloads also run as **user-initiated data transfer jobs**, which Android lets run in the background and which survive the app being swiped away.
+   - **While terminals are running:** a foreground service of type `specialUse`, declared with its reason, as Play requires.
+   - **Battery:** the Permissions card offers "Unrestricted battery" through the direct system dialog. Play allows this permission for apps whose core function needs it (long builds), and the reason is written in the Play declaration. The app works without it.
+   - **Notifications:** asked for in the app (Android 13+), because the foreground service needs them to show progress.
 
 ## 3. The work, in stages
 
 Each stage keeps the usual rules: build, clippy, tests, a desktop run on Xvfb with screenshots, the emulator job in CI, a commit, a full CI run, a `PROGRESS.md` entry and an APK for the phone.
 
-### U1: Make the managers visible (small, first)
+### U1: Navigation as in the mock-up, and the managers as pages
 
 - **Routing.**
-  - The `Route` enum gains `Terminal`, `Environments`, `Runtimes` and `Settings`.
-  - `navigation.rs` builds the new bottom bar and the More sheet.
-  - Old routes (`Code`, `Health`) map to the new ones, so saved state still opens.
+  - The routes become Home, Projects, Chat, Terminal, Notes and Settings, plus the Settings pages Environments, Runtimes, Health, Themes and About.
+  - The bottom bar has a raised **Add** button in the middle, which opens the Add sheet.
+  - A Settings page shows a back arrow in the top bar.
+  - Routes saved by older versions (`Code`, `Health`, `Themes`, `About`) map to the new ones.
 - **Pages.**
-  - The Environments and Toolchains cards move out of Health into their own pages, with page titles and empty states.
+  - The Environments and Toolchains cards move out of Health into their own pages, Environments and Runtimes.
   - Health keeps the self-check, incidents, sessions, logs and report.
-- **Home.** A status card says what is installed, what is set up and which environment is the default, with buttons to each page.
+  - The current Code page's terminal becomes the Terminal page; U4 redesigns it.
+- **Home.** A status card says what is installed, what is set up and which environment is the default, with buttons to Environments and Runtimes.
 - **Fix:** the stray `e`.
 - **Tests:** the layout tests cover the new destinations. Screenshots at 400 px and 1280 px.
 
@@ -133,7 +151,7 @@ The screen follows the mock-up from top to bottom.
 ### U5: The Terminal's sheets
 
 - **New terminal:**
-  - environment tiles (Device, Ubuntu, and any other installed environment);
+  - environment tiles (every environment in the registry: Device, Ubuntu, and anything installed later);
   - a name;
   - the start folder (`~` or the project);
   - **Create terminal**.

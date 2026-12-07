@@ -1,4 +1,4 @@
-// Quick actions: a transient overlay (bottom sheet). Constitution law 6: its
+// Bottom sheets (Quick actions, Add): transient overlays. Constitution law 6: its
 // open/closed state lives only here in Slint, is never sent to Rust or saved,
 // and the shell closes it on every window size class change and on
 // navigation, so a stale overlay can never intercept touches.
@@ -6,7 +6,8 @@
 import { PocketDevTheme, PdBrush, PdMetrics, PdMotion, PdType } from "../theme/tokens.slint";
 import { IconButton, PdIcon, PdIconName, SectionTitle } from "../theme/components.slint";
 
-component SheetAction inherits Rectangle {
+export component SheetAction inherits Rectangle {
+    in property <string> detail;
     in property <PdIconName> icon;
     in property <string> text;
     callback clicked();
@@ -36,30 +37,38 @@ component SheetAction inherits Rectangle {
         padding-left: 16px;
         padding-right: 16px;
         spacing: 16px;
-        alignment: center;
+        alignment: start;
         PdIcon {
             name: root.icon;
             y: (parent.height - self.height) / 2;
         }
-        Text {
-            text: root.text;
-            font-size: PdType.body;
-            vertical-alignment: center;
-            wrap: word-wrap;
-            color: PocketDevTheme.text-primary;
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 1;
+            Text {
+                text: root.text;
+                font-size: PdType.body;
+                wrap: word-wrap;
+                color: PocketDevTheme.text-primary;
+            }
+            if root.detail != "": Text {
+                text: root.detail;
+                font-size: PdType.caption;
+                wrap: word-wrap;
+                color: PocketDevTheme.text-secondary;
+            }
         }
     }
 }
 
-export component QuickActionsSheet inherits Rectangle {
-    in property <bool> dark-mode;
+// The scrim, the panel, the grab handle and a title row with Close. The
+// actions are its children.
+export component BottomSheet inherits Rectangle {
+    in property <string> title;
     // Kept clear of the system bars.
     in property <length> inset-top;
     in property <length> inset-bottom;
     callback close();
-    callback toggle-dark-mode();
-    callback run-self-check();
-    callback open-about();
 
     // Scrim: a tap outside the sheet closes it.
     background: PocketDevTheme.glass-overlay;
@@ -89,7 +98,7 @@ export component QuickActionsSheet inherits Rectangle {
         drop-shadow-color: PocketDevTheme.card-b-glow;
         drop-shadow-blur: 24px;
         accessible-role: groupbox;
-        accessible-label: "Quick actions";
+        accessible-label: root.title;
         // Swallow taps on the sheet itself.
         TouchArea { }
         content := VerticalLayout {
@@ -110,30 +119,74 @@ export component QuickActionsSheet inherits Rectangle {
             HorizontalLayout {
                 padding-left: 48px;
                 SectionTitle {
-                    text: "Quick actions";
+                    text: root.title;
                     vertical-alignment: center;
                 }
                 IconButton {
                     icon: PdIconName.close;
-                    label: "Close quick actions";
+                    label: "Close " + root.title;
                     clicked => { root.close(); }
                 }
             }
-            SheetAction {
-                icon: root.dark-mode ? PdIconName.sun : PdIconName.moon;
-                text: root.dark-mode ? "Switch to Light" : "Switch to Dark";
-                clicked => { root.toggle-dark-mode(); root.close(); }
-            }
-            SheetAction {
-                icon: PdIconName.play;
-                text: "Run self-check";
-                clicked => { root.run-self-check(); root.close(); }
-            }
-            SheetAction {
-                icon: PdIconName.about;
-                text: "About PocketDev Studio";
-                clicked => { root.open-about(); root.close(); }
-            }
+            @children
         }
+    }
+}
+
+export component QuickActionsSheet inherits BottomSheet {
+    in property <bool> dark-mode;
+    callback toggle-dark-mode();
+    callback run-self-check();
+    callback open-about();
+
+    title: "Quick actions";
+    SheetAction {
+        icon: root.dark-mode ? PdIconName.sun : PdIconName.moon;
+        text: root.dark-mode ? "Switch to Light" : "Switch to Dark";
+        clicked => { root.toggle-dark-mode(); root.close(); }
+    }
+    SheetAction {
+        icon: PdIconName.play;
+        text: "Run self-check";
+        clicked => { root.run-self-check(); root.close(); }
+    }
+    SheetAction {
+        icon: PdIconName.about;
+        text: "About PocketDev Studio";
+        clicked => { root.open-about(); root.close(); }
+    }
+}
+
+// Add: what can be created from anywhere in the app.
+export component AddSheet inherits BottomSheet {
+    callback new-terminal();
+    callback install-environment();
+    callback install-runtime();
+    callback import-script();
+
+    title: "Add";
+    SheetAction {
+        icon: PdIconName.terminal;
+        text: "New terminal";
+        detail: "A shell in the default environment";
+        clicked => { root.new-terminal(); root.close(); }
+    }
+    SheetAction {
+        icon: PdIconName.layers;
+        text: "Install an environment";
+        detail: "Ubuntu and other Linux systems";
+        clicked => { root.install-environment(); root.close(); }
+    }
+    SheetAction {
+        icon: PdIconName.box;
+        text: "Install a runtime";
+        detail: "Languages, compilers and build tools";
+        clicked => { root.install-runtime(); root.close(); }
+    }
+    SheetAction {
+        icon: PdIconName.note;
+        text: "Import a script";
+        detail: "Run a .sh or test suite in a terminal";
+        clicked => { root.import-script(); root.close(); }
     }
 }

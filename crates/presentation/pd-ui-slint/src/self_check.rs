@@ -178,6 +178,7 @@ impl SelfCheckViewModel {
 
     pub(crate) fn apply(&self, window: &AppWindow) {
         window.set_self_check_status(SharedString::from(self.status.as_str()));
+        window.set_health_summary(SharedString::from(self.status.as_str()));
         window.set_self_check_running(self.running);
         let rows: Vec<CheckRow> = self
             .checks

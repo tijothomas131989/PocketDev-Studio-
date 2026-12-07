@@ -26,7 +26,7 @@ use support::{Frame, Screen};
 const SCREEN_W: u32 = 440;
 const W: u32 = 3 * SCREEN_W;
 const H: u32 = 960;
-const SCREENS: [Route; 3] = [Route::Home, Route::Workspace, Route::Appearance];
+const SCREENS: [Route; 3] = [Route::Home, Route::Terminal, Route::Appearance];
 /// Contact-sheet thumbnails are W/3 × H/3.
 const SCALE: usize = 3;
 
