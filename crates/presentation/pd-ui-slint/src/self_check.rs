@@ -89,7 +89,14 @@ pub struct SelfCheckViewModel {
     pub sessions: Vec<SessionItem>,
     pub report_status: String,
     pub report_busy: bool,
+    /// Diagnostics › Logs: the last copy of the shown logs.
+    pub log_copy_status: String,
+    pub log_copy_busy: bool,
 }
+
+/// What the Logs tab says about copying, before anything is copied.
+const LOG_COPY_IDLE: &str =
+    "Copies the matching records, oldest first. Secrets were masked when they were logged.";
 
 impl SelfCheckViewModel {
     /// Presenter: pure function of the snapshot.
@@ -102,15 +109,28 @@ impl SelfCheckViewModel {
             .map(IncidentItem::present)
             .collect();
         let (report_status, report_busy) = match &snapshot.report {
-            ReportState::Idle => (
+            // The Logs view reports its own copies.
+            ReportState::Idle
+            | ReportState::Done(ReportAction::CopyLogs, _)
+            | ReportState::Failed(ReportAction::CopyLogs, _) => (
                 "Secrets are masked before a report leaves the app.".to_owned(),
                 false,
+            ),
+            ReportState::Working(ReportAction::CopyLogs) => (
+                "Secrets are masked before a report leaves the app.".to_owned(),
+                true,
             ),
             ReportState::Working(ReportAction::Copy) => ("Copying the report…".to_owned(), true),
             ReportState::Working(ReportAction::Export) => ("Saving the report…".to_owned(), true),
             ReportState::Done(_, m) => (m.clone(), false),
             ReportState::Failed(ReportAction::Copy, e) => (format!("Copy failed: {e}"), false),
             ReportState::Failed(ReportAction::Export, e) => (format!("Export failed: {e}"), false),
+        };
+        let (log_copy_status, log_copy_busy) = match &snapshot.report {
+            ReportState::Working(ReportAction::CopyLogs) => ("Copying…".to_owned(), true),
+            ReportState::Done(ReportAction::CopyLogs, m) => (format!("{m}."), false),
+            ReportState::Failed(ReportAction::CopyLogs, e) => (format!("Not copied. {e}."), false),
+            _ => (LOG_COPY_IDLE.to_owned(), false),
         };
         let (status, running, checks) = Self::health(snapshot);
         Self {
@@ -121,6 +141,8 @@ impl SelfCheckViewModel {
             sessions: snapshot.sessions.iter().map(SessionItem::present).collect(),
             report_status,
             report_busy,
+            log_copy_status,
+            log_copy_busy,
         }
     }
 
@@ -189,6 +211,8 @@ impl SelfCheckViewModel {
         window.set_sessions(ModelRc::new(VecModel::from(sessions)));
         window.set_report_status(SharedString::from(self.report_status.as_str()));
         window.set_report_busy(self.report_busy);
+        window.set_log_copy_status(SharedString::from(self.log_copy_status.as_str()));
+        window.set_log_copy_busy(self.log_copy_busy);
     }
 }
 
@@ -321,6 +345,27 @@ mod tests {
         assert_eq!(
             SelfCheckViewModel::present(&s).report_status,
             "Copy failed: no clipboard"
+        );
+    }
+
+    #[test]
+    fn copying_logs_reports_in_the_logs_tab_only() {
+        let mut s = snapshot(SelfCheckState::NotRun);
+        let idle = SelfCheckViewModel::present(&s);
+        s.report = ReportState::Working(ReportAction::CopyLogs);
+        let vm = SelfCheckViewModel::present(&s);
+        // One report action at a time: the report buttons wait too.
+        assert!(vm.log_copy_busy && vm.report_busy);
+        assert_eq!(vm.report_status, idle.report_status);
+        s.report = ReportState::Done(ReportAction::CopyLogs, "3 log records copied".into());
+        assert_eq!(
+            SelfCheckViewModel::present(&s).log_copy_status,
+            "3 log records copied."
+        );
+        s.report = ReportState::Failed(ReportAction::CopyLogs, "No log records match".into());
+        assert_eq!(
+            SelfCheckViewModel::present(&s).log_copy_status,
+            "Not copied. No log records match."
         );
     }
 }

@@ -1,5 +1,5 @@
-import { PocketDevTheme, PdMetrics, PdType } from "../theme/tokens.slint";
-import { BusyIndicator, CardA, PrimaryButton, SectionTitle } from "../theme/components.slint";
+import { PocketDevTheme, PdBrush, PdMetrics, PdMotion, PdType } from "../theme/tokens.slint";
+import { BusyIndicator, CardA, FilterChip, PrimaryButton, SectionTitle, TextField } from "../theme/components.slint";
 import { Page } from "../shell/page.slint";
 
 export struct CapabilityRow {
@@ -44,6 +44,54 @@ export struct EnvironmentRow {
     open: bool,
 }
 
+export struct LogChip {
+    label: string,
+    // What a screen reader says ("Installer, 12 records, 1 warning").
+    a11y: string,
+    selected: bool,
+    // 0 nothing notable, 1 warnings, 2 errors.
+    tone: int,
+}
+
+export struct LogLineRow {
+    // "13:08:47" (UTC).
+    time: string,
+    // "INFO", "WARN"…
+    level: string,
+    area: string,
+    text: string,
+    // 0 plain, 1 warning, 2 error.
+    tone: int,
+}
+
+// One of the screen's two tabs (Overview, Logs).
+component ScreenTab inherits Rectangle {
+    in property <string> text;
+    in property <bool> selected;
+    callback clicked();
+    min-height: max(PdMetrics.touch-target, 40px);
+    horizontal-stretch: 1;
+    border-radius: PdMetrics.radius-control - 4px;
+    background: root.selected ? PocketDevTheme.chip-selected-background
+        : touch.pressed ? PocketDevTheme.control-track : transparent;
+    animate background { duration: PdMotion.quick; }
+    accessible-role: AccessibleRole.tab;
+    accessible-label: root.text;
+    accessible-item-selected: root.selected;
+    accessible-action-default => { root.clicked(); }
+    touch := TouchArea {
+        clicked => { root.clicked(); }
+    }
+    Text {
+        text: root.text;
+        font-size: PdType.body;
+        font-weight: root.selected ? 700 : 500;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        color: root.selected ? PocketDevTheme.text-on-accent : PocketDevTheme.text-primary;
+    }
+}
+
 export component DiagnosticsScreen inherits Page {
     in property <[CapabilityRow]> capabilities;
     in property <string> self-check-status;
@@ -65,210 +113,435 @@ export component DiagnosticsScreen inherits Page {
     callback run-self-check();
     callback copy-report();
     callback export-report();
+    // 0 Overview, 1 Logs.
+    in-out property <int> tab;
+    callback tab-selected(int);
+    in property <[LogChip]> log-levels;
+    in property <[LogChip]> log-areas;
+    in property <[LogLineRow]> log-lines;
+    in property <string> log-status;
+    in-out property <string> log-search;
+    in property <string> log-copy-status;
+    in property <bool> log-copy-busy;
+    callback log-level-selected(int);
+    callback log-area-selected(int);
+    callback log-search-edited(string);
+    callback copy-logs();
 
-    CardA {
-        VerticalLayout {
-            padding: 12px;
+    Rectangle {
+        border-radius: PdMetrics.radius-control;
+        background: PocketDevTheme.chip-background;
+        accessible-role: AccessibleRole.tab-list;
+        HorizontalLayout {
+            padding: 4px;
             spacing: 4px;
-            // CURRENT HEALTH: only the latest run. Past failures are in
-            // the incident history below, never mixed in here.
-            SectionTitle { text: "Current health"; }
-            HorizontalLayout {
-                alignment: center;
-                spacing: 12px;
-                // Keeps animating while checks run: proof that background
-                // work never blocks the UI thread.
-                BusyIndicator {
-                    visible: root.self-check-running;
-                    running: root.self-check-running;
+            ScreenTab {
+                text: "Overview";
+                selected: root.tab == 0;
+                clicked => {
+                    root.tab = 0;
+                    root.tab-selected(0);
+                }
+            }
+            ScreenTab {
+                text: "Logs";
+                selected: root.tab == 1;
+                clicked => {
+                    root.tab = 1;
+                    root.tab-selected(1);
+                }
+            }
+        }
+    }
+
+    if root.tab == 1: VerticalLayout {
+        spacing: PdMetrics.gap;
+        // As wide as the page allows, whatever is shown: filtering
+        // never makes the column jump.
+        preferred-width: root.max-content-width;
+        CardA {
+            VerticalLayout {
+                padding: 12px;
+                spacing: 8px;
+                SectionTitle { text: "Logs"; }
+                FlexboxLayout {
+                    alignment: center;
+                    spacing: 8px;
+                    for chip[i] in root.log-levels: FilterChip {
+                        text: chip.label;
+                        label: chip.a11y;
+                        selected: chip.selected;
+                        tone: chip.tone;
+                        clicked => { root.log-level-selected(i); }
+                    }
+                }
+                // Every area, wrapped onto as many rows as it takes.
+                FlexboxLayout {
+                    spacing: 8px;
+                    alignment: center;
+                    for chip[i] in root.log-areas: FilterChip {
+                        text: chip.label;
+                        label: chip.a11y;
+                        selected: chip.selected;
+                        tone: chip.tone;
+                        clicked => { root.log-area-selected(i); }
+                    }
+                }
+                TextField {
+                    placeholder: "Search the logs";
+                    text <=> root.log-search;
+                    edited(t) => { root.log-search-edited(t); }
                 }
                 Text {
-                    text: root.self-check-status;
-                    font-size: PdType.body;
+                    text: root.log-status;
+                    font-size: PdType.caption;
                     wrap: word-wrap;
-                    vertical-alignment: center;
+                    horizontal-alignment: center;
                     color: PocketDevTheme.text-secondary;
                     accessible-role: text;
                 }
-            }
-            // Tabular rows align to their columns (documented exception).
-            for check in root.checks: HorizontalLayout {
-                spacing: 12px;
-                Text {
-                    text: check.passed ? "PASS" : "FAIL";
-                    min-height: PdMetrics.touch-target;
-                    // Fixed status column so every name starts at the same x.
-                    min-width: PdType.body * 3;
-                    horizontal-stretch: 0;
-                    font-size: PdType.body;
-                    font-weight: 700;
-                    vertical-alignment: center;
-                    color: check.passed ? PocketDevTheme.status-success : PocketDevTheme.status-error;
-                    accessible-role: text;
-                    accessible-label: check.name + (check.passed ? " passed" : " failed");
-                }
-                VerticalLayout {
+                HorizontalLayout {
                     alignment: center;
-                    horizontal-stretch: 1;
+                    PrimaryButton {
+                        text: "Copy these logs";
+                        enabled: !root.log-copy-busy && root.log-lines.length > 0;
+                        clicked => { root.copy-logs(); }
+                    }
+                }
+                Text {
+                    text: root.log-copy-status;
+                    font-size: PdType.caption;
+                    wrap: word-wrap;
+                    horizontal-alignment: center;
+                    color: PocketDevTheme.text-muted;
+                    accessible-role: text;
+                }
+            }
+        }
+        // Log lines read left to right (the start-aligned exception).
+        Rectangle {
+            background: PdBrush.card-c;
+            border-radius: PdMetrics.radius-control;
+            border-width: 1px;
+            border-color: PocketDevTheme.card-c-border;
+            clip: true;
+            accessible-role: list;
+            accessible-label: "Log records, newest first";
+            VerticalLayout {
+                padding: 12px;
+                spacing: 6px;
+                alignment: start;
+                if root.log-lines.length == 0: Text {
+                    text: "No records to show.";
+                    font-size: PdType.body;
+                    horizontal-alignment: center;
+                    color: PocketDevTheme.text-muted;
+                }
+                for line in root.log-lines: HorizontalLayout {
+                    spacing: 8px;
                     Text {
-                        text: check.name;
+                        text: line.time;
+                        horizontal-stretch: 0;
+                        font-family: "monospace";
+                        font-size: PdType.caption;
+                        color: PocketDevTheme.code-line-number;
+                    }
+                    Text {
+                        text: line.level;
+                        horizontal-stretch: 0;
+                        width: PdType.caption * 3.8;
+                        font-family: "monospace";
+                        font-size: PdType.caption;
+                        font-weight: 700;
+                        color: line.tone == 2 ? PocketDevTheme.status-error
+                            : line.tone == 1 ? PocketDevTheme.status-warning
+                            : PocketDevTheme.code-comment;
+                    }
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        Text {
+                            text: line.area;
+                            font-size: PdType.caption;
+                            font-weight: 600;
+                            horizontal-alignment: left;
+                            color: PocketDevTheme.text-caption;
+                        }
+                        Text {
+                            text: line.text;
+                            font-family: "monospace";
+                            font-size: PdType.caption;
+                            wrap: word-wrap;
+                            horizontal-alignment: left;
+                            color: PocketDevTheme.code-text;
+                            accessible-role: text;
+                            accessible-label: line.level + " " + line.area + ": " + line.text;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if root.tab == 0: VerticalLayout {
+        spacing: PdMetrics.gap;
+        // As wide as the page allows, whatever is shown: filtering
+        // never makes the column jump.
+        preferred-width: root.max-content-width;
+        CardA {
+            VerticalLayout {
+                padding: 12px;
+                spacing: 4px;
+                // CURRENT HEALTH: only the latest run. Past failures are in
+                // the incident history below, never mixed in here.
+                SectionTitle { text: "Current health"; }
+                HorizontalLayout {
+                    alignment: center;
+                    spacing: 12px;
+                    // Keeps animating while checks run: proof that background
+                    // work never blocks the UI thread.
+                    BusyIndicator {
+                        visible: root.self-check-running;
+                        running: root.self-check-running;
+                    }
+                    Text {
+                        text: root.self-check-status;
                         font-size: PdType.body;
+                        wrap: word-wrap;
+                        vertical-alignment: center;
+                        color: PocketDevTheme.text-secondary;
+                        accessible-role: text;
+                    }
+                }
+                // Tabular rows align to their columns (documented exception).
+                for check in root.checks: HorizontalLayout {
+                    spacing: 12px;
+                    Text {
+                        text: check.passed ? "PASS" : "FAIL";
+                        min-height: PdMetrics.touch-target;
+                        // Fixed status column so every name starts at the same x.
+                        min-width: PdType.body * 3;
+                        horizontal-stretch: 0;
+                        font-size: PdType.body;
+                        font-weight: 700;
+                        vertical-alignment: center;
+                        color: check.passed ? PocketDevTheme.status-success : PocketDevTheme.status-error;
+                        accessible-role: text;
+                        accessible-label: check.name + (check.passed ? " passed" : " failed");
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        horizontal-stretch: 1;
+                        Text {
+                            text: check.name;
+                            font-size: PdType.body;
+                            horizontal-alignment: left;
+                            wrap: word-wrap;
+                            font-weight: 600;
+                            color: PocketDevTheme.text-primary;
+                        }
+                        Text {
+                            text: check.detail;
+                            horizontal-alignment: left;
+                            wrap: word-wrap;
+                            font-size: PdType.caption;
+                            color: PocketDevTheme.text-muted;
+                        }
+                    }
+                }
+                Rectangle { height: 4px; }
+                HorizontalLayout {
+                    alignment: center;
+                    PrimaryButton {
+                        text: "Run self-check again";
+                        enabled: !root.self-check-running;
+                        clicked => { root.run-self-check(); }
+                    }
+                }
+            }
+        }
+
+        CardA {
+            VerticalLayout {
+                padding: 12px;
+                spacing: 4px;
+                SectionTitle { text: "Incident history"; }
+                if root.incidents.length == 0: Text {
+                    text: "No incidents recorded. Failed checks are kept here across restarts.";
+                    font-size: PdType.body;
+                    wrap: word-wrap;
+                    horizontal-alignment: center;
+                    color: PocketDevTheme.text-secondary;
+                }
+                for incident in root.incidents: VerticalLayout {
+                    padding-top: 6px;
+                    padding-bottom: 6px;
+                    accessible-role: text;
+                    accessible-label: incident.check + ": " + incident.detail + ". " + incident.when;
+                    Text {
+                        text: incident.check;
+                        font-size: PdType.body;
+                        font-weight: 600;
                         horizontal-alignment: left;
                         wrap: word-wrap;
-                        font-weight: 600;
+                        color: PocketDevTheme.status-error;
+                    }
+                    Text {
+                        text: incident.detail;
+                        font-size: PdType.caption;
+                        horizontal-alignment: left;
+                        wrap: word-wrap;
                         color: PocketDevTheme.text-primary;
                     }
                     Text {
-                        text: check.detail;
+                        text: incident.when;
+                        font-size: PdType.caption;
                         horizontal-alignment: left;
                         wrap: word-wrap;
-                        font-size: PdType.caption;
                         color: PocketDevTheme.text-muted;
                     }
                 }
             }
-            Rectangle { height: 4px; }
-            HorizontalLayout {
-                alignment: center;
-                PrimaryButton {
-                    text: "Run self-check again";
-                    enabled: !root.self-check-running;
-                    clicked => { root.run-self-check(); }
+        }
+
+        CardA {
+            VerticalLayout {
+                padding: 12px;
+                spacing: 4px;
+                SectionTitle { text: "Toolchains"; }
+                HorizontalLayout {
+                    alignment: center;
+                    spacing: 8px;
+                    if root.toolchains-busy: BusyIndicator {
+                        width: 16px;
+                        height: 16px;
+                    }
+                    Text {
+                        text: root.toolchains-status;
+                        font-size: PdType.body;
+                        wrap: word-wrap;
+                        horizontal-alignment: center;
+                        color: PocketDevTheme.text-secondary;
+                        accessible-role: text;
+                    }
+                }
+                for tool in root.toolchains: HorizontalLayout {
+                    spacing: 12px;
+                    padding-top: 2px;
+                    padding-bottom: 2px;
+                    accessible-role: text;
+                    accessible-label: tool.name + ": " + tool.detail;
+                    Text {
+                        text: tool.found ? "✓" : (tool.failed ? "!" : "–");
+                        width: 16px;
+                        font-size: PdType.body;
+                        font-weight: 700;
+                        color: tool.found ? PocketDevTheme.status-success : (tool.failed ? PocketDevTheme.status-warning : PocketDevTheme.text-muted);
+                    }
+                    Text {
+                        text: tool.name;
+                        width: 96px;
+                        font-size: PdType.body;
+                        font-weight: 600;
+                        horizontal-alignment: left;
+                        color: tool.found ? PocketDevTheme.text-primary : PocketDevTheme.text-muted;
+                    }
+                    Text {
+                        text: tool.detail;
+                        font-size: PdType.caption;
+                        horizontal-alignment: left;
+                        vertical-alignment: center;
+                        wrap: word-wrap;
+                        color: tool.failed ? PocketDevTheme.status-warning : PocketDevTheme.text-secondary;
+                    }
+                }
+                if root.toolchains-can-scan: HorizontalLayout {
+                    alignment: center;
+                    padding-top: 4px;
+                    PrimaryButton {
+                        text: "Scan again";
+                        enabled: !root.toolchains-busy;
+                        clicked => { root.scan-toolchains(); }
+                    }
                 }
             }
         }
-    }
 
-    CardA {
-        VerticalLayout {
-            padding: 12px;
-            spacing: 4px;
-            SectionTitle { text: "Incident history"; }
-            if root.incidents.length == 0: Text {
-                text: "No incidents recorded. Failed checks are kept here across restarts.";
-                font-size: PdType.body;
-                wrap: word-wrap;
-                horizontal-alignment: center;
-                color: PocketDevTheme.text-secondary;
-            }
-            for incident in root.incidents: VerticalLayout {
-                padding-top: 6px;
-                padding-bottom: 6px;
-                accessible-role: text;
-                accessible-label: incident.check + ": " + incident.detail + ". " + incident.when;
+        CardA {
+            VerticalLayout {
+                padding: 12px;
+                spacing: 4px;
+                SectionTitle { text: "Environments"; }
                 Text {
-                    text: incident.check;
-                    font-size: PdType.body;
-                    font-weight: 600;
-                    horizontal-alignment: left;
-                    wrap: word-wrap;
-                    color: PocketDevTheme.status-error;
-                }
-                Text {
-                    text: incident.detail;
-                    font-size: PdType.caption;
-                    horizontal-alignment: left;
-                    wrap: word-wrap;
-                    color: PocketDevTheme.text-primary;
-                }
-                Text {
-                    text: incident.when;
-                    font-size: PdType.caption;
-                    horizontal-alignment: left;
-                    wrap: word-wrap;
-                    color: PocketDevTheme.text-muted;
-                }
-            }
-        }
-    }
-
-    CardA {
-        VerticalLayout {
-            padding: 12px;
-            spacing: 4px;
-            SectionTitle { text: "Toolchains"; }
-            HorizontalLayout {
-                alignment: center;
-                spacing: 8px;
-                if root.toolchains-busy: BusyIndicator {
-                    width: 16px;
-                    height: 16px;
-                }
-                Text {
-                    text: root.toolchains-status;
+                    text: root.environments-status;
                     font-size: PdType.body;
                     wrap: word-wrap;
                     horizontal-alignment: center;
                     color: PocketDevTheme.text-secondary;
                     accessible-role: text;
                 }
-            }
-            for tool in root.toolchains: HorizontalLayout {
-                spacing: 12px;
-                padding-top: 2px;
-                padding-bottom: 2px;
-                accessible-role: text;
-                accessible-label: tool.name + ": " + tool.detail;
-                Text {
-                    text: tool.found ? "✓" : (tool.failed ? "!" : "–");
-                    width: 16px;
-                    font-size: PdType.body;
-                    font-weight: 700;
-                    color: tool.found ? PocketDevTheme.status-success : (tool.failed ? PocketDevTheme.status-warning : PocketDevTheme.text-muted);
-                }
-                Text {
-                    text: tool.name;
-                    width: 96px;
-                    font-size: PdType.body;
-                    font-weight: 600;
-                    horizontal-alignment: left;
-                    color: tool.found ? PocketDevTheme.text-primary : PocketDevTheme.text-muted;
-                }
-                Text {
-                    text: tool.detail;
-                    font-size: PdType.caption;
-                    horizontal-alignment: left;
-                    vertical-alignment: center;
-                    wrap: word-wrap;
-                    color: tool.failed ? PocketDevTheme.status-warning : PocketDevTheme.text-secondary;
-                }
-            }
-            if root.toolchains-can-scan: HorizontalLayout {
-                alignment: center;
-                padding-top: 4px;
-                PrimaryButton {
-                    text: "Scan again";
-                    enabled: !root.toolchains-busy;
-                    clicked => { root.scan-toolchains(); }
+                for env[index] in root.environments: HorizontalLayout {
+                    spacing: 12px;
+                    padding-top: 4px;
+                    padding-bottom: 4px;
+                    VerticalLayout {
+                        alignment: center;
+                        horizontal-stretch: 1;
+                        accessible-role: text;
+                        accessible-label: env.name + ": " + env.detail;
+                        Text {
+                            text: env.name;
+                            font-size: PdType.body;
+                            font-weight: 600;
+                            horizontal-alignment: left;
+                            overflow: elide;
+                            color: PocketDevTheme.text-primary;
+                        }
+                        Text {
+                            text: env.detail;
+                            font-size: PdType.caption;
+                            horizontal-alignment: left;
+                            wrap: word-wrap;
+                            color: env.failed ? PocketDevTheme.status-error : PocketDevTheme.text-secondary;
+                        }
+                    }
+                    if env.busy: BusyIndicator {
+                        width: 16px;
+                        height: 16px;
+                        y: (parent.height - self.height) / 2;
+                    }
+                    if env.open: PrimaryButton {
+                        text: "Open terminal";
+                        horizontal-stretch: 0;
+                        clicked => { root.environment-open(index); }
+                    }
+                    if env.action != "": PrimaryButton {
+                        text: env.action;
+                        horizontal-stretch: 0;
+                        clicked => { root.environment-action(index); }
+                    }
                 }
             }
         }
-    }
 
-    CardA {
-        VerticalLayout {
-            padding: 12px;
-            spacing: 4px;
-            SectionTitle { text: "Environments"; }
-            Text {
-                text: root.environments-status;
-                font-size: PdType.body;
-                wrap: word-wrap;
-                horizontal-alignment: center;
-                color: PocketDevTheme.text-secondary;
-                accessible-role: text;
-            }
-            for env[index] in root.environments: HorizontalLayout {
-                spacing: 12px;
-                padding-top: 4px;
-                padding-bottom: 4px;
-                VerticalLayout {
-                    alignment: center;
-                    horizontal-stretch: 1;
+        CardA {
+            VerticalLayout {
+                padding: 12px;
+                spacing: 4px;
+                SectionTitle { text: "Open sessions"; }
+                if root.sessions.length == 0: Text {
+                    text: "No terminal sessions are open.";
+                    font-size: PdType.body;
+                    wrap: word-wrap;
+                    horizontal-alignment: center;
+                    color: PocketDevTheme.text-secondary;
+                }
+                for session in root.sessions: VerticalLayout {
+                    padding-top: 4px;
+                    padding-bottom: 4px;
                     accessible-role: text;
-                    accessible-label: env.name + ": " + env.detail;
+                    accessible-label: session.title + ": " + session.detail;
                     Text {
-                        text: env.name;
+                        text: session.title;
                         font-size: PdType.body;
                         font-weight: 600;
                         horizontal-alignment: left;
@@ -276,121 +549,70 @@ export component DiagnosticsScreen inherits Page {
                         color: PocketDevTheme.text-primary;
                     }
                     Text {
-                        text: env.detail;
+                        text: session.detail;
                         font-size: PdType.caption;
                         horizontal-alignment: left;
                         wrap: word-wrap;
-                        color: env.failed ? PocketDevTheme.status-error : PocketDevTheme.text-secondary;
+                        color: session.live ? PocketDevTheme.text-secondary : PocketDevTheme.text-muted;
                     }
                 }
-                if env.busy: BusyIndicator {
-                    width: 16px;
-                    height: 16px;
-                    y: (parent.height - self.height) / 2;
+            }
+        }
+
+        CardA {
+            VerticalLayout {
+                padding: 12px;
+                spacing: 8px;
+                SectionTitle { text: "Health report"; }
+                Text {
+                    text: root.report-status;
+                    font-size: PdType.body;
+                    wrap: word-wrap;
+                    horizontal-alignment: center;
+                    color: PocketDevTheme.text-secondary;
+                    accessible-role: text;
                 }
-                if env.open: PrimaryButton {
-                    text: "Open terminal";
-                    horizontal-stretch: 0;
-                    clicked => { root.environment-open(index); }
-                }
-                if env.action != "": PrimaryButton {
-                    text: env.action;
-                    horizontal-stretch: 0;
-                    clicked => { root.environment-action(index); }
+                HorizontalLayout {
+                    alignment: center;
+                    spacing: 12px;
+                    PrimaryButton {
+                        text: "Copy report";
+                        enabled: !root.report-busy;
+                        clicked => { root.copy-report(); }
+                    }
+                    PrimaryButton {
+                        text: "Export";
+                        enabled: !root.report-busy;
+                        clicked => { root.export-report(); }
+                    }
                 }
             }
         }
-    }
 
-    CardA {
-        VerticalLayout {
-            padding: 12px;
-            spacing: 4px;
-            SectionTitle { text: "Open sessions"; }
-            if root.sessions.length == 0: Text {
-                text: "No terminal sessions are open.";
-                font-size: PdType.body;
-                wrap: word-wrap;
-                horizontal-alignment: center;
-                color: PocketDevTheme.text-secondary;
-            }
-            for session in root.sessions: VerticalLayout {
-                padding-top: 4px;
-                padding-bottom: 4px;
-                accessible-role: text;
-                accessible-label: session.title + ": " + session.detail;
-                Text {
-                    text: session.title;
-                    font-size: PdType.body;
-                    font-weight: 600;
-                    horizontal-alignment: left;
-                    overflow: elide;
-                    color: PocketDevTheme.text-primary;
-                }
-                Text {
-                    text: session.detail;
-                    font-size: PdType.caption;
-                    horizontal-alignment: left;
-                    wrap: word-wrap;
-                    color: session.live ? PocketDevTheme.text-secondary : PocketDevTheme.text-muted;
-                }
-            }
-        }
-    }
-
-    CardA {
-        VerticalLayout {
-            padding: 12px;
-            spacing: 8px;
-            SectionTitle { text: "Health report"; }
-            Text {
-                text: root.report-status;
-                font-size: PdType.body;
-                wrap: word-wrap;
-                horizontal-alignment: center;
-                color: PocketDevTheme.text-secondary;
-                accessible-role: text;
-            }
-            HorizontalLayout {
-                alignment: center;
-                spacing: 12px;
-                PrimaryButton {
-                    text: "Copy report";
-                    enabled: !root.report-busy;
-                    clicked => { root.copy-report(); }
-                }
-                PrimaryButton {
-                    text: "Export";
-                    enabled: !root.report-busy;
-                    clicked => { root.export-report(); }
-                }
-            }
-        }
-    }
-
-    CardA {
-        VerticalLayout {
-            padding: 12px;
-            spacing: 4px;
-            SectionTitle { text: "What runs where on this device"; }
-            for row in root.capabilities: HorizontalLayout {
-                min-height: PdMetrics.touch-target;
-                spacing: 12px;
-                Text {
-                    text: row.name;
-                    font-size: PdType.body;
-                    wrap: word-wrap;
-                    vertical-alignment: center;
-                    color: PocketDevTheme.text-primary;
-                }
-                Text {
-                    text: row.support;
-                    font-size: PdType.body;
-                    wrap: word-wrap;
-                    horizontal-alignment: right;
-                    vertical-alignment: center;
-                    font-weight: row.on-device ? 700 : 400;
-                    color: row.on-device ? PocketDevTheme.accent-text : PocketDevTheme.text-secondary;
+        CardA {
+            VerticalLayout {
+                padding: 12px;
+                spacing: 4px;
+                SectionTitle { text: "What runs where on this device"; }
+                for row in root.capabilities: HorizontalLayout {
+                    min-height: PdMetrics.touch-target;
+                    spacing: 12px;
+                    Text {
+                        text: row.name;
+                        font-size: PdType.body;
+                        wrap: word-wrap;
+                        vertical-alignment: center;
+                        color: PocketDevTheme.text-primary;
+                    }
+                    Text {
+                        text: row.support;
+                        font-size: PdType.body;
+                        wrap: word-wrap;
+                        horizontal-alignment: right;
+                        vertical-alignment: center;
+                        font-weight: row.on-device ? 700 : 400;
+                        color: row.on-device ? PocketDevTheme.accent-text : PocketDevTheme.text-secondary;
+                    }
                 }
             }
         }

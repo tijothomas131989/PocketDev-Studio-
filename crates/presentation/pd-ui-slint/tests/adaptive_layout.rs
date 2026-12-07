@@ -74,7 +74,14 @@ fn overflowing(app: &AppWindow, width: f32) -> Vec<String> {
         .collect()
 }
 
+/// The navigation's selected destinations (screens have tabs of their own).
 fn selected_tabs(app: &AppWindow) -> Vec<String> {
+    use slint::Model as _;
+    let destinations: Vec<String> = app
+        .get_destinations()
+        .iter()
+        .map(|d| d.label.to_string())
+        .collect();
     app.root_element()
         .query_descendants()
         .match_accessible_role(i_slint_backend_testing::AccessibleRole::Tab)
@@ -82,6 +89,7 @@ fn selected_tabs(app: &AppWindow) -> Vec<String> {
         .into_iter()
         .filter(|e| e.accessible_item_selected() == Some(true))
         .filter_map(|e| e.accessible_label().map(|l| l.to_string()))
+        .filter(|l| destinations.contains(l))
         .collect()
 }
 

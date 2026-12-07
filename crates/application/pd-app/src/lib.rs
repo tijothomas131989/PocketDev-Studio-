@@ -16,6 +16,7 @@
 
 mod controller;
 pub mod incidents;
+pub mod logs;
 pub mod report;
 pub mod self_check;
 pub mod sessions;
@@ -25,6 +26,7 @@ pub mod toolchains;
 
 pub use controller::{AppCommand, AppController, AppPorts};
 pub use incidents::Incident;
+pub use logs::{AreaSummary, LevelFilter, LogFilter, LogLine, LogView};
 pub use report::{AppInfo, HealthReport};
 pub use self_check::SelfCheckDepth;
 pub use sessions::SessionSummary;

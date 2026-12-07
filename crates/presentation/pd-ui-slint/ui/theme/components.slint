@@ -393,6 +393,8 @@ export component FamilySwatch inherits Rectangle {
 export component TextField inherits Rectangle {
     in property <string> placeholder;
     in-out property <string> text <=> input.text;
+    // The user changed the text (not called when it is set from code).
+    callback edited(string);
 
     min-height: max(PdMetrics.touch-target, 40px);
     border-radius: PdMetrics.radius-control;
@@ -413,6 +415,7 @@ export component TextField inherits Rectangle {
             selection-foreground-color: PocketDevTheme.text-primary;
             accessible-role: text-input;
             accessible-placeholder-text: root.placeholder;
+            edited => { root.edited(self.text); }
         }
     }
     Text {
@@ -425,6 +428,47 @@ export component TextField inherits Rectangle {
         vertical-alignment: center;
         height: parent.height;
         color: PocketDevTheme.text-muted;
+    }
+}
+
+// A chip that narrows a list: on or off. `tone` marks what it holds:
+// 0 nothing notable, 1 warnings, 2 errors (the border takes its colour).
+export component FilterChip inherits Rectangle {
+    in property <string> text;
+    // What a screen reader says; defaults to the text.
+    in property <string> label: root.text;
+    in property <bool> selected;
+    in property <int> tone;
+    callback clicked();
+
+    min-height: max(PdMetrics.touch-target, 32px);
+    border-radius: self.height / 2;
+    border-width: root.tone == 0 ? 1px : 2px;
+    border-color: root.tone == 2 ? PocketDevTheme.status-error
+        : root.tone == 1 ? PocketDevTheme.status-warning
+        : PocketDevTheme.divider;
+    background: root.selected ? PocketDevTheme.chip-selected-background
+        : touch.pressed ? PocketDevTheme.control-track : PocketDevTheme.chip-background;
+    animate background { duration: PdMotion.quick; }
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-checkable: true;
+    accessible-checked: root.selected;
+    accessible-action-default => { root.clicked(); }
+    touch := TouchArea {
+        clicked => { root.clicked(); }
+    }
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        Text {
+            text: root.text;
+            font-size: PdType.caption;
+            font-weight: root.selected ? 700 : 500;
+            vertical-alignment: center;
+            horizontal-alignment: center;
+            color: root.selected ? PocketDevTheme.text-on-accent : PocketDevTheme.text-primary;
+        }
     }
 }
 

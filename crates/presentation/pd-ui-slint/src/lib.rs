@@ -5,6 +5,7 @@
 //! are pure functions and are unit tested without a window.
 
 mod environments;
+mod logs;
 mod navigation;
 mod self_check;
 mod shell;

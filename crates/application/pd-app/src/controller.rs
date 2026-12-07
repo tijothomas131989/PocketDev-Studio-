@@ -47,6 +47,9 @@ pub enum AppCommand {
     SetReducedMotion(bool),
     /// Go to a top-level destination.
     Navigate(Route),
+    /// Copy the log records that match a filter (already redacted) to the
+    /// clipboard.
+    CopyLogs(crate::LogFilter),
     /// Copy the sanitised health report (text) to the clipboard.
     CopyReport,
     /// Save the sanitised health report as `.txt` and `.json`.
@@ -408,6 +411,7 @@ impl AppController {
                 }
             }
             AppCommand::CopyReport => self.start_report(ReportAction::Copy),
+            AppCommand::CopyLogs(filter) => self.start_copy_logs(filter),
             AppCommand::ExportReport => self.start_report(ReportAction::Export),
             AppCommand::ScanToolchains => self.start_toolchain_scan(),
             AppCommand::InstallEnvironment(request) => self.start_install(*request),
@@ -558,6 +562,50 @@ impl AppController {
         );
     }
 
+    /// What the Logs view shows for `filter`: the log ring, grouped and
+    /// filtered. Cheap enough to call once a second while it is shown.
+    #[must_use]
+    pub fn log_view(&self, filter: &crate::LogFilter) -> crate::LogView {
+        let logs = &self.shared.ports.logs;
+        crate::logs::aggregate(&logs.recent(usize::MAX), logs.total_written(), filter)
+    }
+
+    fn start_copy_logs(&self, filter: crate::LogFilter) {
+        {
+            let mut state = self.shared.lock();
+            if matches!(state.report, ReportState::Working(_)) {
+                return;
+            }
+            state.report = ReportState::Working(ReportAction::CopyLogs);
+        }
+        self.shared.update(|_| {});
+        let shared = Arc::clone(&self.shared);
+        self.shared.ports.executor.spawn(
+            "copy-logs",
+            boxed(async move {
+                let ports = &shared.ports;
+                let (text, n) = crate::logs::to_text(&ports.logs.recent(usize::MAX), &filter);
+                let result = if n == 0 {
+                    Err("No log records match".to_owned())
+                } else {
+                    ports.clipboard.copy_text(text).await.map(|()| match n {
+                        1 => "1 log record copied".to_owned(),
+                        n => format!("{n} log records copied"),
+                    })
+                };
+                if let Err(e) = &result {
+                    tracing::info!(target: "pd::report", "logs not copied: {e}");
+                }
+                shared.update(|s| {
+                    s.report = match result {
+                        Ok(m) => ReportState::Done(ReportAction::CopyLogs, m),
+                        Err(e) => ReportState::Failed(ReportAction::CopyLogs, e),
+                    };
+                });
+            }),
+        );
+    }
+
     fn start_report(&self, action: ReportAction) {
         {
             let mut state = self.shared.lock();
@@ -584,6 +632,8 @@ impl AppController {
                         .copy_text(report.to_text())
                         .await
                         .map(|()| "Report copied to the clipboard".to_owned()),
+                    // Started by `start_copy_logs`, never here.
+                    ReportAction::CopyLogs => Err("not a report".to_owned()),
                     ReportAction::Export => {
                         let stem = report.file_stem();
                         let files = vec![
@@ -734,13 +784,16 @@ mod tests {
         }
     }
 
-    struct EmptyLogs;
-    impl LogReader for EmptyLogs {
-        fn recent(&self, _max: usize) -> Vec<LogRecord> {
-            Vec::new()
+    /// The log ring: empty unless a test adds records.
+    #[derive(Default)]
+    struct FakeLogs(Mutex<Vec<LogRecord>>);
+    impl LogReader for FakeLogs {
+        fn recent(&self, max: usize) -> Vec<LogRecord> {
+            let records = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+            records[records.len().saturating_sub(max)..].to_vec()
         }
         fn total_written(&self) -> u64 {
-            0
+            self.0.lock().unwrap_or_else(PoisonError::into_inner).len() as u64
         }
     }
 
@@ -907,6 +960,7 @@ mod tests {
         store: Arc<MemStore>,
         clipboard: Arc<FakeClipboard>,
         exporter: Arc<FakeExporter>,
+        logs: Arc<FakeLogs>,
     }
 
     fn rig_with(store: Arc<MemStore>, probes: Vec<Arc<dyn HealthProbe>>) -> Rig {
@@ -914,10 +968,11 @@ mod tests {
         let sink = Arc::new(RecordingSink::default());
         let clipboard = Arc::new(FakeClipboard::default());
         let exporter = Arc::new(FakeExporter::default());
+        let logs = Arc::new(FakeLogs::default());
         let controller = AppController::new(AppPorts {
             executor: executor.clone(),
             clock: Arc::new(FixedClock(AtomicI64::new(1_800_000_000_000))),
-            logs: Arc::new(EmptyLogs),
+            logs: logs.clone(),
             sink: sink.clone(),
             probes,
             store: store.clone(),
@@ -935,6 +990,7 @@ mod tests {
             store,
             clipboard,
             exporter,
+            logs,
         }
     }
 
@@ -2029,5 +2085,57 @@ mod tests {
             setup_state(&r, &missing),
             Some(crate::SetupState::Failed { .. })
         ));
+    }
+
+    // ── logs (Stage 7) ──────────────────────────────────────────────────
+
+    #[test]
+    fn the_log_view_and_copy_read_the_ring() {
+        let r = rig_with(Arc::default(), Vec::new());
+        let record = |level, target: &str, text: &str| LogRecord {
+            at: Timestamp::from_unix_millis(0),
+            level,
+            target: target.into(),
+            text: text.into(),
+        };
+        *r.logs.0.lock().unwrap_or_else(PoisonError::into_inner) = vec![
+            record(pd_ports::LogLevel::Info, "pd::install", "ubuntu installed"),
+            record(pd_ports::LogLevel::Warn, "pd::proot", "slow start"),
+        ];
+        let view = r.controller.log_view(&crate::LogFilter::default());
+        assert_eq!(view.lines.len(), 2);
+        assert_eq!(view.areas.len(), 2);
+        assert_eq!((view.held, view.written), (2, 2));
+
+        let warnings = crate::LogFilter {
+            level: crate::LevelFilter::Warnings,
+            ..crate::LogFilter::default()
+        };
+        r.controller.dispatch(AppCommand::CopyLogs(warnings));
+        settle(&r.executor);
+        let copied = r
+            .clipboard
+            .0
+            .lock()
+            .ok()
+            .and_then(|c| c.clone())
+            .unwrap_or_default();
+        assert_eq!(copied, "1970-01-01T00:00:00.000Z WARN  PRoot  slow start\n");
+        assert_eq!(
+            r.controller.snapshot().report,
+            ReportState::Done(ReportAction::CopyLogs, "1 log record copied".into())
+        );
+
+        // Nothing to copy is said, not copied.
+        let none = crate::LogFilter {
+            text: "nothing like this".into(),
+            ..crate::LogFilter::default()
+        };
+        r.controller.dispatch(AppCommand::CopyLogs(none));
+        settle(&r.executor);
+        assert_eq!(
+            r.controller.snapshot().report,
+            ReportState::Failed(ReportAction::CopyLogs, "No log records match".into())
+        );
     }
 }

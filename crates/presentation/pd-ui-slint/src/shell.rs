@@ -175,6 +175,7 @@ pub fn launch(
     window.on_copy_report(move || c.dispatch(AppCommand::CopyReport));
     let c = controller.clone();
     window.on_export_report(move || c.dispatch(AppCommand::ExportReport));
+    crate::logs::install(&window, controller.clone());
     // Saved settings first, so the self-check's first result can join the
     // incident history that was saved before.
     controller.dispatch(AppCommand::RestoreSettings);

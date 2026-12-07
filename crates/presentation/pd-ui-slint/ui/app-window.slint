@@ -15,11 +15,11 @@ import { QuickActionsSheet } from "shell/sheet.slint";
 import { HomeScreen } from "screens/home.slint";
 import { WorkspaceScreen } from "screens/workspace.slint";
 import { AppearanceScreen, FamilyChip } from "screens/appearance.slint";
-import { CapabilityRow, CheckRow, DiagnosticsScreen, IncidentRow, SessionRow, ToolchainRow, EnvironmentRow } from "screens/diagnostics.slint";
+import { CapabilityRow, CheckRow, DiagnosticsScreen, IncidentRow, SessionRow, ToolchainRow, EnvironmentRow, LogChip, LogLineRow } from "screens/diagnostics.slint";
 import { AboutScreen } from "screens/about.slint";
 
 // Rust needs these to apply tokens, settings and view models.
-export { PocketDevTheme, PdLayout, PdMetrics, PdMotion, PdType, WindowSizeClass, NavDestination, FamilyChip, CapabilityRow, CheckRow, IncidentRow, SessionRow, ToolchainRow, EnvironmentRow, TerminalTab }
+export { PocketDevTheme, PdLayout, PdMetrics, PdMotion, PdType, WindowSizeClass, NavDestination, FamilyChip, CapabilityRow, CheckRow, IncidentRow, SessionRow, ToolchainRow, EnvironmentRow, LogChip, LogLineRow, TerminalTab }
 
 export component AppWindow inherits Window {
     in property <string> app-version;
@@ -70,6 +70,21 @@ export component AppWindow inherits Window {
     in property <bool> report-busy;
     callback copy-report();
     callback export-report();
+    // Stage 7: Diagnostics › Logs. The window keeps the tab and the search
+    // text while the screen is away.
+    in-out property <int> diagnostics-tab;
+    callback diagnostics-tab-selected(int);
+    in property <[LogChip]> log-levels;
+    in property <[LogChip]> log-areas;
+    in property <[LogLineRow]> log-lines;
+    in property <string> log-status;
+    in-out property <string> log-search;
+    in property <string> log-copy-status;
+    in property <bool> log-copy-busy;
+    callback log-level-selected(int);
+    callback log-area-selected(int);
+    callback log-search-edited(string);
+    callback copy-logs();
 
     // Copies `text` to the system clipboard through Slint's own clipboard
     // support (the same path as Ctrl+C in a text field), on every backend.
@@ -256,6 +271,19 @@ export component AppWindow inherits Window {
                     run-self-check => { root.run-self-check(); }
                     copy-report => { root.copy-report(); }
                     export-report => { root.export-report(); }
+                    tab <=> root.diagnostics-tab;
+                    tab-selected(i) => { root.diagnostics-tab-selected(i); }
+                    log-levels: root.log-levels;
+                    log-areas: root.log-areas;
+                    log-lines: root.log-lines;
+                    log-status: root.log-status;
+                    log-search <=> root.log-search;
+                    log-copy-status: root.log-copy-status;
+                    log-copy-busy: root.log-copy-busy;
+                    log-level-selected(i) => { root.log-level-selected(i); }
+                    log-area-selected(i) => { root.log-area-selected(i); }
+                    log-search-edited(t) => { root.log-search-edited(t); }
+                    copy-logs => { root.copy-logs(); }
                 }
                 if root.route == 4: AboutScreen {
                     app-version: root.app-version;

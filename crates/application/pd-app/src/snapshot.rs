@@ -185,6 +185,8 @@ pub enum SettingsStatus {
 pub enum ReportAction {
     Copy,
     Export,
+    /// The Logs view's records (Stage 7).
+    CopyLogs,
 }
 
 /// Progress of the last report action.
