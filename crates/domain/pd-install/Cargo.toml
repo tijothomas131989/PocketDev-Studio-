@@ -1,0 +1,19 @@
+[package]
+name = "pd-install"
+description = "PocketDev Studio domain layer: what the installer installs (environment ids, artifacts, SHA-256 digests), the one installation state machine, archive path safety, and the environment registry. Pure: no I/O."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+authors.workspace = true
+
+[dependencies]
+pd-core.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
+
+[lints]
+workspace = true

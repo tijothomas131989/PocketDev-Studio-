@@ -1322,3 +1322,148 @@ failed.
 
 **Stage 3 is complete** (full CI runs 47722048461 and 47724593118). Next: Stage 3.5,
 Installer Core and a minimal Environment Registry (FOUNDATION_PLAN Part 4).
+
+## Stage 3.5: Installer Core and a minimal Environment Registry
+
+The scope (FOUNDATION_PLAN Part 4, issue 3): install an environment from one archive.
+That means a resumable download, a streaming SHA-256 check, safe extraction, and an
+atomic swap with rollback, plus a list of what is installed. Stages 4 and 5 (PRoot,
+Ubuntu) build on this. Stage 9 adds APT, npm, pip and Cargo.
+
+| Step | What | State |
+|---|---|---|
+| 3.5.1 | `pd-install` (domain) and the `Installer` port | Done (2026-12-07) |
+| 3.5.2 | `pd-installer`: the engine | Done (2026-12-07) |
+| 3.5.3 | The registry in the controller, the Diagnostics card, desktop and Android wiring | Done (2026-12-07) |
+
+### 3.5.1 The domain (2026-12-07)
+
+- **New domain crate `pd-install`** (serde and thiserror only):
+  - `EnvId`: lowercase letters, digits and `-`, at most 64 characters. It is also a
+    folder name, so it is checked on deserialising too.
+  - `Sha256` (hex), `Artifact` (URL, digest, optional size, format, strip count),
+    `ArchiveFormat` (`tar.gz`, `tar`, or a single file) and `Limits` (2 GiB download,
+    8 GiB unpacked, 1 M entries by default).
+  - `InstallRequest::validate`:
+    - https only, or http to this device (tests, a local mirror);
+    - printable name and version;
+    - a single-file name must be one path component;
+    - the size must be within the limit.
+  - `archive_path`: turns a path from an archive into a safe relative path, or refuses
+    it. It refuses absolute paths, `..`, NUL, backslashes, drive prefixes and paths over
+    4096 bytes. `windows_safe` adds the Windows rules.
+  - **One state machine, `Progress`:** Queued → Downloading → Verifying → Extracting →
+    Committing → Installed. Any step can end in Failed (with the step, the reason, and
+    whether it was rolled back) or Cancelled. A download may start over from zero once.
+    Any other move is refused, which the tests check.
+  - `EnvRegistry`, encoded as text (`pocketdev-env-registry 1`, one tab-separated record
+    per line, escaped). The application layer may not use serde_json. A damaged line is
+    skipped and counted. A newer format, or something that is not a registry, is an
+    error rather than an empty list.
+- **Port `Installer`** (in `pd-ports`): `install(request, progress, cancel)` and
+  `remove(id)`. Errors: invalid, failed (with step and rollback), cancelled, busy,
+  unsupported.
+- 10 tests.
+
+### 3.5.2 The engine (2026-12-07)
+
+- **New infrastructure crate `pd-installer`**, with `LocalInstaller` under one root:
+  `downloads/<id>-<sha12>.part`, `staging/<id>`, `envs/<id>`, `old/<id>`, `trash/<id>`.
+- **Download:**
+  - HTTPS through ureq and rustls (ring), with Mozilla's roots plus any PEM roots named by
+    `SSL_CERT_FILE`. The proxy comes from the environment.
+  - A redirect may never go from https to http.
+  - Bytes are never decompressed in transit, so the digest checks what was sent.
+  - **Resumable:** a `.part` file is hashed again on the next attempt and continued with
+    a `Range` request. The `Content-Range` must start at the right byte. A server that
+    ignores ranges sends the whole file again. A 416 answer starts over.
+  - A complete `.part` is not fetched again.
+  - A download that grows past the stated size or the limit is stopped at once.
+  - A wrong digest throws the part away and fetches once more from zero. A second
+    failure fails the install.
+  - A download that stalls for a minute fails. Cancelling keeps the part for next time.
+- **Extraction** (tar, gzip, or a single file), into `staging/<id>`:
+  - It never writes through a link, including one the archive itself just made.
+  - A hard link may only point at a file this extraction wrote; otherwise the file is
+    copied.
+  - setuid, setgid and sticky bits are dropped. Directories stay writable by their owner,
+    which a root file system under PRoot needs.
+  - Device files are skipped, and so are symlinks on Windows. Each skip is counted.
+  - Entry and byte limits stop archive bombs.
+- **Commit:**
+  - `envs/<id>` is moved to `old/<id>`, then staging is moved into `envs/<id>`, then the
+    old copy is deleted. If the second move fails, the old copy is moved back.
+  - On startup, leftover staging and trash folders are deleted. A leftover `old/<id>` is
+    restored if `envs/<id>` is missing, and deleted otherwise. So a crash mid-swap never
+    loses the installed version.
+  - Only one install per environment runs at a time.
+- **Tests** (12 end to end, against a local HTTP server that can misbehave, with archives
+  written byte by byte):
+  - installs a root file system;
+  - a broken download resumes where it stopped;
+  - a server without ranges sends it all again;
+  - a damaged part is fetched again once;
+  - a complete part is not fetched again;
+  - a wrong digest installs nothing and keeps the old version;
+  - a server that lies about the length is stopped;
+  - hostile archives are refused: `..`, an absolute path, a drive prefix, writing through
+    a link, through a relative link, a hard link out of the tree, a hard link to an
+    unknown file, a bomb, and something that is not an archive;
+  - cancelling keeps the download;
+  - one install per environment at a time;
+  - an interrupted swap is repaired;
+  - requests are checked before anything is fetched.
+- **Mutation check:** letting directory creation follow symlinks makes the hostile
+  archive test fail, because a file lands outside the tree.
+- **Real HTTPS** (`examples/install.rs`, `ureq-3.6.0.crate` from static.crates.io,
+  191311 bytes, strip 1):
+  - 65 entries installed, every file identical to Cargo's own unpack;
+  - a real CDN `Range` resume from byte 100000;
+  - a part filled with random bytes failed the check and was fetched again from zero;
+  - a wrong digest was refused, with nothing left behind.
+
+### 3.5.3 The registry, the card and the apps (2026-12-07)
+
+- **Controller:** `InstallEnvironment`, `CancelInstall` and `RemoveEnvironment` commands,
+  plus `attach_installer`.
+  - Progress goes into the snapshot (`environments.jobs`).
+  - A finished install is added to the registry. The registry is saved in the encrypted
+    store by the single writer task.
+  - The registry is read at startup with the settings. An install that finishes before
+    then is merged in.
+  - A registry that cannot be read is never written over. Installs still work but are
+    not recorded, and Diagnostics says why.
+  - Removing waits until the registry has been read, so a removed entry cannot come back.
+  - 4 new controller tests (fake installer).
+- **Diagnostics, new "Environments" card:**
+  - Running installs come first, with live progress ("Downloading 512.0 KiB of 1.0 MiB
+    (50%) · resumed at 256.0 KiB") and **Cancel**. Then come failures and cancellations
+    with the reason, then installed environments with size, date and **Remove**.
+  - A button resolves its row against the latest state when clicked, so a row that moved
+    since it was drawn does nothing rather than act on another environment.
+  - 4 presenter tests.
+- **Apps:**
+  - Desktop and Android install into `<data>/environments`. iOS cannot run what it
+    downloads, and the web has no file system, so neither gets an installer; the card
+    says so.
+  - Desktop developer hook until the catalogue exists (Stage 4):
+    `POCKETDEV_INSTALL_MANIFEST=<file.json>` installs that `InstallRequest` at startup.
+- **Real desktop app (Xvfb, release build, real HTTPS):**
+  - First launch, with a manifest for the ureq crate: installed in 0.75 s, 65 entries
+    (`docs/evidence/stage3.5-environment-installed.png`).
+  - Second launch, with a wrong-digest manifest: the registry came back from the
+    encrypted store ("1 environment installed"). The failed install shows the expected
+    and actual digests and "Nothing was changed"
+    (`docs/evidence/stage3.5-wrong-digest-after-restart.png`).
+  - **Remove** deleted `envs/ureq-src`. A third launch read "0 environments installed".
+- **CI:** `pd-install` was added to the core cross-target checks (Android, 32-bit armv7,
+  wasm). `pd-installer` needs a C compiler for `ring`, so it is checked by the native
+  macOS and Windows gates and by the Android APK build.
+- **Known limits:**
+  - No catalogue yet: what to install comes from a manifest (Stage 4 adds Ubuntu).
+  - Downloads are not signed beyond the SHA-256 in the request. Signed catalogues come
+    with Stage 9.
+  - Android is built only in CI: there is no NDK in this container.
+
+**Local gate:** `cargo xtask ci` passes (34 crates). The wasm check of `pd-app`,
+`pd-ui-slint` and the web app passes.

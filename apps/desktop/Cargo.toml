@@ -23,6 +23,9 @@ pd-pty.workspace = true
 pd-exec.workspace = true
 pd-vault.workspace = true
 pd-ui-slint.workspace = true
+pd-install.workspace = true
+pd-installer.workspace = true
+serde_json.workspace = true
 tracing.workspace = true
 slint.workspace = true
 

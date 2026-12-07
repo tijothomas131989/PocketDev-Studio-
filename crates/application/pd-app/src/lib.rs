@@ -30,7 +30,7 @@ pub use self_check::SelfCheckDepth;
 pub use sessions::SessionSummary;
 pub use settings::Settings;
 pub use snapshot::{
-    AppSnapshot, CheckResult, ReportAction, ReportState, SelfCheckReport, SelfCheckState,
-    SettingsStatus,
+    AppSnapshot, CheckResult, Environments, InstallJob, ReportAction, ReportState, SelfCheckReport,
+    SelfCheckState, SettingsStatus,
 };
 pub use toolchains::{ToolchainScan, ToolchainState, ToolchainStatus};

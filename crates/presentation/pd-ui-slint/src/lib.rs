@@ -4,6 +4,7 @@
 //! presenters that turn domain data into immutable view models. Presenters
 //! are pure functions and are unit tested without a window.
 
+mod environments;
 mod navigation;
 mod self_check;
 mod shell;
@@ -12,6 +13,7 @@ pub mod terminal;
 pub mod theme;
 mod toolchains;
 
+pub use environments::{EnvironmentAction, EnvironmentItem, EnvironmentsViewModel};
 pub use self_check::{CheckItem, IncidentItem, SelfCheckViewModel};
 pub use shell::{CapabilityItem, ShellViewModel, UiPorts, launch};
 pub use terminal::attach as attach_terminal;

@@ -33,6 +33,15 @@ export struct ToolchainRow {
     failed: bool,
 }
 
+export struct EnvironmentRow {
+    name: string,
+    detail: string,
+    busy: bool,
+    failed: bool,
+    // "Cancel", "Remove" or empty (no button).
+    action: string,
+}
+
 export component DiagnosticsScreen inherits Page {
     in property <[CapabilityRow]> capabilities;
     in property <string> self-check-status;
@@ -45,6 +54,9 @@ export component DiagnosticsScreen inherits Page {
     in property <bool> toolchains-busy;
     in property <bool> toolchains-can-scan;
     callback scan-toolchains();
+    in property <string> environments-status;
+    in property <[EnvironmentRow]> environments;
+    callback environment-action(int);
     in property <string> report-status;
     in property <bool> report-busy;
     callback run-self-check();
@@ -225,6 +237,58 @@ export component DiagnosticsScreen inherits Page {
                     text: "Scan again";
                     enabled: !root.toolchains-busy;
                     clicked => { root.scan-toolchains(); }
+                }
+            }
+        }
+    }
+
+    CardA {
+        VerticalLayout {
+            padding: 12px;
+            spacing: 4px;
+            SectionTitle { text: "Environments"; }
+            Text {
+                text: root.environments-status;
+                font-size: PdType.body;
+                wrap: word-wrap;
+                horizontal-alignment: center;
+                color: PocketDevTheme.text-secondary;
+                accessible-role: text;
+            }
+            for env[index] in root.environments: HorizontalLayout {
+                spacing: 12px;
+                padding-top: 4px;
+                padding-bottom: 4px;
+                VerticalLayout {
+                    alignment: center;
+                    horizontal-stretch: 1;
+                    accessible-role: text;
+                    accessible-label: env.name + ": " + env.detail;
+                    Text {
+                        text: env.name;
+                        font-size: PdType.body;
+                        font-weight: 600;
+                        horizontal-alignment: left;
+                        overflow: elide;
+                        color: PocketDevTheme.text-primary;
+                    }
+                    Text {
+                        text: env.detail;
+                        font-size: PdType.caption;
+                        horizontal-alignment: left;
+                        wrap: word-wrap;
+                        color: env.failed ? PocketDevTheme.status-error : PocketDevTheme.text-secondary;
+                    }
+                }
+                if env.busy: BusyIndicator {
+                    width: 16px;
+                    height: 16px;
+                    y: (parent.height - self.height) / 2;
+                }
+                if env.action != "": PrimaryButton {
+                    text: env.action;
+                    horizontal-stretch: 0;
+                    clicked => { root.environment-action(index); }
                 }
             }
         }

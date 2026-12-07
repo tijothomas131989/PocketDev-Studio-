@@ -1,0 +1,352 @@
+//! Diagnostics presenter for installed environments (Stage 3.5): what is
+//! installed, what is being installed, and how far it has got.
+
+use std::fmt::Write as _;
+
+use pd_app::{AppCommand, AppSnapshot, InstallJob};
+use pd_install::{EnvRecord, Phase};
+use slint::{ModelRc, SharedString, VecModel};
+
+use crate::ui::{AppWindow, EnvironmentRow};
+
+/// What a row's button does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EnvironmentAction {
+    Cancel,
+    Remove,
+}
+
+impl EnvironmentAction {
+    const fn label(self) -> &'static str {
+        match self {
+            Self::Cancel => "Cancel",
+            Self::Remove => "Remove",
+        }
+    }
+}
+
+/// One rendered environment, installed or being installed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EnvironmentItem {
+    pub name: String,
+    pub detail: String,
+    pub busy: bool,
+    pub failed: bool,
+    pub action: Option<EnvironmentAction>,
+}
+
+/// What the Environments card shows.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EnvironmentsViewModel {
+    pub status: String,
+    pub items: Vec<EnvironmentItem>,
+}
+
+/// `1536` → "1.5 KiB".
+fn size(bytes: u64) -> String {
+    const UNITS: [&str; 5] = ["bytes", "KiB", "MiB", "GiB", "TiB"];
+    if bytes < 1024 {
+        return format!("{bytes} bytes");
+    }
+    #[allow(clippy::cast_precision_loss)] // A rounded size for people.
+    let mut value = bytes as f64;
+    let mut unit = 0;
+    while value >= 1024.0 && unit < UNITS.len() - 1 {
+        value /= 1024.0;
+        unit += 1;
+    }
+    format!("{value:.1} {}", UNITS[unit])
+}
+
+fn progress(phase: &Phase) -> String {
+    match phase {
+        Phase::Queued => "Waiting to start".to_owned(),
+        Phase::Downloading {
+            received,
+            total,
+            resumed_from,
+        } => {
+            let mut s = match total {
+                Some(t) if *t > 0 => format!(
+                    "Downloading {} of {} ({}%)",
+                    size(*received),
+                    size(*t),
+                    received.saturating_mul(100) / t
+                ),
+                _ => format!("Downloading {}", size(*received)),
+            };
+            if *resumed_from > 0 {
+                let _ = write!(s, " · resumed at {}", size(*resumed_from));
+            }
+            s
+        }
+        Phase::Verifying => "Checking the SHA-256 digest".to_owned(),
+        Phase::Extracting { entries, bytes } => {
+            format!("Unpacking: {entries} entries, {}", size(*bytes))
+        }
+        Phase::Committing => "Putting it in place".to_owned(),
+        Phase::Installed => "Installed".to_owned(),
+        Phase::Failed {
+            step,
+            reason,
+            rolled_back,
+        } => {
+            let undo = if *rolled_back {
+                " Nothing was changed."
+            } else {
+                ""
+            };
+            format!("Failed to {step}: {reason}.{undo}")
+        }
+        Phase::Cancelled { step } => format!("Cancelled during {step}"),
+    }
+}
+
+fn job_item(job: &InstallJob) -> EnvironmentItem {
+    let busy = job.phase.step().is_some();
+    EnvironmentItem {
+        name: format!("{} {}", job.name, job.version),
+        detail: progress(&job.phase),
+        busy,
+        failed: matches!(job.phase, Phase::Failed { .. }),
+        action: busy.then_some(EnvironmentAction::Cancel),
+    }
+}
+
+fn installed_item(record: &EnvRecord, can_remove: bool) -> EnvironmentItem {
+    let when = record.installed_at.to_utc_string();
+    EnvironmentItem {
+        name: format!("{} {}", record.name, record.version),
+        detail: format!(
+            "{} · {} unpacked · installed {} {} UTC",
+            record.id,
+            size(record.unpacked_bytes),
+            &when[..10],
+            &when[11..16]
+        ),
+        busy: false,
+        failed: false,
+        action: can_remove.then_some(EnvironmentAction::Remove),
+    }
+}
+
+/// The rows in display order, each with the command its button sends.
+/// Shared by the presenter and the click handler, so an index always means
+/// the same row.
+fn rows(snapshot: &AppSnapshot) -> Vec<(EnvironmentItem, Option<AppCommand>)> {
+    let envs = &snapshot.environments;
+    let mut rows = Vec::new();
+    // Jobs that are running, failed or cancelled; a finished install shows
+    // as installed below.
+    for job in envs
+        .jobs
+        .iter()
+        .filter(|j| !matches!(j.phase, Phase::Installed))
+    {
+        let item = job_item(job);
+        let command = item
+            .action
+            .map(|_| AppCommand::CancelInstall(job.id.clone()));
+        rows.push((item, command));
+    }
+    let busy = |id| {
+        envs.jobs
+            .iter()
+            .any(|j| &j.id == id && j.phase.step().is_some())
+    };
+    for record in &envs.installed {
+        // Not while it is being replaced, nor before the registry is read.
+        let can_remove = envs.available && envs.loaded && !busy(&record.id);
+        let item = installed_item(record, can_remove);
+        let command = item
+            .action
+            .map(|_| AppCommand::RemoveEnvironment(record.id.clone()));
+        rows.push((item, command));
+    }
+    rows
+}
+
+impl EnvironmentsViewModel {
+    /// Presenter: pure function of the snapshot.
+    #[must_use]
+    pub fn present(snapshot: &AppSnapshot) -> Self {
+        let envs = &snapshot.environments;
+        let items: Vec<EnvironmentItem> = rows(snapshot).into_iter().map(|(i, _)| i).collect();
+        let status = if let Some(error) = &envs.error {
+            error.clone()
+        } else if !envs.available {
+            "This device does not install environments.".to_owned()
+        } else if !envs.loaded {
+            "Reading the list of installed environments…".to_owned()
+        } else if envs.installed.is_empty() {
+            "No environments installed.".to_owned()
+        } else {
+            match envs.installed.len() {
+                1 => "1 environment installed".to_owned(),
+                n => format!("{n} environments installed"),
+            }
+        };
+        Self { status, items }
+    }
+
+    /// The command for a click on row `index` of what `snapshot` shows.
+    #[must_use]
+    pub fn action_at(snapshot: &AppSnapshot, index: usize) -> Option<AppCommand> {
+        rows(snapshot).into_iter().nth(index).and_then(|(_, c)| c)
+    }
+
+    pub(crate) fn apply(&self, window: &AppWindow) {
+        window.set_environments_status(SharedString::from(self.status.as_str()));
+        let rows: Vec<EnvironmentRow> = self
+            .items
+            .iter()
+            .map(|e| EnvironmentRow {
+                name: SharedString::from(e.name.as_str()),
+                detail: SharedString::from(e.detail.as_str()),
+                busy: e.busy,
+                failed: e.failed,
+                action: SharedString::from(e.action.map_or("", EnvironmentAction::label)),
+            })
+            .collect();
+        window.set_environments(ModelRc::new(VecModel::from(rows)));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used, clippy::field_reassign_with_default)]
+
+    use pd_core::Timestamp;
+    use pd_install::{EnvId, Sha256, Step};
+
+    use super::*;
+
+    fn id(s: &str) -> EnvId {
+        EnvId::new(s).unwrap()
+    }
+
+    fn record(name: &str) -> EnvRecord {
+        EnvRecord {
+            id: id(name),
+            name: name.to_owned(),
+            version: "1.0".into(),
+            path: format!("/data/envs/{name}"),
+            url: "https://example.com/a.tar.gz".into(),
+            sha256: Sha256::from_hex(&"ab".repeat(32)).unwrap(),
+            download_bytes: 1000,
+            unpacked_bytes: 3 * 1024 * 1024,
+            installed_at: Timestamp::from_unix_millis(1_765_020_795_000),
+        }
+    }
+
+    fn job(name: &str, phase: Phase) -> InstallJob {
+        InstallJob {
+            id: id(name),
+            name: name.to_owned(),
+            version: "2.0".into(),
+            phase,
+        }
+    }
+
+    #[test]
+    fn sizes_read_well() {
+        assert_eq!(size(10), "10 bytes");
+        assert_eq!(size(1536), "1.5 KiB");
+        assert_eq!(size(3 * 1024 * 1024), "3.0 MiB");
+    }
+
+    #[test]
+    fn running_jobs_come_first_and_can_be_cancelled() {
+        let mut s = AppSnapshot::default();
+        s.environments.available = true;
+        s.environments.loaded = true;
+        s.environments.installed = vec![record("alpine"), record("debian")];
+        s.environments.jobs = vec![
+            job(
+                "alpine",
+                Phase::Downloading {
+                    received: 512 * 1024,
+                    total: Some(1024 * 1024),
+                    resumed_from: 256 * 1024,
+                },
+            ),
+            job("old", Phase::Installed),
+        ];
+        let vm = EnvironmentsViewModel::present(&s);
+        assert_eq!(vm.status, "2 environments installed");
+        assert_eq!(vm.items.len(), 3, "the installed job is not shown twice");
+        assert_eq!(
+            vm.items[0].detail,
+            "Downloading 512.0 KiB of 1.0 MiB (50%) · resumed at 256.0 KiB"
+        );
+        assert!(vm.items[0].busy);
+        assert_eq!(vm.items[0].action, Some(EnvironmentAction::Cancel));
+        // Not removable while a new version is being installed.
+        assert_eq!(vm.items[1].action, None);
+        assert_eq!(vm.items[2].action, Some(EnvironmentAction::Remove));
+        assert!(
+            vm.items[2]
+                .detail
+                .starts_with("debian · 3.0 MiB unpacked · installed ")
+        );
+        assert_eq!(
+            EnvironmentsViewModel::action_at(&s, 0),
+            Some(AppCommand::CancelInstall(id("alpine")))
+        );
+        assert_eq!(EnvironmentsViewModel::action_at(&s, 1), None);
+        assert_eq!(
+            EnvironmentsViewModel::action_at(&s, 2),
+            Some(AppCommand::RemoveEnvironment(id("debian")))
+        );
+        assert_eq!(EnvironmentsViewModel::action_at(&s, 3), None);
+    }
+
+    #[test]
+    fn failures_say_what_happened() {
+        let mut s = AppSnapshot::default();
+        s.environments.available = true;
+        s.environments.loaded = true;
+        s.environments.jobs = vec![
+            job(
+                "a",
+                Phase::Failed {
+                    step: Step::Verify,
+                    reason: "the SHA-256 digest does not match".into(),
+                    rolled_back: true,
+                },
+            ),
+            job(
+                "b",
+                Phase::Cancelled {
+                    step: Step::Download,
+                },
+            ),
+        ];
+        let vm = EnvironmentsViewModel::present(&s);
+        assert_eq!(vm.status, "No environments installed.");
+        assert_eq!(
+            vm.items[0].detail,
+            "Failed to verify: the SHA-256 digest does not match. Nothing was changed."
+        );
+        assert!(vm.items[0].failed && !vm.items[0].busy);
+        assert_eq!(vm.items[0].action, None);
+        assert_eq!(vm.items[1].detail, "Cancelled during download");
+    }
+
+    #[test]
+    fn nothing_can_be_removed_before_the_list_is_read() {
+        let mut s = AppSnapshot::default();
+        let vm = EnvironmentsViewModel::present(&s);
+        assert_eq!(vm.status, "This device does not install environments.");
+        s.environments.available = true;
+        s.environments.installed = vec![record("alpine")];
+        let vm = EnvironmentsViewModel::present(&s);
+        assert_eq!(vm.status, "Reading the list of installed environments…");
+        assert_eq!(vm.items[0].action, None);
+        s.environments.error = Some("The list cannot be read".into());
+        assert_eq!(
+            EnvironmentsViewModel::present(&s).status,
+            "The list cannot be read"
+        );
+    }
+}

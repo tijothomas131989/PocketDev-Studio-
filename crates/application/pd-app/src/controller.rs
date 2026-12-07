@@ -6,10 +6,14 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
+use std::collections::HashMap;
+
 use pd_core::Route;
+use pd_install::{EnvId, InstallRequest};
 use pd_ports::{
-    Clipboard, Clock, ExecutionEnvironment, Executor, ExportFile, HealthProbe, KeyValueStore,
-    LogReader, Outcome, ReportExporter, SnapshotSink, boxed, with_cancellation,
+    CancellationToken, Clipboard, Clock, ExecutionEnvironment, Executor, ExportFile, HealthProbe,
+    Installer, KeyValueStore, LogReader, Outcome, ReportExporter, SnapshotSink, boxed,
+    with_cancellation,
 };
 use pd_theme_model::{ThemeFamily, ThemeMode};
 
@@ -20,6 +24,10 @@ use crate::sessions::SessionSummary;
 use crate::settings::{SETTINGS_KEY, SETTINGS_NAMESPACE, Settings};
 use crate::snapshot::{AppSnapshot, ReportAction, ReportState, SelfCheckState, SettingsStatus};
 use crate::toolchains::{self, ToolchainScan, ToolchainState};
+
+mod environments;
+
+use environments::{REGISTRY_KEY, REGISTRY_NAMESPACE};
 
 /// Everything the UI can ask the application to do.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -46,6 +54,12 @@ pub enum AppCommand {
     SessionsChanged(Vec<SessionSummary>),
     /// Find the toolchains in the attached environment (again).
     ScanToolchains,
+    /// Download, verify, unpack and register an environment.
+    InstallEnvironment(Box<InstallRequest>),
+    /// Stop an installation in progress (its download is kept, to resume).
+    CancelInstall(EnvId),
+    /// Delete an installed environment and its registry entry.
+    RemoveEnvironment(EnvId),
 }
 
 /// The ports the controller depends on, supplied by the composition root.
@@ -78,11 +92,19 @@ impl fmt::Debug for AppPorts {
 struct PendingWrites {
     settings: Option<Settings>,
     incidents: Option<Vec<Incident>>,
+    /// The environment registry, encoded.
+    registry: Option<Vec<u8>>,
     /// A writer task is running (or queued).
     writing: bool,
     /// Saved data has been read. Nothing is written before that, so a write
     /// cannot replace history that was never loaded.
     restored: bool,
+}
+
+impl PendingWrites {
+    const fn has_pending(&self) -> bool {
+        self.settings.is_some() || self.incidents.is_some() || self.registry.is_some()
+    }
 }
 
 struct Shared {
@@ -94,6 +116,10 @@ struct Shared {
     touched: AtomicBool,
     /// Where programs run; the Runtime Manager scans it.
     environment: Mutex<Option<Arc<dyn ExecutionEnvironment>>>,
+    /// Installs environments on this device (none on iOS and the web).
+    installer: Mutex<Option<Arc<dyn Installer>>>,
+    /// Cancels each installation in progress.
+    installs: Mutex<HashMap<EnvId, CancellationToken>>,
 }
 
 /// Single entry point for the UI. Cheap to clone (shared state).
@@ -148,7 +174,21 @@ impl Shared {
             if incidents.is_some() {
                 w.incidents = incidents;
             }
-            let start = w.restored && !w.writing && (w.settings.is_some() || w.incidents.is_some());
+            let start = w.restored && !w.writing && w.has_pending();
+            w.writing |= start;
+            start
+        };
+        if start {
+            self.spawn_writer();
+        }
+    }
+
+    /// Queues the registry for saving (same rules as [`Self::save`]).
+    fn save_registry(self: &Arc<Self>, encoded: Vec<u8>) {
+        let start = {
+            let mut w = self.writes();
+            w.registry = Some(encoded);
+            let start = w.restored && !w.writing;
             w.writing |= start;
             start
         };
@@ -165,13 +205,13 @@ impl Shared {
             "save",
             boxed(async move {
                 loop {
-                    let (settings, incidents) = {
+                    let (settings, incidents, registry) = {
                         let mut w = shared.writes();
-                        if w.settings.is_none() && w.incidents.is_none() {
+                        if !w.has_pending() {
                             w.writing = false;
                             return;
                         }
-                        (w.settings.take(), w.incidents.take())
+                        (w.settings.take(), w.incidents.take(), w.registry.take())
                     };
                     let store = &shared.ports.store;
                     let mut failure = None;
@@ -186,6 +226,11 @@ impl Shared {
                         && let Err(e) = store
                             .put(INCIDENTS_NAMESPACE, INCIDENTS_KEY, incidents::encode(&h))
                             .await
+                    {
+                        failure = Some(e.to_string());
+                    }
+                    if let Some(r) = registry
+                        && let Err(e) = store.put(REGISTRY_NAMESPACE, REGISTRY_KEY, r).await
                     {
                         failure = Some(e.to_string());
                     }
@@ -219,6 +264,8 @@ impl AppController {
                 writes: Mutex::new(PendingWrites::default()),
                 touched: AtomicBool::new(false),
                 environment: Mutex::new(None),
+                installer: Mutex::new(None),
+                installs: Mutex::new(HashMap::new()),
             }),
         }
     }
@@ -349,6 +396,9 @@ impl AppController {
             AppCommand::CopyReport => self.start_report(ReportAction::Copy),
             AppCommand::ExportReport => self.start_report(ReportAction::Export),
             AppCommand::ScanToolchains => self.start_toolchain_scan(),
+            AppCommand::InstallEnvironment(request) => self.start_install(*request),
+            AppCommand::CancelInstall(id) => self.cancel_install(&id),
+            AppCommand::RemoveEnvironment(id) => self.start_remove(id),
             AppCommand::SessionsChanged(sessions) => {
                 let next = sessions.clone();
                 self.change(|s| s.sessions != sessions, |s| s.sessions = next);
@@ -415,6 +465,8 @@ impl AppController {
                 let store = &shared.ports.store;
                 let saved = store.get(SETTINGS_NAMESPACE, SETTINGS_KEY).await;
                 let history = store.get(INCIDENTS_NAMESPACE, INCIDENTS_KEY).await;
+                let registry_read = store.get(REGISTRY_NAMESPACE, REGISTRY_KEY).await;
+                let stored_registry = environments::decode_registry(registry_read);
                 let failure = saved.as_ref().err().or(history.as_ref().err()).map(ToString::to_string);
 
                 let decoded = saved.ok().flatten().map(|b| Settings::decode(&b));
@@ -433,7 +485,9 @@ impl AppController {
 
                 let mut save_settings = None;
                 let mut save_history = None;
+                let mut save_registry = None;
                 shared.update(|s| {
+                    save_registry = environments::merge_registry(&mut s.environments, stored_registry);
                     if shared.touched.load(Ordering::Acquire) {
                         // The user's choice wins and must be saved.
                         save_settings = Some(settings_of(s));
@@ -473,7 +527,10 @@ impl AppController {
                     if save_history.is_some() && w.incidents.is_none() {
                         w.incidents = save_history;
                     }
-                    let start = !w.writing && (w.settings.is_some() || w.incidents.is_some());
+                    if save_registry.is_some() && w.registry.is_none() {
+                        w.registry = save_registry;
+                    }
+                    let start = !w.writing && w.has_pending();
                     w.writing |= start;
                     start
                 };
@@ -1359,5 +1416,277 @@ mod tests {
             controller.snapshot().toolchains,
             ToolchainState::NoEnvironment
         );
+    }
+
+    // ── environments ────────────────────────────────────────────────────
+
+    /// Answers each install from a table; records what it was given.
+    #[derive(Default)]
+    struct FakeInstaller {
+        fail: Mutex<Option<pd_ports::InstallError>>,
+        tokens: Mutex<Vec<CancellationToken>>,
+        removed: Mutex<Vec<EnvId>>,
+    }
+    impl Installer for FakeInstaller {
+        fn install(
+            &self,
+            request: InstallRequest,
+            progress: pd_ports::ProgressSink,
+            cancel: CancellationToken,
+        ) -> BoxFuture<'static, Result<pd_ports::Installed, pd_ports::InstallError>> {
+            self.tokens
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push(cancel.clone());
+            let fail = self
+                .fail
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .take();
+            Box::pin(async move {
+                if cancel.is_cancelled() {
+                    progress(&pd_install::Phase::Cancelled {
+                        step: pd_install::Step::Download,
+                    });
+                    return Err(pd_ports::InstallError::Cancelled {
+                        step: pd_install::Step::Download,
+                    });
+                }
+                if let Some(e) = fail {
+                    return Err(e);
+                }
+                progress(&pd_install::Phase::Installed);
+                Ok(pd_ports::Installed {
+                    path: format!("/data/envs/{}", request.id),
+                    download_bytes: 10,
+                    unpacked_bytes: 30,
+                    entries: 3,
+                    skipped: 0,
+                })
+            })
+        }
+        fn remove(&self, id: EnvId) -> BoxFuture<'static, Result<(), pd_ports::InstallError>> {
+            self.removed
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push(id);
+            Box::pin(async { Ok(()) })
+        }
+    }
+
+    fn install_request(id: &str) -> InstallRequest {
+        InstallRequest {
+            id: EnvId::new(id).unwrap_or_else(|e| panic!("{e}")),
+            name: format!("Env {id}"),
+            version: "1.0".into(),
+            artifact: pd_install::Artifact {
+                url: format!("https://example.com/{id}.tar.gz"),
+                sha256: pd_install::Sha256::from_bytes([1; 32]),
+                size: Some(10),
+                format: pd_install::ArchiveFormat::TarGz,
+                strip_components: 0,
+            },
+            limits: pd_install::Limits::default(),
+        }
+    }
+
+    fn stored_registry(store: &MemStore) -> Option<pd_install::EnvRegistry> {
+        store.raw(REGISTRY_NAMESPACE, REGISTRY_KEY).map(|b| {
+            pd_install::EnvRegistry::decode(&b)
+                .unwrap_or_else(|e| panic!("{e}"))
+                .0
+        })
+    }
+
+    fn ids(r: &Rig) -> Vec<String> {
+        r.controller
+            .snapshot()
+            .environments
+            .installed
+            .iter()
+            .map(|e| e.id.to_string())
+            .collect()
+    }
+
+    #[test]
+    fn an_install_is_recorded_and_saved() {
+        let r = rig_with(Arc::default(), Vec::new());
+        assert!(!r.controller.snapshot().environments.available);
+        let installer = Arc::new(FakeInstaller::default());
+        r.controller.attach_installer(installer.clone());
+        r.controller.dispatch(AppCommand::RestoreSettings);
+        settle(&r.executor);
+        let envs = r.controller.snapshot().environments;
+        assert!(envs.available && envs.loaded && envs.installed.is_empty());
+
+        r.controller
+            .dispatch(AppCommand::InstallEnvironment(Box::new(install_request(
+                "ubuntu",
+            ))));
+        // A job appears at once.
+        assert_eq!(
+            r.controller.snapshot().environments.jobs[0].phase,
+            pd_install::Phase::Queued
+        );
+        settle(&r.executor);
+        let envs = r.controller.snapshot().environments;
+        assert_eq!(envs.jobs[0].phase, pd_install::Phase::Installed);
+        let rec = &envs.installed[0];
+        assert_eq!(rec.path, "/data/envs/ubuntu");
+        assert_eq!(
+            rec.installed_at,
+            Timestamp::from_unix_millis(1_800_000_000_000)
+        );
+        let saved = stored_registry(&r.store).unwrap_or_else(|| panic!("not saved"));
+        assert_eq!(saved.iter().cloned().collect::<Vec<_>>(), envs.installed);
+
+        // Removing deletes it and saves the empty registry.
+        r.controller
+            .dispatch(AppCommand::RemoveEnvironment(rec.id.clone()));
+        settle(&r.executor);
+        assert!(ids(&r).is_empty());
+        assert!(r.controller.snapshot().environments.jobs.is_empty());
+        assert_eq!(installer.removed.lock().map_or(0, |v| v.len()), 1);
+        assert_eq!(stored_registry(&r.store).map(|x| x.len()), Some(0));
+    }
+
+    #[test]
+    fn an_install_finished_before_the_registry_is_read_is_merged() {
+        let store = Arc::new(MemStore::default());
+        let mut old = pd_install::EnvRegistry::new();
+        old.upsert(pd_install::EnvRecord {
+            id: EnvId::new("alpine").unwrap_or_else(|e| panic!("{e}")),
+            name: "Alpine".into(),
+            version: "3".into(),
+            path: "/x".into(),
+            url: "https://x/y".into(),
+            sha256: pd_install::Sha256::from_bytes([2; 32]),
+            download_bytes: 1,
+            unpacked_bytes: 2,
+            installed_at: Timestamp::EPOCH,
+        });
+        store
+            .data
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(
+                (REGISTRY_NAMESPACE.into(), REGISTRY_KEY.into()),
+                old.encode(),
+            );
+        let r = rig_with(store, Vec::new());
+        r.controller
+            .attach_installer(Arc::new(FakeInstaller::default()));
+        r.controller
+            .dispatch(AppCommand::InstallEnvironment(Box::new(install_request(
+                "ubuntu",
+            ))));
+        settle(&r.executor);
+        // Not written over the unread registry.
+        assert_eq!(r.store.puts.load(Ordering::SeqCst), 0);
+        assert_eq!(ids(&r), ["ubuntu"]);
+        // Removing now would come back with the registry: refused.
+        r.controller.dispatch(AppCommand::RemoveEnvironment(
+            EnvId::new("ubuntu").unwrap_or_else(|e| panic!("{e}")),
+        ));
+        settle(&r.executor);
+        assert_eq!(ids(&r), ["ubuntu"]);
+
+        r.controller.dispatch(AppCommand::RestoreSettings);
+        settle(&r.executor);
+        assert_eq!(ids(&r), ["alpine", "ubuntu"]);
+        let saved = stored_registry(&r.store).unwrap_or_else(|| panic!("not saved"));
+        assert_eq!(saved.len(), 2);
+    }
+
+    #[test]
+    fn an_unreadable_registry_is_never_overwritten() {
+        let store = Arc::new(MemStore::default());
+        let newer = b"pocketdev-env-registry 99\nfuture stuff\n".to_vec();
+        store
+            .data
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(
+                (REGISTRY_NAMESPACE.into(), REGISTRY_KEY.into()),
+                newer.clone(),
+            );
+        let r = rig_with(store, Vec::new());
+        r.controller
+            .attach_installer(Arc::new(FakeInstaller::default()));
+        r.controller.dispatch(AppCommand::RestoreSettings);
+        settle(&r.executor);
+        let envs = r.controller.snapshot().environments;
+        assert!(!envs.loaded);
+        assert!(envs.error.is_some_and(|e| e.contains("newer version")));
+        r.controller
+            .dispatch(AppCommand::InstallEnvironment(Box::new(install_request(
+                "ubuntu",
+            ))));
+        settle(&r.executor);
+        assert_eq!(ids(&r), ["ubuntu"], "installed all the same");
+        assert_eq!(r.store.raw(REGISTRY_NAMESPACE, REGISTRY_KEY), Some(newer));
+    }
+
+    #[test]
+    fn failed_and_cancelled_installs_are_shown_not_recorded() {
+        let r = rig_with(Arc::default(), Vec::new());
+        let installer = Arc::new(FakeInstaller::default());
+        r.controller.attach_installer(installer.clone());
+        r.controller.dispatch(AppCommand::RestoreSettings);
+        settle(&r.executor);
+
+        *installer
+            .fail
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) =
+            Some(pd_ports::InstallError::Unsupported("no disk".into()));
+        r.controller
+            .dispatch(AppCommand::InstallEnvironment(Box::new(install_request(
+                "a",
+            ))));
+        settle(&r.executor);
+        let job = &r.controller.snapshot().environments.jobs[0];
+        assert!(
+            matches!(&job.phase, pd_install::Phase::Failed { reason, .. } if reason.contains("no disk")),
+            "{job:?}"
+        );
+
+        // Cancelled before it ran; a second request meanwhile is ignored.
+        r.controller
+            .dispatch(AppCommand::InstallEnvironment(Box::new(install_request(
+                "b",
+            ))));
+        r.controller
+            .dispatch(AppCommand::InstallEnvironment(Box::new(install_request(
+                "b",
+            ))));
+        r.controller.dispatch(AppCommand::CancelInstall(
+            EnvId::new("b").unwrap_or_else(|e| panic!("{e}")),
+        ));
+        settle(&r.executor);
+        assert_eq!(
+            installer.tokens.lock().map_or(0, |t| t.len()),
+            2,
+            "a, then b once"
+        );
+        let envs = r.controller.snapshot().environments;
+        assert_eq!(
+            envs.jobs
+                .iter()
+                .map(|j| j.phase.clone())
+                .collect::<Vec<_>>()[1],
+            pd_install::Phase::Cancelled {
+                step: pd_install::Step::Download
+            }
+        );
+        assert!(envs.installed.is_empty());
+        assert_eq!(stored_registry(&r.store), None);
+        // Finished: the same id may be installed again.
+        r.controller
+            .dispatch(AppCommand::InstallEnvironment(Box::new(install_request(
+                "b",
+            ))));
+        settle(&r.executor);
+        assert_eq!(ids(&r), ["b"]);
     }
 }

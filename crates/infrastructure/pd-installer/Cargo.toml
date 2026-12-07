@@ -1,0 +1,28 @@
+[package]
+name = "pd-installer"
+description = "PocketDev Studio infrastructure: the installer engine. Resumable HTTPS downloads, streaming SHA-256 verification, safe tar extraction, atomic commit and rollback."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+authors.workspace = true
+
+[dependencies]
+pd-install.workspace = true
+pd-ports.workspace = true
+pd-crypto.workspace = true
+tracing.workspace = true
+flate2 = "1"
+tar = { version = "0.4", default-features = false }
+# No `gzip` feature: transparent decompression would change the bytes that
+# are checked against the artifact's SHA-256.
+ureq = { version = "3", default-features = false, features = ["rustls-no-provider"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
+webpki-root-certs = "1"
+rustls-pki-types = { version = "1", features = ["std"] }
+
+[dev-dependencies]
+pd-crypto.workspace = true
+
+[lints]
+workspace = true

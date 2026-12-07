@@ -4,6 +4,8 @@
 use pd_core::{Route, Timestamp};
 use pd_theme_model::Appearance;
 
+use pd_install::{EnvId, EnvRecord, Phase};
+
 use crate::incidents::Incident;
 use crate::sessions::SessionSummary;
 use crate::toolchains::ToolchainState;
@@ -32,6 +34,33 @@ pub struct AppSnapshot {
     pub sessions: Vec<SessionSummary>,
     /// The Runtime Manager's view of the environment's toolchains.
     pub toolchains: ToolchainState,
+    /// Installed environments and installations in progress.
+    pub environments: Environments,
+}
+
+/// What is installed, and what is being installed.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Environments {
+    /// This device can install (an installer is attached).
+    pub available: bool,
+    /// The saved registry has been read.
+    pub loaded: bool,
+    /// In id order.
+    pub installed: Vec<EnvRecord>,
+    /// Installations started since launch, the newest last. A finished one
+    /// stays (with its final phase) until the same id is installed again.
+    pub jobs: Vec<InstallJob>,
+    /// The last removal that failed, for the user.
+    pub error: Option<String>,
+}
+
+/// One installation started since launch.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InstallJob {
+    pub id: EnvId,
+    pub name: String,
+    pub version: String,
+    pub phase: Phase,
 }
 
 impl Default for AppSnapshot {
@@ -54,6 +83,7 @@ impl AppSnapshot {
             report: ReportState::Idle,
             sessions: Vec::new(),
             toolchains: ToolchainState::NoEnvironment,
+            environments: Environments::default(),
         }
     }
 }

@@ -13,6 +13,7 @@ pd-theme-model.workspace = true
 pd-ports.workspace = true
 pd-session.workspace = true
 pd-toolchain.workspace = true
+pd-install.workspace = true
 tracing.workspace = true
 
 [lints]

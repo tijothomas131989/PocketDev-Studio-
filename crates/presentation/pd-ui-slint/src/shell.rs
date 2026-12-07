@@ -121,6 +121,17 @@ pub fn launch(
     let c = controller.clone();
     window.on_scan_toolchains(move || c.dispatch(AppCommand::ScanToolchains));
     let c = controller.clone();
+    window.on_environment_action(move |index| {
+        // Resolved against the latest state: a row that changed since it
+        // was drawn does nothing rather than act on a different one.
+        let command = usize::try_from(index)
+            .ok()
+            .and_then(|i| crate::environments::EnvironmentsViewModel::action_at(&c.snapshot(), i));
+        if let Some(command) = command {
+            c.dispatch(command);
+        }
+    });
+    let c = controller.clone();
     window.on_select_family(move |index| {
         let family = usize::try_from(index)
             .ok()

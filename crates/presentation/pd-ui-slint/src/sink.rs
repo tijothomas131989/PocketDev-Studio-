@@ -7,6 +7,7 @@ use pd_app::AppSnapshot;
 use pd_ports::SnapshotSink;
 use slint::SharedString;
 
+use crate::environments::EnvironmentsViewModel;
 use crate::navigation::RouteViewModel;
 use crate::self_check::SelfCheckViewModel;
 use crate::theme::{self, AppearanceViewModel};
@@ -19,6 +20,7 @@ use crate::ui::AppWindow;
 pub(crate) struct ScreenUpdate {
     self_check: SelfCheckViewModel,
     toolchains: ToolchainsViewModel,
+    environments: EnvironmentsViewModel,
     appearance: AppearanceViewModel,
     route: RouteViewModel,
 }
@@ -28,6 +30,7 @@ impl ScreenUpdate {
         Self {
             self_check: SelfCheckViewModel::present(snapshot),
             toolchains: ToolchainsViewModel::present(snapshot),
+            environments: EnvironmentsViewModel::present(snapshot),
             appearance: AppearanceViewModel::present(snapshot),
             route: RouteViewModel::present(snapshot),
         }
@@ -37,6 +40,7 @@ impl ScreenUpdate {
     pub(crate) fn apply(&self, window: &AppWindow) {
         self.self_check.apply(window);
         self.toolchains.apply(window);
+        self.environments.apply(window);
         self.appearance.apply(window);
         self.route.apply(window);
         theme::animate_to(

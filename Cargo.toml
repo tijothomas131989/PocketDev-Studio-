@@ -6,6 +6,7 @@ members = [
     "crates/domain/pd-terminal",
     "crates/domain/pd-session",
     "crates/domain/pd-toolchain",
+    "crates/domain/pd-install",
     "crates/application/pd-ports",
     "crates/application/pd-app",
     "crates/application/pd-gateway-protocol",
@@ -16,6 +17,7 @@ members = [
     "crates/infrastructure/pd-vault",
     "crates/infrastructure/pd-pty",
     "crates/infrastructure/pd-exec",
+    "crates/infrastructure/pd-installer",
     "crates/infrastructure/pd-gateway",
     "crates/platform/pd-platform-sqlite",
     "crates/platform/pd-platform-windows",
@@ -40,6 +42,7 @@ default-members = [
     "crates/domain/pd-terminal",
     "crates/domain/pd-session",
     "crates/domain/pd-toolchain",
+    "crates/domain/pd-install",
     "crates/application/pd-ports",
     "crates/application/pd-app",
     "crates/application/pd-gateway-protocol",
@@ -50,6 +53,7 @@ default-members = [
     "crates/infrastructure/pd-vault",
     "crates/infrastructure/pd-pty",
     "crates/infrastructure/pd-exec",
+    "crates/infrastructure/pd-installer",
     "crates/infrastructure/pd-gateway",
     "crates/platform/pd-platform-sqlite",
     "crates/platform/pd-platform-windows",
@@ -79,7 +83,9 @@ pd-theme-model = { path = "crates/domain/pd-theme-model" }
 pd-terminal = { path = "crates/domain/pd-terminal" }
 pd-session = { path = "crates/domain/pd-session" }
 pd-toolchain = { path = "crates/domain/pd-toolchain" }
+pd-install = { path = "crates/domain/pd-install" }
 pd-exec = { path = "crates/infrastructure/pd-exec" }
+pd-installer = { path = "crates/infrastructure/pd-installer" }
 pd-gateway = { path = "crates/infrastructure/pd-gateway" }
 pd-ports = { path = "crates/application/pd-ports" }
 pd-app = { path = "crates/application/pd-app" }

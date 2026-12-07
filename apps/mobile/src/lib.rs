@@ -44,6 +44,8 @@ pub fn run(data_dir: PathBuf) -> Result<(), Box<dyn std::error::Error>> {
     let exporter = Arc::new(FolderExporter::new(data_dir.join("reports")));
     #[cfg(target_os = "android")]
     let home = data_dir.join("home");
+    #[cfg(target_os = "android")]
+    let environments = data_dir.join("environments");
     let store = Arc::new(pd_storage::open_app_store(data_dir, vault));
 
     #[cfg_attr(not(target_os = "android"), allow(unused_variables))]
@@ -86,6 +88,9 @@ pub fn run(data_dir: PathBuf) -> Result<(), Box<dyn std::error::Error>> {
             }));
         controller.attach_environment(env.clone());
         pd_ui_slint::attach_terminal(env);
+        // Stage 3.5: environments install into the app's private folder.
+        // iOS cannot run what it downloads, so it has no installer.
+        controller.attach_installer(Arc::new(pd_installer::LocalInstaller::new(environments)));
     }
     window.run()?;
     executor.shutdown(Duration::from_secs(2));

@@ -11,7 +11,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use pd_app::{AppController, AppInfo, AppPorts};
+use pd_app::{AppCommand, AppController, AppInfo, AppPorts};
 use pd_crypto::{KdfParams, KdfTimingProbe, KnownAnswerProbe};
 use pd_observability::ObservabilityConfig;
 use pd_ports::Clock;
@@ -51,6 +51,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let vault = pd_vault::platform_vault(&dir);
     // Reports go to Downloads when there is one, else next to the data.
     let exporter = Arc::new(FolderExporter::downloads_or(dir.join("reports")));
+    let environments = dir.join("environments");
     let store = Arc::new(pd_storage::open_app_store(dir, vault));
 
     let (window, controller) = pd_ui_slint::launch(|ui| {
@@ -82,10 +83,32 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         Arc::new(pd_exec::LocalEnvironment::new(pd_pty::NativePty::default()));
     controller.attach_environment(env.clone());
     pd_ui_slint::attach_terminal(env);
+    // Stage 3.5: environments are downloaded, checked and unpacked here.
+    controller.attach_installer(Arc::new(pd_installer::LocalInstaller::new(environments)));
+    install_from_manifest(&controller);
     window.run()?;
 
     // Constitution law 7: cancel and join background work before exiting.
     executor.shutdown(Duration::from_secs(2));
     tracing::info!(target: "pd::app", "exited cleanly");
     Ok(())
+}
+
+/// Developer hook until the environment catalogue exists (Stage 4):
+/// `POCKETDEV_INSTALL_MANIFEST` names a JSON `InstallRequest` to install at
+/// startup. Nothing happens without it.
+fn install_from_manifest(controller: &AppController) {
+    let Some(path) = std::env::var_os("POCKETDEV_INSTALL_MANIFEST").filter(|p| !p.is_empty())
+    else {
+        return;
+    };
+    let request = std::fs::read(&path)
+        .map_err(|e| e.to_string())
+        .and_then(|bytes| {
+            serde_json::from_slice::<pd_install::InstallRequest>(&bytes).map_err(|e| e.to_string())
+        });
+    match request {
+        Ok(request) => controller.dispatch(AppCommand::InstallEnvironment(Box::new(request))),
+        Err(e) => tracing::warn!(target: "pd::install", "POCKETDEV_INSTALL_MANIFEST: {e}"),
+    }
 }
