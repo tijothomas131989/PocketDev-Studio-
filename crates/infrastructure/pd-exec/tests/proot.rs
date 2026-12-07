@@ -1,8 +1,8 @@
 //! `ProotEnvironment` against a real proot and a real (tiny) root file
-//! system: a statically linked BusyBox, linked as `sh`, `env`, `cat` and the
+//! system: a statically linked `BusyBox`, linked as `sh`, `env`, `cat` and the
 //! other tools the tests use.
 //!
-//! BusyBox, not copies of the host's programs: hosts with uutils coreutils
+//! `BusyBox`, not copies of the host's programs: hosts with uutils coreutils
 //! (Ubuntu 26.04) have one multi-call binary that refuses to run when its
 //! executable path is not its name, which under proot 5.1 it is not.
 //!
