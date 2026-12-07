@@ -1608,4 +1608,10 @@ programs from app storage (ADR 0009). Stage 5 installs Ubuntu itself.
   - For the product, this is one more reason never to use proot 5.1: Ubuntu 26.04 guests
     use uutils too.
   - The supply-chain job failed on the `serde_json` advisories, fixed above.
+- **Push CI for e6059bc (run 47791360952) failed again on the Linux gate:**
+  - The runner's apt proot is now **5.4.0** (the runner moved to a newer Ubuntu). Every
+    command exited 255 with no output.
+  - That makes three different behaviours from the system package in one day.
+  - The gate no longer installs proot. It builds the same pinned sources the app ships,
+    for the runner (`build-proot.sh host`), and runs the tests with that build.
 

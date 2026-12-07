@@ -4368,6 +4368,7 @@ dependencies = [
  "pd-core",
  "pd-crypto",
  "pd-exec",
+ "pd-install",
  "pd-installer",
  "pd-observability",
  "pd-platform-android",

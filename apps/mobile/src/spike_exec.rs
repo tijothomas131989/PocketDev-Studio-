@@ -116,8 +116,8 @@ fn ran_ok(r: &Run, marker: &str) -> bool {
 /// Paths the experiments use.
 #[derive(Debug, Clone)]
 pub struct SpikePaths {
-    /// `nativeLibraryDir`: holds `libpdprobe.so`, `libproot.so`, its loader
-    /// and `libtalloc.so`.
+    /// `nativeLibraryDir`: holds `libpdprobe.so`, `libproot.so` and its
+    /// loader (Stage 4.3's build, talloc linked in).
     pub native_dir: PathBuf,
     /// A writable folder of the app's own (created if missing).
     pub work_dir: PathBuf,

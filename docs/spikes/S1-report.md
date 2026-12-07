@@ -29,7 +29,9 @@ storage. The plan (`FOUNDATION_PLAN` §1.2 #5) is to:
 - The CI APK is built with the `spikes` feature (targetSdk 35). It also carries:
   - `libpdprobe.so`: a tiny Rust program that prints a marker (`spikes/exec-probe`);
   - Termux's prebuilt proot 5.1.107.104 with talloc 2.5.0 and libandroid-shmem, checked against
-    the SHA-256 in Termux's package index (`platforms/android/fetch-proot.sh`).
+    the SHA-256 in Termux's package index (`platforms/android/fetch-proot.sh`, retired in
+    Stage 4.3: CI now builds proot and talloc from pinned sources with
+    `platforms/android/build-proot.sh`).
 - `platforms/android/spike-exec.sh` asks the app to run the experiments
   (`apps/mobile/src/spike_exec.rs`) and reads the results from logcat.
 - `nativeLibraryDir` is found from `/proc/self/maps`, with no JNI

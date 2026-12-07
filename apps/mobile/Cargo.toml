@@ -39,6 +39,7 @@ slint.workspace = true
 pd-pty.workspace = true
 pd-exec.workspace = true
 pd-installer.workspace = true
+pd-install.workspace = true
 slint = { workspace = true, features = ["backend-android-activity-06"] }
 
 [lints]

@@ -4,6 +4,8 @@
 //!   [`android_main`].
 //! - **iOS/iPadOS:** the `pocketdev-ios` binary calls [`run`].
 
+#[cfg(all(target_os = "android", feature = "spikes"))]
+mod proot_check;
 #[cfg(feature = "spikes")]
 pub mod spike_exec;
 
@@ -46,6 +48,10 @@ pub fn run(data_dir: PathBuf) -> Result<(), Box<dyn std::error::Error>> {
     let home = data_dir.join("home");
     #[cfg(target_os = "android")]
     let environments = data_dir.join("environments");
+    #[cfg(target_os = "android")]
+    let proot_tmp = data_dir.join("proot-tmp");
+    #[cfg(all(target_os = "android", feature = "spikes"))]
+    let check_dir = data_dir.clone();
     let store = Arc::new(pd_storage::open_app_store(data_dir, vault));
 
     #[cfg_attr(not(target_os = "android"), allow(unused_variables))]
@@ -91,10 +97,54 @@ pub fn run(data_dir: PathBuf) -> Result<(), Box<dyn std::error::Error>> {
         // Stage 3.5: environments install into the app's private folder.
         // iOS cannot run what it downloads, so it has no installer.
         controller.attach_installer(Arc::new(pd_installer::LocalInstaller::new(environments)));
+        // Stage 4.3: installed root file systems run through the proot this
+        // APK ships (built from pinned sources).
+        let guests = android_proot(proot_tmp);
+        if let Some(launcher) = &guests {
+            controller.attach_guests(launcher.clone());
+        }
+        #[cfg(feature = "spikes")]
+        std::thread::spawn(move || proot_check::run_if_requested(&check_dir, guests));
     }
     window.run()?;
     executor.shutdown(Duration::from_secs(2));
     Ok(())
+}
+
+/// The proot packaged in `nativeLibraryDir`, as a launcher for installed
+/// environments; `None` (and why, in the log) when this APK has none.
+#[cfg(target_os = "android")]
+fn android_proot(tmp_dir: PathBuf) -> Option<Arc<dyn pd_ports::GuestLauncher>> {
+    let native =
+        match pd_platform_android::native_exec::native_library_dir("libpocketdev_mobile.so") {
+            Ok(dir) => dir,
+            Err(e) => {
+                tracing::warn!(target: "pd::proot", "no native library folder: {e}");
+                return None;
+            }
+        };
+    let program = native.join("libproot.so");
+    if !program.is_file() {
+        tracing::info!(target: "pd::proot", "this APK has no proot: installed environments cannot run here");
+        return None;
+    }
+    let config = pd_exec::ProotConfig {
+        program,
+        loader: Some(native.join("libproot-loader.so")),
+        loader32: None,
+        // talloc is linked into proot.
+        library_dir: None,
+        tmp_dir,
+        features: pd_exec::ProotFeatures::default(),
+    }
+    .detect_features();
+    match config {
+        Ok(config) => Some(Arc::new(pd_exec::ProotLauncher::new(config))),
+        Err(e) => {
+            tracing::warn!(target: "pd::proot", "proot does not start: {e}");
+            None
+        }
+    }
 }
 
 /// Spike S1.1 (feature `spikes`, CI builds only): runs the exec experiments

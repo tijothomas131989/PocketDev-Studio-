@@ -69,7 +69,8 @@ fn required(name: &str) -> Option<PathBuf> {
     found
 }
 
-/// The system's proot.
+/// The proot on `PATH` (in CI, the pinned build the app ships, compiled
+/// for the runner).
 fn proot() -> Option<PathBuf> {
     required("proot")
 }
