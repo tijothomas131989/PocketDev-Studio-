@@ -3,14 +3,20 @@ package studio.pocketdev;
 import android.Manifest;
 import android.app.Activity;
 import android.app.ActivityManager;
+import android.app.ApplicationExitInfo;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
 import android.os.PowerManager;
 import android.provider.Settings;
 import android.util.Log;
+import java.io.IOException;
+import java.io.InputStream;
+import java.util.List;
 
 /**
  * What the Rust app asks of Android that needs Java: permission states, the
@@ -38,6 +44,8 @@ public final class PocketDevBridge {
     static final int UNKNOWN = 3;
 
     private static final int REQUEST_NOTIFICATIONS = 7301;
+
+    private static final Handler MAIN = new Handler(Looper.getMainLooper());
 
     /** Asked for notifications once in this process: the dialog may not show again. */
     private static volatile boolean askedNotifications;
@@ -89,6 +97,85 @@ public final class PocketDevBridge {
      */
     private static int childProcesses() {
         return Build.VERSION.SDK_INT >= 34 ? UNKNOWN : NOT_NEEDED;
+    }
+
+    /**
+     * Why the app's last process ended, when it crashed, was killed for not
+     * answering, or failed to start; "" otherwise or before Android 11. The
+     * app logs it at start, so a crash on a phone shows in Diagnostics.
+     */
+    public static String lastExit(Context c) {
+        if (Build.VERSION.SDK_INT < 30) {
+            return "";
+        }
+        ActivityManager am = (ActivityManager) c.getSystemService(Context.ACTIVITY_SERVICE);
+        if (am == null) {
+            return "";
+        }
+        List<ApplicationExitInfo> exits =
+                am.getHistoricalProcessExitReasons(c.getPackageName(), 0, 1);
+        if (exits == null || exits.isEmpty()) {
+            return "";
+        }
+        ApplicationExitInfo e = exits.get(0);
+        String kind;
+        switch (e.getReason()) {
+            case ApplicationExitInfo.REASON_CRASH:
+                kind = "Java crash";
+                break;
+            case ApplicationExitInfo.REASON_CRASH_NATIVE:
+                kind = "native crash";
+                break;
+            case ApplicationExitInfo.REASON_ANR:
+                kind = "not responding";
+                break;
+            case ApplicationExitInfo.REASON_INITIALIZATION_FAILURE:
+                kind = "failed to start";
+                break;
+            default:
+                return "";
+        }
+        StringBuilder out = new StringBuilder(kind);
+        out.append(" at ").append(e.getTimestamp()).append(" ms");
+        if (e.getDescription() != null) {
+            out.append(": ").append(e.getDescription());
+        }
+        String trace = readable(e);
+        if (!trace.isEmpty()) {
+            out.append(" | ").append(trace);
+        }
+        return out.length() > 3000 ? out.substring(0, 3000) : out.toString();
+    }
+
+    /**
+     * The readable text of the exit's trace (an ANR's thread dump, or a
+     * native crash's tombstone, whose abort message is plain text inside
+     * it): runs of printable characters, at most 2000 of them.
+     */
+    private static String readable(ApplicationExitInfo e) {
+        StringBuilder out = new StringBuilder();
+        try (InputStream in = e.getTraceInputStream()) {
+            if (in == null) {
+                return "";
+            }
+            byte[] buf = new byte[64 * 1024];
+            int n = in.read(buf);
+            StringBuilder run = new StringBuilder();
+            for (int i = 0; i < n && out.length() < 2000; i++) {
+                int b = buf[i] & 0xff;
+                if (b >= 0x20 && b < 0x7f) {
+                    run.append((char) b);
+                } else {
+                    if (run.length() >= 16) {
+                        out.append(run).append(" / ");
+                    }
+                    run.setLength(0);
+                }
+            }
+        } catch (IOException | RuntimeException x) {
+            return "";
+        }
+        return out.length() > 2000 ? out.substring(0, 2000) : out.toString();
     }
 
     /**
@@ -172,22 +259,31 @@ public final class PocketDevBridge {
      */
     public static void setWork(
             Context context,
-            boolean active,
-            String title,
-            String text,
-            int permille,
-            boolean transfer) {
-        Context app = context.getApplicationContext();
-        try {
-            if (active) {
-                PocketDevService.show(app, title, text, permille, transfer);
-            } else {
-                PocketDevService.stop(app);
-            }
-        } catch (RuntimeException e) {
-            // Android 12+ refuses to start one from the background; the next
-            // update while the app is in front starts it.
-            Log.w(TAG, "foreground service: " + e);
-        }
+            final boolean active,
+            final String title,
+            final String text,
+            final int permille,
+            final boolean transfer) {
+        final Context app = context.getApplicationContext();
+        // Rust calls from its worker threads; the service's state lives on
+        // the main thread, where its own callbacks run.
+        MAIN.post(
+                new Runnable() {
+                    @Override
+                    public void run() {
+                        try {
+                            if (active) {
+                                PocketDevService.show(app, title, text, permille, transfer);
+                            } else {
+                                PocketDevService.stop(app);
+                            }
+                        } catch (RuntimeException e) {
+                            // Android 12+ refuses to start one from the
+                            // background; the next update while the app is
+                            // in front starts it.
+                            Log.w(TAG, "foreground service: " + e);
+                        }
+                    }
+                });
     }
 }

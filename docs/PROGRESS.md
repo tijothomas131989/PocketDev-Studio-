@@ -2158,3 +2158,27 @@ clippy with its `cfg` pointed at Linux.
   - The full CI also caught a wasm build error: an install's task was required to be
     `Send`, which WebAssembly futures are not. It now uses a boxed task that is `Send`
     only on native targets.
+
+### U2 fix 2 — the foreground service at start, and crash reports from phones
+
+- **What happened:** `apk-10-a0f1ee8` (with the JNI fix) still crashed at start on a
+  real phone.
+- **The cause found in the code:**
+  - The app opens a terminal at start, so it starts the foreground service at once.
+  - A stop that came before Android had run the service's `onStartCommand` called
+    `stopService`.
+  - Android 12+ then crashes the app ("startForegroundService() did not then call
+    startForeground()").
+  - The calls also came from Rust worker threads, racing the service's own
+    callbacks.
+- **Fix:**
+  - Every service call now runs on the main thread.
+  - A stop during a start waits until the service is in front.
+  - The service always shows the latest notice.
+  - A refused `startForeground` stops the service instead of the app.
+- **Crash reports from phones:** at each start the app logs why its last run ended
+  (Android 11+ `ApplicationExitInfo`), when that was a Java crash, a native crash, an
+  ANR or a failed start. The log includes the readable text of the trace, such as the
+  abort message, and shows in Diagnostics → Logs.
+- **The emulator smoke test** now also fails when the app does not stay up for 20 s
+  after the self-check.

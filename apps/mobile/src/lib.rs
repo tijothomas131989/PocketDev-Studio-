@@ -84,6 +84,7 @@ pub fn run(data_dir: PathBuf) -> Result<(), Box<dyn std::error::Error>> {
         // having nothing to ask.
         #[cfg(target_os = "android")]
         {
+            pd_platform_android::log_last_exit();
             let device = Arc::new(pd_platform_android::AndroidDevice::new(
                 ACTIVITY.load(std::sync::atomic::Ordering::Acquire),
             ));

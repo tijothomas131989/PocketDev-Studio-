@@ -34,6 +34,21 @@ launch() {
   adb shell am start -W -n "$PKG/$ACTIVITY"
   local ok=0
   wait_for_self_check || ok=1
+  if [ "$ok" -eq 0 ]; then
+    # Still alive a while later: the foreground service and the first
+    # run's work start after the self-check, and a crash there counts too.
+    local pid before
+    before="$(adb shell pidof "$PKG" | tr -d '\r' || true)"
+    sleep 20
+    pid="$(adb shell pidof "$PKG" | tr -d '\r' || true)"
+    if [ -z "$before" ] || [ "$pid" != "$before" ]; then
+      echo "the app did not stay up: pid '$before', then '$pid'" >&2
+      ok=1
+    elif adb logcat -d -b crash | grep -q "$PKG"; then
+      echo "the app crashed and restarted" >&2
+      ok=1
+    fi
+  fi
   adb logcat -d -s PocketDev:I > "$OUT/android-run-$run.log" || true
   # Everything else the app printed (crashes appear under other tags).
   adb logcat -d > "$OUT/android-run-$run-full.log" || true

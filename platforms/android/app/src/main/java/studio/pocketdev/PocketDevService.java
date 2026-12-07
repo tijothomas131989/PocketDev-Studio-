@@ -11,6 +11,7 @@ import android.content.pm.ServiceInfo;
 import android.os.Build;
 import android.os.IBinder;
 import android.os.PowerManager;
+import android.util.Log;
 
 /**
  * Keeps long work alive while the app is in the background: downloads and
@@ -21,68 +22,87 @@ import android.os.PowerManager;
 public final class PocketDevService extends Service {
     private static final String CHANNEL = "work";
     private static final int NOTIFICATION_ID = 1;
-    private static final String EXTRA_TITLE = "title";
-    private static final String EXTRA_TEXT = "text";
-    private static final String EXTRA_PERMILLE = "permille";
-    private static final String EXTRA_TRANSFER = "transfer";
+    private static final String TAG = "PocketDev";
     /** A long build or install; renewed by every update. */
     private static final long WAKE_LOCK_MS = 6L * 60 * 60 * 1000;
 
+    // All the state below is touched on the main thread only (setWork posts
+    // there), so a start, an update and a stop cannot race.
+
     /** The running service, so updates need not start it again. */
-    private static volatile PocketDevService running;
+    private static PocketDevService running;
+    /** startForegroundService was called and onStartCommand has not run yet. */
+    private static boolean starting;
+    /** A stop came while starting: honoured once the service is in front. */
+    private static boolean stopWhenStarted;
+    /** The latest notice, shown when the service starts. */
+    private static String lastTitle = "PocketDev Studio";
+    private static String lastText = "";
+    private static int lastPermille = -1;
+    private static boolean lastTransfer;
 
     private PowerManager.WakeLock wakeLock;
 
-    /** Starts the service, or updates its notification if it runs. */
+    /** Starts the service, or updates its notification if it runs. Main thread. */
     static void show(Context app, String title, String text, int permille, boolean transfer) {
-        PocketDevService service = running;
-        if (service != null) {
-            service.update(title, text, permille, transfer);
+        lastTitle = title;
+        lastText = text;
+        lastPermille = permille;
+        lastTransfer = transfer;
+        stopWhenStarted = false;
+        if (running != null) {
+            running.update(title, text, permille, transfer);
             return;
         }
-        Intent i = new Intent(app, PocketDevService.class);
-        i.putExtra(EXTRA_TITLE, title);
-        i.putExtra(EXTRA_TEXT, text);
-        i.putExtra(EXTRA_PERMILLE, permille);
-        i.putExtra(EXTRA_TRANSFER, transfer);
-        app.startForegroundService(i);
+        if (starting) {
+            return; // onStartCommand shows the latest notice
+        }
+        // Android 12+ refuses this from the background (the caller logs it).
+        app.startForegroundService(new Intent(app, PocketDevService.class));
+        starting = true;
     }
 
+    /** Stops the service. Main thread. */
     static void stop(Context app) {
-        PocketDevService service = running;
-        if (service != null) {
-            service.finish();
-        } else {
-            app.stopService(new Intent(app, PocketDevService.class));
+        if (running != null) {
+            running.finish();
+        } else if (starting) {
+            // Stopping before startForeground would crash the app
+            // ("did not then call startForeground"): stop once started.
+            stopWhenStarted = true;
         }
+    }
+
+    @Override
+    public void onCreate() {
+        super.onCreate();
+        running = this;
     }
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         running = this;
-        String title = "PocketDev Studio";
-        String text = "";
-        int permille = -1;
-        boolean transfer = false;
-        if (intent != null) {
-            String t = intent.getStringExtra(EXTRA_TITLE);
-            if (t != null) {
-                title = t;
+        starting = false;
+        Notification n = build(lastTitle, lastText, lastPermille, lastTransfer);
+        try {
+            if (Build.VERSION.SDK_INT >= 29) {
+                startForeground(NOTIFICATION_ID, n, type(lastTransfer));
+            } else {
+                startForeground(NOTIFICATION_ID, n);
             }
-            String x = intent.getStringExtra(EXTRA_TEXT);
-            if (x != null) {
-                text = x;
-            }
-            permille = intent.getIntExtra(EXTRA_PERMILLE, -1);
-            transfer = intent.getBooleanExtra(EXTRA_TRANSFER, false);
-        }
-        Notification n = build(title, text, permille, transfer);
-        if (Build.VERSION.SDK_INT >= 29) {
-            startForeground(NOTIFICATION_ID, n, type(transfer));
-        } else {
-            startForeground(NOTIFICATION_ID, n);
+        } catch (RuntimeException e) {
+            // Refused (from the background, or a type the system will not
+            // allow): run without it rather than take the app down.
+            Log.w(TAG, "startForeground refused: " + e);
+            stopWhenStarted = false;
+            stopSelf();
+            return START_NOT_STICKY;
         }
         holdWakeLock();
+        if (stopWhenStarted) {
+            stopWhenStarted = false;
+            finish();
+        }
         // Restarted by the system without its intent: it has nothing to show.
         return START_NOT_STICKY;
     }
@@ -162,13 +182,20 @@ public final class PocketDevService extends Service {
     }
 
     void finish() {
-        stopForeground(Service.STOP_FOREGROUND_REMOVE);
+        try {
+            stopForeground(Service.STOP_FOREGROUND_REMOVE);
+        } catch (RuntimeException e) {
+            Log.w(TAG, "stopForeground: " + e);
+        }
         stopSelf();
+        running = null;
     }
 
     @Override
     public void onDestroy() {
-        running = null;
+        if (running == this) {
+            running = null;
+        }
         if (wakeLock != null && wakeLock.isHeld()) {
             wakeLock.release();
         }

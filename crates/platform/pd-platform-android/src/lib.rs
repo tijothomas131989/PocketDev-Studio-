@@ -31,6 +31,6 @@ mod keystore;
 pub mod logcat;
 
 #[cfg(target_os = "android")]
-pub use device::AndroidDevice;
+pub use device::{AndroidDevice, log_last_exit};
 #[cfg(target_os = "android")]
 pub use keystore::KeystoreVault;

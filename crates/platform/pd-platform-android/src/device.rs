@@ -8,7 +8,7 @@
 //! the same order.
 
 use jni::JNIEnv;
-use jni::objects::{GlobalRef, JClass, JIntArray, JObject, JValue, JValueGen};
+use jni::objects::{GlobalRef, JClass, JIntArray, JObject, JString, JValue, JValueGen};
 use pd_ports::{
     BackgroundWork, DevicePermissions, PermissionKind, PermissionState, PermissionStatus,
     WorkNotice,
@@ -53,6 +53,36 @@ impl AndroidDevice {
             })
             .flatten();
         Self { activity }
+    }
+}
+
+/// Logs why the app's last process ended, when it crashed, stopped
+/// answering or failed to start (Android 11+): a crash on a phone then
+/// shows in Diagnostics, Logs.
+pub fn log_last_exit() {
+    let result = with_env(|env| {
+        let context = context();
+        let class = bridge(env, &context)?;
+        let text = jtry!(
+            env,
+            env.call_static_method(
+                &class,
+                "lastExit",
+                "(Landroid/content/Context;)Ljava/lang/String;",
+                &[JValue::Object(&context)],
+            )
+            .and_then(JValueGen::l)
+        );
+        let text = JString::from(text);
+        let text = jtry!(env, env.get_string(&text));
+        Ok(String::from(text))
+    });
+    match result {
+        Ok(text) if !text.is_empty() => {
+            tracing::warn!(target: "pd::android", "the app's last run ended: {text}");
+        }
+        Ok(_) => {}
+        Err(e) => tracing::warn!(target: "pd::android", "cannot read the last exit: {e}"),
     }
 }
 
