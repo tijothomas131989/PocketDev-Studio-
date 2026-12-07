@@ -51,13 +51,14 @@ jobs:
       # The PRoot tests run the proot the app ships (Termux's fork from
       # pinned sources), built for this runner; PD_REQUIRE_PROOT keeps them
       # from skipping. A system proot differs from release to release.
+      - uses: Swatinem/rust-cache@v2
+      # Outside target/, which the cache step restores over.
       - name: proot from pinned sources, for the PRoot tests
         if: runner.os == 'Linux'
         run: |
-          bash platforms/android/build-proot.sh host target/proot-build
-          echo "$PWD/target/proot-build/host" >> "$GITHUB_PATH"
+          bash platforms/android/build-proot.sh host "$RUNNER_TEMP/proot-build"
+          echo "$RUNNER_TEMP/proot-build/host" >> "$GITHUB_PATH"
           echo "PD_REQUIRE_PROOT=1" >> "$GITHUB_ENV"
-      - uses: Swatinem/rust-cache@v2
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace --all-targets
