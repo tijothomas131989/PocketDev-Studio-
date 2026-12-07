@@ -101,6 +101,11 @@ echo "── proot $PROOT_VERSION ($ABI)"
 git clone -q "$PROOT_REPO" "$WORK/proot"
 git -C "$WORK/proot" checkout -q "$PROOT_COMMIT"
 test "$(git -C "$WORK/proot" rev-parse HEAD)" = "$PROOT_COMMIT"
+# The ashmem extension calls strcmp and memset without <string.h>, which
+# the NDK's clang refuses (an error, not a warning). The one patch made to
+# the pinned source; THIRD_PARTY_SOURCES.md names it.
+ASHMEM="$WORK/proot/src/extension/ashmem_memfd/ashmem_memfd.c"
+grep -q '<string.h>' "$ASHMEM" || sed -i '1i #include <string.h>' "$ASHMEM"
 if [ "$ABI" = host ]; then
   CPPFLAGS="-I$WORK/talloc/include -DVERSION=\\\"$PROOT_VERSION\\\"" \
   LDFLAGS="-L$WORK/talloc/lib" \
@@ -112,12 +117,10 @@ if [ "$ABI" = host ]; then
 fi
 # CPPFLAGS and LDFLAGS through the environment: the makefile appends to
 # them (`LDFLAGS += -ltalloc`), which command-line values would replace.
-# Bionic has no ARG_MAX (Termux's recipe defines it too). The ashmem
-# extension uses strcmp and memset without <string.h>, which the NDK's
-# clang refuses: it is included for every file.
+# Bionic has no ARG_MAX (Termux's recipe defines it too).
 # PROOT_UNBUNDLE_LOADER: a path that does not exist, so the loader comes
 # only from PROOT_LOADER. HAS_LOADER_32BIT emptied: no 32-bit loader.
-CPPFLAGS="-I$WORK/talloc/include -include string.h -DARG_MAX=131072 -DVERSION=\\\"$PROOT_VERSION\\\"" \
+CPPFLAGS="-I$WORK/talloc/include -DARG_MAX=131072 -DVERSION=\\\"$PROOT_VERSION\\\"" \
 LDFLAGS="-L$WORK/talloc/lib" \
   make -C "$WORK/proot/src" -j"$(nproc)" proot \
     CC="$CC" LD="$CC" STRIP="$TC/llvm-strip" OBJCOPY="$TC/llvm-objcopy" \

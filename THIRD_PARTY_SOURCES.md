@@ -12,7 +12,10 @@ three years from the release that shipped them.
 
 Build changes: proot is built with its loader outside the program
 (`PROOT_UNBUNDLE_LOADER`), without a 32-bit loader, with `-DARG_MAX=131072`,
-and with talloc linked statically. Neither source is modified. The script
+and with talloc linked statically. One change to proot's source, for the
+Android builds: `#include <string.h>` is added at the top of
+`src/extension/ashmem_memfd/ashmem_memfd.c`, which calls `strcmp` and
+`memset` without declaring them. talloc is not modified. The script
 and its flags are in this repository, so the binaries can be rebuilt.
 
 Because talloc is linked statically (LGPL-3.0 §4), the object files needed to
