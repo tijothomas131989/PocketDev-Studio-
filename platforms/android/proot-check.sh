@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Stage 4.3 and 5 (CI emulator): asks the app (built with the `spikes`
 # feature) to install Ubuntu from its catalogue with its own installer, and
-# run commands in it through the proot this APK ships, apt included. The
+# run commands in it through the proot this APK ships: apt, then the
+# developer tools (Stage 6). The
 # checks are in apps/mobile/src/proot_check.rs.
 #
 # Fails when the check did not finish or any check failed.
@@ -23,8 +24,9 @@ adb logcat -c
 adb shell am start -W -n "$PKG/$ACTIVITY"
 
 done=0
-# The download (30 MB), unpacking and apt take most of the time.
-for _ in $(seq 1 300); do
+# The download (30 MB), unpacking and apt (the developer tools: about
+# 100 MB) take most of the time.
+for _ in $(seq 1 750); do
   if adb logcat -d -s PocketDev:I | grep -q "proot check: done"; then done=1; break; fi
   sleep 2
 done

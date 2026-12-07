@@ -243,6 +243,9 @@ fn first_line(text: &str) -> String {
     out
 }
 
+/// The exit code for a program that cannot be found.
+pub const COMMAND_NOT_FOUND: i32 = 127;
+
 impl Toolchain {
     /// What a probe's run means: `code` and its output.
     #[must_use]
@@ -263,6 +266,10 @@ impl Toolchain {
                 version: Version::parse(text),
                 line: first_line(text),
             },
+            // "Command not found" (POSIX): what a shell, or `env` starting
+            // the program inside a PRoot guest, answers for a program that
+            // is not there.
+            Some(COMMAND_NOT_FOUND) => Detection::Missing,
             Some(c) => {
                 let why = first_line(&err);
                 Detection::Failed(if why.is_empty() {

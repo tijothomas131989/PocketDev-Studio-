@@ -26,6 +26,7 @@ use crate::snapshot::{AppSnapshot, ReportAction, ReportState, SelfCheckState, Se
 use crate::toolchains::{self, ToolchainScan, ToolchainState};
 
 mod environments;
+mod foundation;
 
 use environments::{REGISTRY_KEY, REGISTRY_NAMESPACE};
 
@@ -62,6 +63,11 @@ pub enum AppCommand {
     CancelInstall(EnvId),
     /// Delete an installed environment and its registry entry.
     RemoveEnvironment(EnvId),
+    /// Install the developer tools (the Linux foundation) in an installed
+    /// environment, then scan its toolchains.
+    SetUpFoundation(EnvId),
+    /// Stop a set-up in progress.
+    CancelSetup(EnvId),
 }
 
 /// The ports the controller depends on, supplied by the composition root.
@@ -124,6 +130,8 @@ struct Shared {
     guests: Mutex<Option<Arc<dyn pd_ports::GuestLauncher>>>,
     /// Cancels each installation in progress.
     installs: Mutex<HashMap<EnvId, CancellationToken>>,
+    /// Cancels each developer-tool set-up in progress.
+    setups: Mutex<HashMap<EnvId, CancellationToken>>,
 }
 
 /// Single entry point for the UI. Cheap to clone (shared state).
@@ -270,6 +278,7 @@ impl AppController {
                 environment: Mutex::new(None),
                 installer: Mutex::new(None),
                 guests: Mutex::new(None),
+                setups: Mutex::new(HashMap::new()),
                 installs: Mutex::new(HashMap::new()),
             }),
         }
@@ -404,6 +413,8 @@ impl AppController {
             AppCommand::InstallEnvironment(request) => self.start_install(*request),
             AppCommand::InstallFromCatalogue(id) => self.install_offer(&id),
             AppCommand::CancelInstall(id) => self.cancel_install(&id),
+            AppCommand::SetUpFoundation(id) => self.start_setup(&id),
+            AppCommand::CancelSetup(id) => self.cancel_setup(&id),
             AppCommand::RemoveEnvironment(id) => self.start_remove(id),
             AppCommand::SessionsChanged(sessions) => {
                 let next = sessions.clone();
@@ -1801,5 +1812,222 @@ mod tests {
                 .url
                 .starts_with("https://cdimage.ubuntu.com/")
         );
+    }
+
+    // ── developer tools (Stage 6) ───────────────────────────────────────
+
+    /// A guest where `sh -c` scripts are recorded and succeed, unless they
+    /// contain `fail`; a script containing `wait` runs until cancelled.
+    /// `git` answers, so a scan finds it.
+    #[derive(Default)]
+    struct AptGuest {
+        scripts: Mutex<Vec<String>>,
+        fail: Mutex<Option<String>>,
+        wait: AtomicBool,
+    }
+    impl ExecutionEnvironment for AptGuest {
+        fn describe(&self) -> pd_session::EnvironmentRef {
+            pd_session::EnvironmentRef {
+                key: "proot:ubuntu".into(),
+                kind: pd_session::EnvironmentKind::Proot,
+                name: "Ubuntu".into(),
+            }
+        }
+        fn capabilities(&self) -> pd_ports::Capabilities {
+            pd_ports::Capabilities {
+                terminals: true,
+                commands: true,
+            }
+        }
+        fn open_terminal(
+            &self,
+            _: pd_ports::SpawnRequest,
+            _: Arc<dyn pd_ports::PtyOutput>,
+        ) -> Result<Box<dyn pd_ports::PtySession>, pd_ports::PtyError> {
+            Err(pd_ports::PtyError::Unsupported("test".into()))
+        }
+        fn run(
+            &self,
+            spec: pd_ports::CommandSpec,
+            cancel: CancellationToken,
+        ) -> BoxFuture<'static, Result<pd_ports::CommandOutput, pd_ports::ExecError>> {
+            let ok = |stdout: &[u8], code| pd_ports::CommandOutput {
+                code: Some(code),
+                stdout: stdout.to_vec(),
+                stderr: if code == 0 {
+                    Vec::new()
+                } else {
+                    b"E: no network".to_vec()
+                },
+                truncated: false,
+                elapsed: Duration::ZERO,
+            };
+            if spec.program == "git" {
+                return Box::pin(std::future::ready(Ok(ok(b"git version 2.43.0", 0))));
+            }
+            if spec.program != "sh" {
+                return Box::pin(std::future::ready(Err(pd_ports::ExecError::Spawn(
+                    "not found".into(),
+                ))));
+            }
+            let script = spec.args.get(1).cloned().unwrap_or_default();
+            self.scripts
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push(script.clone());
+            let fail = self
+                .fail
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .as_ref()
+                .is_some_and(|f| script.contains(f.as_str()));
+            if self.wait.load(Ordering::SeqCst) {
+                return Box::pin(async move {
+                    cancel.cancelled().await;
+                    Err(pd_ports::ExecError::Cancelled)
+                });
+            }
+            Box::pin(std::future::ready(Ok(ok(b"", if fail { 100 } else { 0 }))))
+        }
+    }
+
+    struct AptGuests(Arc<AptGuest>);
+    impl pd_ports::GuestLauncher for AptGuests {
+        fn open(&self, _: &pd_install::EnvRecord) -> Result<Arc<dyn ExecutionEnvironment>, String> {
+            Ok(Arc::clone(&self.0) as Arc<dyn ExecutionEnvironment>)
+        }
+    }
+
+    fn rig_with_ubuntu() -> (Rig, Arc<AptGuest>, EnvId) {
+        let r = rig_with(Arc::default(), Vec::new());
+        r.controller
+            .attach_installer(Arc::new(FakeInstaller::default()));
+        r.controller.dispatch(AppCommand::RestoreSettings);
+        settle(&r.executor);
+        r.controller
+            .dispatch(AppCommand::InstallEnvironment(Box::new(install_request(
+                "ubuntu",
+            ))));
+        settle(&r.executor);
+        let guest = Arc::new(AptGuest::default());
+        r.controller
+            .attach_guests(Arc::new(AptGuests(Arc::clone(&guest))));
+        let id = EnvId::new("ubuntu").unwrap_or_else(|e| panic!("{e}"));
+        (r, guest, id)
+    }
+
+    fn setup_state(r: &Rig, id: &EnvId) -> Option<crate::SetupState> {
+        r.controller
+            .snapshot()
+            .environments
+            .setups
+            .into_iter()
+            .find(|j| &j.id == id)
+            .map(|j| j.state)
+    }
+
+    #[test]
+    fn developer_tools_are_set_up_then_scanned_in_the_guest() {
+        let (r, guest, id) = rig_with_ubuntu();
+        r.controller
+            .dispatch(AppCommand::SetUpFoundation(id.clone()));
+        settle(&r.executor);
+        assert_eq!(setup_state(&r, &id), Some(crate::SetupState::Done));
+        let scripts = guest
+            .scripts
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        let steps: Vec<String> = pd_install::foundation_steps()
+            .into_iter()
+            .map(|s| s.script)
+            .collect();
+        assert_eq!(scripts, steps, "every step, in order");
+        // The Runtime Manager now scans the guest, and finds its git.
+        match r.controller.snapshot().toolchains {
+            ToolchainState::Done(scan) => {
+                assert_eq!(scan.environment, "Ubuntu, Linux (PRoot)");
+                assert_eq!(scan.found(), 1);
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_failed_step_stops_the_set_up_and_says_why() {
+        let (r, guest, id) = rig_with_ubuntu();
+        *guest.fail.lock().unwrap_or_else(PoisonError::into_inner) = Some("install".into());
+        r.controller
+            .dispatch(AppCommand::SetUpFoundation(id.clone()));
+        settle(&r.executor);
+        assert_eq!(
+            setup_state(&r, &id),
+            Some(crate::SetupState::Failed {
+                label: "Installing 6 packages".into(),
+                reason: "exit code 100: E: no network".into(),
+            })
+        );
+        // Cleaning up never ran, and the device's environment stays.
+        assert_eq!(
+            guest
+                .scripts
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .len(),
+            2
+        );
+        assert!(!matches!(
+            r.controller.snapshot().toolchains,
+            ToolchainState::Done(_)
+        ));
+
+        // Trying again works once the problem is gone.
+        guest
+            .fail
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        r.controller
+            .dispatch(AppCommand::SetUpFoundation(id.clone()));
+        settle(&r.executor);
+        assert_eq!(setup_state(&r, &id), Some(crate::SetupState::Done));
+    }
+
+    #[test]
+    fn a_set_up_can_be_cancelled_and_runs_once_at_a_time() {
+        let (r, guest, id) = rig_with_ubuntu();
+        guest.wait.store(true, Ordering::SeqCst);
+        // Queued, not run yet (the test executor runs tasks on `settle`).
+        r.controller
+            .dispatch(AppCommand::SetUpFoundation(id.clone()));
+        assert!(matches!(
+            setup_state(&r, &id),
+            Some(crate::SetupState::Running { step: 1, of: 3, .. })
+        ));
+        // A second request while it runs starts nothing more.
+        r.controller
+            .dispatch(AppCommand::SetUpFoundation(id.clone()));
+        r.controller.dispatch(AppCommand::CancelSetup(id.clone()));
+        settle(&r.executor);
+        assert_eq!(setup_state(&r, &id), Some(crate::SetupState::Cancelled));
+        assert_eq!(
+            guest
+                .scripts
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .len(),
+            1,
+            "one set-up, stopped at its first step"
+        );
+
+        // Not for an environment that is not installed.
+        let missing = EnvId::new("missing").unwrap_or_else(|e| panic!("{e}"));
+        r.controller
+            .dispatch(AppCommand::SetUpFoundation(missing.clone()));
+        settle(&r.executor);
+        assert!(matches!(
+            setup_state(&r, &missing),
+            Some(crate::SetupState::Failed { .. })
+        ));
     }
 }

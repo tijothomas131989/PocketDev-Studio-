@@ -193,40 +193,8 @@ fn check(
     ));
     results.push(expect(env, "apt", "apt-get --version | head -c 3", "apt"));
     results.extend(ubuntu_checks(env));
-    // A timeout stops the guest's processes.
-    let mut spec = CommandSpec::new("sh", &["-c", "sleep 30"]);
-    spec.timeout = Duration::from_secs(1);
-    let t = Instant::now();
-    let stopped = block_on(env.run(spec, CancellationToken::new()));
-    let ok =
-        matches!(stopped, Err(ExecError::TimedOut(_))) && t.elapsed() < Duration::from_secs(10);
-    log(
-        "timeout",
-        ok,
-        &format!("{stopped:?} after {:?}", t.elapsed()),
-    );
-    results.push(ok);
-    // proot's cost per command: the median of 5 `true` runs.
-    let mut times: Vec<u128> = (0..5)
-        .filter_map(|_| {
-            let t = Instant::now();
-            block_on(env.run(CommandSpec::new("true", &[]), CancellationToken::new()))
-                .ok()
-                .filter(pd_ports::CommandOutput::success)
-                .map(|_| t.elapsed().as_millis())
-        })
-        .collect();
-    times.sort_unstable();
-    let ok = times.len() == 5;
-    log(
-        "start-up",
-        ok,
-        &format!(
-            "median {} ms of {times:?}",
-            times.get(2).copied().unwrap_or(0)
-        ),
-    );
-    results.push(ok);
+    results.extend(foundation_checks(env));
+    results.extend(timing_checks(env));
 
     Ok((results.iter().filter(|&&r| r).count(), results.len()))
 }
@@ -271,5 +239,106 @@ fn ubuntu_checks(env: &dyn ExecutionEnvironment) -> Vec<bool> {
         "Hello, world!",
     ));
     tracing::info!(target: "pd::proot", "apt-get install took {:?}", started.elapsed());
+    results
+}
+
+/// Stage 6: the Linux foundation, set up with the steps the app runs, then
+/// used the way a developer would.
+fn foundation_checks(env: &dyn ExecutionEnvironment) -> Vec<bool> {
+    let mut results = Vec::new();
+    let started = Instant::now();
+    let mut set_up = true;
+    for step in pd_install::foundation_steps() {
+        let ok = expect(
+            env,
+            &step.label,
+            &format!("{} >/dev/null && echo ok", step.script),
+            "ok",
+        );
+        set_up &= ok;
+        if !ok {
+            break;
+        }
+    }
+    tracing::info!(target: "pd::proot", "the foundation took {:?}", started.elapsed());
+    results.push(set_up);
+    if !set_up {
+        return results;
+    }
+    results.push(expect(
+        env,
+        "compile C",
+        "printf '#include <stdio.h>\\nint main(void) { puts(\"built here\"); return 0; }\\n' \
+           > /tmp/hello.c && cc -O2 -o /tmp/hello /tmp/hello.c && /tmp/hello",
+        "built here",
+    ));
+    results.push(expect(
+        env,
+        "make",
+        "printf 'all:\\n\\t@echo made\\n' > /tmp/Makefile && make -s -C /tmp",
+        "made",
+    ));
+    results.push(expect(
+        env,
+        "git",
+        "rm -rf /tmp/repo && git init -q /tmp/repo && cd /tmp/repo \
+           && git -c user.name=check -c user.email=check@example.invalid \
+              commit -q --allow-empty -m first && git rev-list --count HEAD",
+        "1",
+    ));
+    results.push(expect(
+        env,
+        "python3",
+        "python3 -c 'import ssl, sqlite3; print(2 + 1)'",
+        "3",
+    ));
+    // ca-certificates: HTTPS from inside the guest.
+    results.push(expect(
+        env,
+        "https",
+        "curl -fsS -o /dev/null -w '%{http_code}' \
+           https://cdimage.ubuntu.com/ubuntu-base/releases/24.04/release/SHA256SUMS",
+        "200",
+    ));
+    results
+}
+
+/// A timeout stops the guest, and what each command costs.
+fn timing_checks(env: &dyn ExecutionEnvironment) -> Vec<bool> {
+    let mut results = Vec::new();
+    // A timeout stops the guest's processes.
+    let mut spec = CommandSpec::new("sh", &["-c", "sleep 30"]);
+    spec.timeout = Duration::from_secs(1);
+    let t = Instant::now();
+    let stopped = block_on(env.run(spec, CancellationToken::new()));
+    let ok =
+        matches!(stopped, Err(ExecError::TimedOut(_))) && t.elapsed() < Duration::from_secs(10);
+    log(
+        "timeout",
+        ok,
+        &format!("{stopped:?} after {:?}", t.elapsed()),
+    );
+    results.push(ok);
+    // proot's cost per command: the median of 5 `true` runs.
+    let mut times: Vec<u128> = (0..5)
+        .filter_map(|_| {
+            let t = Instant::now();
+            block_on(env.run(CommandSpec::new("true", &[]), CancellationToken::new()))
+                .ok()
+                .filter(pd_ports::CommandOutput::success)
+                .map(|_| t.elapsed().as_millis())
+        })
+        .collect();
+    times.sort_unstable();
+    let ok = times.len() == 5;
+    log(
+        "start-up",
+        ok,
+        &format!(
+            "median {} ms of {times:?}",
+            times.get(2).copied().unwrap_or(0)
+        ),
+    );
+    results.push(ok);
     results
 }

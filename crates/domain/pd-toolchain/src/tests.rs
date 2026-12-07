@@ -115,3 +115,23 @@ fn interpreting_a_probe() {
     assert_eq!(line.chars().count(), MAX_LINE + 1);
     assert!(!line.contains('\x1b'));
 }
+
+#[test]
+fn command_not_found_is_missing_not_failed() {
+    let node = find("node").unwrap();
+    // What `env` answers inside a PRoot guest for a program that is not there.
+    assert_eq!(
+        node.interpret(
+            "node",
+            Some(127),
+            b"",
+            b"/usr/bin/env: 'node': No such file or directory\n"
+        ),
+        Detection::Missing
+    );
+    // Any other failure is still reported.
+    assert!(matches!(
+        node.interpret("node", Some(1), b"", b"broken\n"),
+        Detection::Failed(_)
+    ));
+}

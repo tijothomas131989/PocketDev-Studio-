@@ -4,7 +4,7 @@
 
 use std::fmt::Write as _;
 
-use pd_app::{AppCommand, AppSnapshot, InstallJob, Offer};
+use pd_app::{AppCommand, AppSnapshot, InstallJob, Offer, SetupState};
 use pd_install::{EnvId, EnvRecord, Phase};
 use slint::{ModelRc, SharedString, VecModel};
 
@@ -16,6 +16,8 @@ pub enum EnvironmentAction {
     Install,
     Cancel,
     Remove,
+    SetUp,
+    TryAgain,
 }
 
 impl EnvironmentAction {
@@ -24,6 +26,8 @@ impl EnvironmentAction {
             Self::Install => "Install",
             Self::Cancel => "Cancel",
             Self::Remove => "Remove",
+            Self::SetUp => "Set up",
+            Self::TryAgain => "Try again",
         }
     }
 }
@@ -152,6 +156,51 @@ fn offer_item(offer: &Offer, can_install: bool) -> EnvironmentItem {
     }
 }
 
+/// The developer tools row under an installed environment (Stage 6).
+fn tools_item(state: Option<&SetupState>, can_run: bool) -> EnvironmentItem {
+    let (detail, busy, failed, action) = match state {
+        None => (
+            "git, gcc, make, Python and curl, from Ubuntu's archive".to_owned(),
+            false,
+            false,
+            Some(EnvironmentAction::SetUp),
+        ),
+        Some(SetupState::Running { step, of, label }) => (
+            format!("Step {step} of {of}: {label}"),
+            true,
+            false,
+            Some(EnvironmentAction::Cancel),
+        ),
+        Some(SetupState::Done) => (
+            "Set up: the Toolchains card lists what this environment has".to_owned(),
+            false,
+            false,
+            None,
+        ),
+        Some(SetupState::Failed { label, reason }) => (
+            format!("{label} failed: {reason}"),
+            false,
+            true,
+            Some(EnvironmentAction::TryAgain),
+        ),
+        Some(SetupState::Cancelled) => (
+            "Cancelled. Setting up again carries on where apt stopped.".to_owned(),
+            false,
+            false,
+            Some(EnvironmentAction::SetUp),
+        ),
+    };
+    EnvironmentItem {
+        name: "Developer tools".to_owned(),
+        detail,
+        busy,
+        failed,
+        // Starting needs a launcher; a running set-up can always be cancelled.
+        action: action.filter(|a| can_run || *a == EnvironmentAction::Cancel),
+        open: false,
+    }
+}
+
 /// One row: what it shows, the command its button sends, and the
 /// environment its "Open terminal" opens.
 type Row = (EnvironmentItem, Option<AppCommand>, Option<EnvId>);
@@ -189,6 +238,21 @@ fn rows(snapshot: &AppSnapshot) -> Vec<Row> {
             .action
             .map(|_| AppCommand::RemoveEnvironment(record.id.clone()));
         rows.push((item, command, open.then(|| record.id.clone())));
+        // Developer tools, for what the catalogue offers (an Ubuntu: the
+        // set-up uses apt).
+        if envs.offers.iter().any(|o| o.id == record.id) && !busy(&record.id) {
+            let state = envs
+                .setups
+                .iter()
+                .find(|j| j.id == record.id)
+                .map(|j| &j.state);
+            let item = tools_item(state, envs.can_open);
+            let command = item.action.map(|a| match a {
+                EnvironmentAction::Cancel => AppCommand::CancelSetup(record.id.clone()),
+                _ => AppCommand::SetUpFoundation(record.id.clone()),
+            });
+            rows.push((item, command, None));
+        }
     }
     // What the catalogue offers, unless installed or being installed. A
     // failed or cancelled install can be started again from here.
@@ -459,12 +523,78 @@ mod tests {
         assert_eq!(vm.items.len(), 2);
         assert_eq!(vm.items[1].action, Some(EnvironmentAction::Install));
 
-        // Once installed, it is offered no more.
+        // Once installed, it is offered no more (its developer tools are).
         s.environments.jobs.clear();
         s.environments.installed = vec![record("ubuntu-24-04")];
         let vm = EnvironmentsViewModel::present(&s);
-        assert_eq!(vm.items.len(), 1);
+        assert_eq!(vm.items.len(), 2);
+        assert_eq!(vm.items[1].name, "Developer tools");
         assert_eq!(vm.items[0].action, Some(EnvironmentAction::Remove));
         assert!(vm.items[0].open);
+    }
+
+    #[test]
+    fn developer_tools_follow_their_set_up() {
+        let ubuntu = id("ubuntu-24-04");
+        let mut s = AppSnapshot::default();
+        s.environments.available = true;
+        s.environments.loaded = true;
+        s.environments.can_open = true;
+        s.environments.installed = vec![record("ubuntu-24-04"), record("other")];
+        s.environments.offers = vec![Offer {
+            id: ubuntu.clone(),
+            name: "Ubuntu 24.04 LTS".into(),
+            version: "24.04.5".into(),
+            download_bytes: None,
+        }];
+        let vm = EnvironmentsViewModel::present(&s);
+        // Ubuntu, its tools, then the environment the catalogue does not
+        // know (no tools row: its package manager is unknown).
+        assert_eq!(vm.items.len(), 3);
+        assert_eq!(vm.items[1].name, "Developer tools");
+        assert_eq!(vm.items[1].action, Some(EnvironmentAction::SetUp));
+        assert_eq!(
+            EnvironmentsViewModel::action_at(&s, 1),
+            Some(AppCommand::SetUpFoundation(ubuntu.clone()))
+        );
+        assert_eq!(vm.items[2].name, "other 1.0");
+
+        let at = |state: SetupState| {
+            let mut s = s.clone();
+            s.environments.setups = vec![pd_app::SetupJob {
+                id: ubuntu.clone(),
+                state,
+            }];
+            (
+                EnvironmentsViewModel::present(&s).items[1].clone(),
+                EnvironmentsViewModel::action_at(&s, 1),
+            )
+        };
+        let (running, command) = at(SetupState::Running {
+            step: 2,
+            of: 3,
+            label: "Installing 6 packages".into(),
+        });
+        assert_eq!(running.detail, "Step 2 of 3: Installing 6 packages");
+        assert!(running.busy);
+        assert_eq!(command, Some(AppCommand::CancelSetup(ubuntu.clone())));
+        let (failed, command) = at(SetupState::Failed {
+            label: "Installing 6 packages".into(),
+            reason: "exit code 100: E: no network".into(),
+        });
+        assert_eq!(
+            failed.detail,
+            "Installing 6 packages failed: exit code 100: E: no network"
+        );
+        assert!(failed.failed);
+        assert_eq!(failed.action, Some(EnvironmentAction::TryAgain));
+        assert_eq!(command, Some(AppCommand::SetUpFoundation(ubuntu.clone())));
+        let (done, command) = at(SetupState::Done);
+        assert_eq!(done.action, None);
+        assert_eq!(command, None);
+
+        // Without a launcher, nothing can be set up.
+        s.environments.can_open = false;
+        assert_eq!(EnvironmentsViewModel::present(&s).items[1].action, None);
     }
 }

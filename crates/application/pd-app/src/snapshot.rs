@@ -57,6 +57,41 @@ pub struct Environments {
     /// What can be installed and run here (the catalogue for this device's
     /// architecture), once a launcher is attached.
     pub offers: Vec<Offer>,
+    /// Developer-tool set-ups started since launch (Stage 6), one per
+    /// environment, the newest last.
+    pub setups: Vec<SetupJob>,
+}
+
+/// Setting up the Linux foundation in one installed environment.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SetupJob {
+    pub id: EnvId,
+    pub state: SetupState,
+}
+
+/// Where a set-up is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SetupState {
+    /// Step `step` (from 1) of `of`.
+    Running {
+        step: usize,
+        of: usize,
+        label: String,
+    },
+    Done,
+    Failed {
+        /// The step that failed.
+        label: String,
+        reason: String,
+    },
+    Cancelled,
+}
+
+impl SetupState {
+    #[must_use]
+    pub const fn is_running(&self) -> bool {
+        matches!(self, Self::Running { .. })
+    }
 }
 
 /// An environment the catalogue offers.

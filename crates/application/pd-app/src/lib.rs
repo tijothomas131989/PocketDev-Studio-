@@ -31,6 +31,6 @@ pub use sessions::SessionSummary;
 pub use settings::Settings;
 pub use snapshot::{
     AppSnapshot, CheckResult, Environments, InstallJob, Offer, ReportAction, ReportState,
-    SelfCheckReport, SelfCheckState, SettingsStatus,
+    SelfCheckReport, SelfCheckState, SettingsStatus, SetupJob, SetupState,
 };
 pub use toolchains::{ToolchainScan, ToolchainState, ToolchainStatus};

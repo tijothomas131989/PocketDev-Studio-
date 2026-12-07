@@ -17,6 +17,8 @@
 //!   anything else is a bug and is refused.
 //! - [`EnvRegistry`]: what is installed, persisted by the application.
 //! - [`catalogue`]: what PocketDev offers to install, pinned (Stage 5).
+//! - [`foundation_steps`]: the developer tools set up in a fresh Ubuntu
+//!   (Stage 6).
 //! - [`GuestFile`]: configuration written into an environment after
 //!   unpacking (a root file system's name servers).
 //!
@@ -26,6 +28,7 @@
 
 mod artifact;
 mod catalogue;
+mod foundation;
 mod path;
 mod progress;
 mod registry;
@@ -35,6 +38,7 @@ pub use artifact::{
     MAX_GUEST_FILE, MAX_GUEST_FILES, Sha256,
 };
 pub use catalogue::{Arch, GUEST_HOSTS, GUEST_RESOLV_CONF, UBUNTU_ID, catalogue, ubuntu};
+pub use foundation::{FOUNDATION_PACKAGES, SetupStep, foundation_steps};
 pub use path::{MAX_PATH, RelPath, UnsafePath, archive_path, windows_safe};
 pub use progress::{IllegalTransition, Phase, Progress, Step};
 pub use registry::{EnvRecord, EnvRegistry, REGISTRY_FORMAT, RegistryError};
