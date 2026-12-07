@@ -1596,4 +1596,16 @@ programs from app storage (ADR 0009). Stage 5 installs Ubuntu itself.
   was updated to 1.0.157, the fixed release.
 
 **Local gate:** `cargo xtask ci` passes, with `PD_REQUIRE_PROOT=1`. The web build checks.
+- **Push CI for 4.1 (run 47787661686) failed:**
+  - The Linux gate failed five proot tests with "Requested utility `env` does not match
+    executable name". GitHub's Ubuntu runner now ships uutils coreutils: one multi-call
+    binary that refuses to run when its executable path is not its tool name. Under
+    proot 5.1 the path is proot's temporary copy. The test root file system was built by
+    copying the host's tools, so it broke.
+  - The fixture now uses a statically linked BusyBox (`busybox-static`, installed in the
+    gate). BusyBox picks the tool from its name, which proot does not change, and needs
+    no libraries.
+  - For the product, this is one more reason never to use proot 5.1: Ubuntu 26.04 guests
+    use uutils too.
+  - The supply-chain job failed on the `serde_json` advisories, fixed above.
 

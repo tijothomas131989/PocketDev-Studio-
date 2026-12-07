@@ -1,8 +1,14 @@
 //! `ProotEnvironment` against a real proot and a real (tiny) root file
-//! system: the host's own `sh`, `env` and a few tools, with their libraries.
+//! system: a statically linked BusyBox, linked as `sh`, `env`, `cat` and the
+//! other tools the tests use.
 //!
-//! Needs `proot` on `PATH` (Linux). Without it these tests print why and
-//! pass, unless `PD_REQUIRE_PROOT` is set, as it is in CI's Linux gate.
+//! BusyBox, not copies of the host's programs: hosts with uutils coreutils
+//! (Ubuntu 26.04) have one multi-call binary that refuses to run when its
+//! executable path is not its name, which under proot 5.1 it is not.
+//!
+//! Needs `proot` and a static `busybox` on `PATH` (Linux). Without them
+//! these tests print why and pass, unless `PD_REQUIRE_PROOT` is set, as it
+//! is in CI's Linux gate.
 #![cfg(target_os = "linux")]
 #![allow(
     clippy::unwrap_used,
@@ -50,41 +56,22 @@ fn on_path(name: &str) -> Option<PathBuf> {
         .find(|p| p.is_file())
 }
 
-/// The system's proot, or `None` (and why) when these tests cannot run.
-fn proot() -> Option<PathBuf> {
-    let found = on_path("proot");
+/// `name` on `PATH`, or `None` (and why) when these tests cannot run.
+fn required(name: &str) -> Option<PathBuf> {
+    let found = on_path(name);
     if found.is_none() {
         assert!(
             std::env::var_os("PD_REQUIRE_PROOT").is_none(),
-            "PD_REQUIRE_PROOT is set but proot is not on PATH"
+            "PD_REQUIRE_PROOT is set but {name} is not on PATH"
         );
-        eprintln!("proot is not installed: skipped");
+        eprintln!("{name} is not installed: skipped");
     }
     found
 }
 
-/// Copies `program` and the libraries `ldd` lists into `root`.
-fn copy_program(root: &Path, name: &str) {
-    let program = on_path(name).unwrap_or_else(|| panic!("{name} is not on PATH"));
-    let real = std::fs::canonicalize(&program).unwrap();
-    std::fs::copy(&real, root.join("usr/bin").join(name)).unwrap();
-    let ldd = std::process::Command::new("ldd")
-        .arg(&real)
-        .output()
-        .unwrap();
-    for line in String::from_utf8_lossy(&ldd.stdout).lines() {
-        // "libc.so.6 => /lib/x86_64-linux-gnu/libc.so.6 (0x…)" or
-        // "/lib64/ld-linux-x86-64.so.2 (0x…)"
-        let path = line
-            .split_whitespace()
-            .find(|w| w.starts_with('/'))
-            .map(Path::new);
-        if let Some(lib) = path {
-            let to = root.join(lib.strip_prefix("/").unwrap());
-            std::fs::create_dir_all(to.parent().unwrap()).unwrap();
-            std::fs::copy(std::fs::canonicalize(lib).unwrap(), &to).unwrap();
-        }
-    }
+/// The system's proot.
+fn proot() -> Option<PathBuf> {
+    required("proot")
 }
 
 struct Guest {
@@ -114,6 +101,7 @@ fn config(proot: PathBuf, root: &Path) -> ProotConfig {
 /// A root file system with `sh`, `env`, `cat`, `tr`, `id` and `sleep`.
 fn guest(name: &str) -> Option<Guest> {
     let proot = proot()?;
+    let busybox = required("busybox")?;
     let root = std::env::temp_dir().join(format!("pd-proot-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     let rootfs = root.join("rootfs");
@@ -121,8 +109,9 @@ fn guest(name: &str) -> Option<Guest> {
         std::fs::create_dir_all(rootfs.join(dir)).unwrap();
     }
     std::os::unix::fs::symlink("usr/bin", rootfs.join("bin")).unwrap();
+    std::fs::copy(&busybox, rootfs.join("usr/bin/busybox")).unwrap();
     for program in ["sh", "env", "cat", "tr", "id", "sleep"] {
-        copy_program(&rootfs, program);
+        std::os::unix::fs::symlink("busybox", rootfs.join("usr/bin").join(program)).unwrap();
     }
     std::fs::write(rootfs.join("etc/pd-guest"), "inside the guest\n").unwrap();
     let env = ProotEnvironment::new(
