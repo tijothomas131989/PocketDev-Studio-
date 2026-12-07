@@ -115,11 +115,12 @@ fn the_first_run_asks_then_opens_the_app() -> Result<(), Box<dyn std::error::Err
     assert_eq!(shown(&app, "Unrestricted battery use: Allowed"), 1);
     assert_eq!(count(&app, "Allow unrestricted use"), 0);
 
-    // Continue opens the app, and the first run is over.
+    // Continue moves on to the set-up; this device cannot run Ubuntu (no
+    // installer), so the app opens.
     support::tap(&app, "Continue")?;
     screen.pump();
     assert_eq!(app.get_first_run_gate(), 0);
-    assert_eq!(controller.snapshot().first_run, FirstRun::Done);
+    assert_eq!(controller.snapshot().first_run, FirstRun::SetUp);
     assert_eq!(shown(&app, "Page title: PocketDev Studio"), 1);
 
     // Later, the same list is a Settings page.

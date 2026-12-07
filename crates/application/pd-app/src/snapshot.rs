@@ -42,6 +42,79 @@ pub struct AppSnapshot {
     /// [`pd_ports::PermissionKind::ALL`] order (read on Android; empty until
     /// read).
     pub permissions: Vec<pd_ports::PermissionStatus>,
+    /// U3: Ubuntu and the Linux foundation, set up item by item.
+    pub guided: GuidedSetup,
+}
+
+/// The guided set-up (U3): one root file system, item by item.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct GuidedSetup {
+    /// This device can install and run Ubuntu (an installer and a launcher
+    /// are attached, and the catalogue offers it).
+    pub available: bool,
+    pub state: GuidedState,
+    /// In [`pd_install::plan`] order; empty until the first run.
+    pub items: Vec<GuidedItem>,
+}
+
+impl GuidedSetup {
+    /// Bytes downloaded and to download, over the items that know.
+    #[must_use]
+    pub fn bytes(&self) -> (u64, u64) {
+        self.items
+            .iter()
+            .filter_map(|i| i.total.map(|t| (i.received.min(t), t)))
+            .fold((0, 0), |(r, t), (ri, ti)| (r + ri, t + ti))
+    }
+}
+
+/// Where the guided set-up stands.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum GuidedState {
+    /// Not started since launch.
+    #[default]
+    Idle,
+    Running,
+    /// Every item installed and checked.
+    Done,
+    /// Stopped at `item`'s `step`, after the known fixes were tried.
+    Failed {
+        item: String,
+        step: pd_install::StepKind,
+        reason: String,
+    },
+    Cancelled,
+}
+
+/// One item of the guided set-up.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GuidedItem {
+    /// [`pd_install::SetupItem::id`].
+    pub id: &'static str,
+    pub name: &'static str,
+    pub status: ItemStatus,
+    /// The step running, or the one that failed.
+    pub step: Option<pd_install::StepKind>,
+    /// Bytes of the download step so far; with `total` once known.
+    pub received: u64,
+    pub total: Option<u64>,
+    /// Packages to download (package items), once known.
+    pub files: usize,
+    /// One line about the step: a check's output, the fix being tried.
+    pub detail: String,
+    /// What each finished step found, for the item's details.
+    pub results: Vec<String>,
+}
+
+/// One item's progress.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ItemStatus {
+    Waiting,
+    Running,
+    Done,
+    /// Its checks already passed: nothing was installed.
+    AlreadyDone,
+    Failed,
 }
 
 /// What is installed, and what is being installed.
@@ -145,6 +218,7 @@ impl AppSnapshot {
             environments: Environments::default(),
             first_run: crate::FirstRun::Permissions,
             permissions: Vec::new(),
+            guided: GuidedSetup::default(),
         }
     }
 }

@@ -22,6 +22,7 @@ import { SettingsScreen } from "screens/settings.slint";
 import { ComingScreen } from "screens/coming.slint";
 import { AboutScreen } from "screens/about.slint";
 import { PermissionRow, PermissionsScreen, SplashScreen } from "screens/permissions.slint";
+import { SetupRow, SetupScreen } from "screens/setup.slint";
 
 // Rust needs these to apply tokens, settings and view models.
 export { PocketDevTheme, PdRoute, PdLayout, PdMetrics, PdMotion, PdType, WindowSizeClass, NavDestination, FamilyChip, CapabilityRow, CheckRow, IncidentRow, SessionRow, ToolchainRow, EnvironmentRow, LogChip, LogLineRow, TerminalTab }
@@ -140,7 +141,8 @@ export component AppWindow inherits Window {
     in property <string> health-summary;
 
     // U2: background-work permissions. `first-run-gate`: 0 = the app, 1 =
-    // the splash while saved settings load, 2 = the first-run permissions.
+    // the splash while saved settings load, 2 = the first-run permissions,
+    // 3 = the first-run set-up (U3).
     in property <[PermissionRow]> permission-rows;
     in property <string> permissions-summary;
     in property <int> first-run-gate;
@@ -149,6 +151,20 @@ export component AppWindow inherits Window {
     out property <bool> permissions-shown: root.first-run-gate == 2 || root.route == PdRoute.permissions;
     callback request-permission(int);
     callback finish-permissions();
+
+    // U3: the guided set-up (first-run-gate 3 shows it full window).
+    in property <bool> setup-available;
+    in property <[SetupRow]> setup-rows;
+    in property <string> setup-summary;
+    in property <float> setup-progress: -1;
+    in property <string> setup-status;
+    in property <bool> setup-failed;
+    in property <bool> setup-can-start;
+    in property <string> setup-start-label: "Start set-up";
+    in property <bool> setup-can-cancel;
+    callback start-setup();
+    callback cancel-setup();
+    callback setup-later();
 
     // UI-local state that must survive theme switches, resizes and rotation.
     in-out property <int> tap-count;
@@ -327,6 +343,17 @@ export component AppWindow inherits Window {
                     navigate(i) => { root.navigate(i); }
                 }
                 if root.route == PdRoute.environments: EnvironmentsScreen {
+                    setup-available: root.setup-available;
+                    setup-rows: root.setup-rows;
+                    setup-summary: root.setup-summary;
+                    setup-progress: root.setup-progress;
+                    setup-status: root.setup-status;
+                    setup-failed: root.setup-failed;
+                    setup-can-start: root.setup-can-start;
+                    setup-start-label: root.setup-start-label;
+                    setup-can-cancel: root.setup-can-cancel;
+                    start-setup => { root.start-setup(); }
+                    cancel-setup => { root.cancel-setup(); }
                     environments-status: root.environments-status;
                     environments: root.environments;
                     environment-action(i) => { root.environment-action(i); }
@@ -418,6 +445,29 @@ export component AppWindow inherits Window {
                 summary: root.permissions-summary;
                 request(kind) => { root.request-permission(kind); }
                 finish => { root.finish-permissions(); }
+            }
+        }
+    }
+
+    if root.first-run-gate == 3: Rectangle {
+        background: PdBrush.background;
+        VerticalLayout {
+            padding-top: root.insets.top;
+            padding-bottom: root.insets.bottom;
+            padding-left: root.insets.left;
+            padding-right: root.insets.right;
+            SetupScreen {
+                rows: root.setup-rows;
+                summary: root.setup-summary;
+                progress: root.setup-progress;
+                status: root.setup-status;
+                failed: root.setup-failed;
+                can-start: root.setup-can-start;
+                start-label: root.setup-start-label;
+                can-cancel: root.setup-can-cancel;
+                start => { root.start-setup(); }
+                cancel => { root.cancel-setup(); }
+                later => { root.setup-later(); }
             }
         }
     }

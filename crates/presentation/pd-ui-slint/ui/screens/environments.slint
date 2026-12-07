@@ -1,6 +1,7 @@
 import { PocketDevTheme, PdMetrics, PdType } from "../theme/tokens.slint";
 import { BusyIndicator, CardA, PrimaryButton, ProgressBar, SectionTitle } from "../theme/components.slint";
 import { Page } from "../shell/page.slint";
+import { SetupCard, SetupRow } from "setup.slint";
 
 // Environment Manager: the Linux systems installed on this device, what the
 // catalogue offers, their developer tools, and which one new terminals use.
@@ -26,6 +27,31 @@ export component EnvironmentsScreen inherits Page {
     callback environment-action(int);
     callback environment-open(int);
     callback environment-default(int);
+    // U3: the guided set-up, where this device can run Ubuntu.
+    in property <bool> setup-available;
+    in property <[SetupRow]> setup-rows;
+    in property <string> setup-summary;
+    in property <float> setup-progress;
+    in property <string> setup-status;
+    in property <bool> setup-failed;
+    in property <bool> setup-can-start;
+    in property <string> setup-start-label;
+    in property <bool> setup-can-cancel;
+    callback start-setup();
+    callback cancel-setup();
+
+    if root.setup-available: SetupCard {
+        rows: root.setup-rows;
+        summary: root.setup-summary;
+        progress: root.setup-progress;
+        status: root.setup-status;
+        failed: root.setup-failed;
+        can-start: root.setup-can-start;
+        start-label: root.setup-start-label;
+        can-cancel: root.setup-can-cancel;
+        start => { root.start-setup(); }
+        cancel => { root.cancel-setup(); }
+    }
 
     CardA {
         VerticalLayout {

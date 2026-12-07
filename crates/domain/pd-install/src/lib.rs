@@ -19,6 +19,9 @@
 //! - [`catalogue`]: what PocketDev offers to install, pinned (Stage 5).
 //! - [`foundation_steps`]: the developer tools set up in a fresh Ubuntu
 //!   (Stage 6).
+//! - [`plan`]: the guided set-up (U3): Ubuntu, then the foundation's
+//!   items, each downloaded, checked, installed, checked, configured and
+//!   checked, with known fixes for known failures ([`diagnose`]).
 //! - [`GuestFile`]: configuration written into an environment after
 //!   unpacking (a root file system's name servers).
 //!
@@ -29,6 +32,7 @@
 mod artifact;
 mod catalogue;
 mod foundation;
+mod guided;
 mod path;
 mod progress;
 mod registry;
@@ -39,6 +43,12 @@ pub use artifact::{
 };
 pub use catalogue::{Arch, GUEST_HOSTS, GUEST_RESOLV_CONF, UBUNTU_ID, catalogue, ubuntu};
 pub use foundation::{FOUNDATION_PACKAGES, SetupStep, foundation_steps};
+pub use guided::{
+    CACHE_BYTES_SCRIPT, Check, Diagnosis, Fix, ItemKind, MAX_FIXES, SOURCE_LINE, SetupItem,
+    StepKind, UPDATE_SCRIPT, all_installed_script, configure_script, diagnose, download_script,
+    install_script, installed_count_script, parse_number, parse_print_uris, plan,
+    print_uris_script, verify_configure_script,
+};
 pub use path::{MAX_PATH, RelPath, UnsafePath, archive_path, windows_safe};
 pub use progress::{IllegalTransition, Phase, Progress, Step};
 pub use registry::{EnvRecord, EnvRegistry, REGISTRY_FORMAT, RegistryError};

@@ -218,6 +218,13 @@ fn install_permissions(window: &AppWindow, controller: &AppController) {
     });
     let c = controller.clone();
     window.on_finish_permissions(move || c.dispatch(AppCommand::FinishPermissions));
+    // U3: the guided set-up's buttons.
+    let c = controller.clone();
+    window.on_start_setup(move || c.dispatch(AppCommand::StartGuidedSetup));
+    let c = controller.clone();
+    window.on_cancel_setup(move || c.dispatch(AppCommand::CancelGuidedSetup));
+    let c = controller.clone();
+    window.on_setup_later(move || c.dispatch(AppCommand::SkipGuidedSetup));
     let controller = controller.clone();
     thread_local! {
         static REFRESH: slint::Timer = slint::Timer::default();

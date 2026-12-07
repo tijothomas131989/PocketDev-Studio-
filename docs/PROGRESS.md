@@ -2066,3 +2066,84 @@ clippy with its `cfg` pointed at Linux.
     400 × 800).
 - **Still open:** the bridge and the service are only proven on the emulator and
   phones by the APK job; the emulator run does not tap the system dialogs.
+
+### U3 — Guided set-up: Ubuntu, then each developer tool
+
+- **What it does:** after the permissions, the first run sets up one Linux system:
+  - Ubuntu 24.04;
+  - then core tools, C and C++, Python 3, Java 21 and Node.js, in that order.
+- **Each item goes through six steps, each checked:**
+  1. download (with MB);
+  2. check the download;
+  3. install (with a package count);
+  4. check the install;
+  5. set the environment;
+  6. check that a new login shell sees it.
+- **Ubuntu:**
+  - its download is the installer's job, so its MB and bar come from there;
+  - the release and apt are checked, then a base profile is written (`LANG`,
+    `EDITOR`, `~/.local/bin` and so on);
+  - name lookup is checked.
+- **Each tool:**
+  - apt `--print-uris` gives the files and the MB;
+  - the download's progress is read from apt's cache folder once a second;
+  - apt checks the signatures and hashes;
+  - the install's progress is the number of packages dpkg reports installed;
+  - a profile is written to `/etc/profile.d/pocketdev-*.sh`, for example `JAVA_HOME`,
+    `CC`/`CXX`, `PYTHONUNBUFFERED` and the npm prefix;
+  - the check runs it in `bash -lc`.
+- **Recovery:** a failed step's output is diagnosed, and a known cause is fixed before
+  the step runs again (at most twice per step):
+
+  | Cause                         | Fix                                  |
+  |-------------------------------|--------------------------------------|
+  | name lookup                   | public name servers                  |
+  | interrupted dpkg              | `dpkg --configure -a`                |
+  | a held lock                   | wait                                 |
+  | a hash mismatch               | clear the partial files and update   |
+  | a missing package or 404      | update                               |
+  | unmet dependencies            | `apt-get -f install`                 |
+  | network errors                | wait                                 |
+
+  - No space left stops at once.
+  - An unknown failure stops and names the item, the step and the telling line of the
+    output.
+  - Retry resumes where it stopped: each item first checks whether all its packages
+    are already installed.
+- **Where it shows:**
+  - a full-window screen in the first run, with "Set up later";
+  - the same card on Environments, with Start, Retry, Resume, Cancel or Check again;
+  - the foreground service's notification, for example "Setting up: Java 21 (5 of 6)"
+    and "Downloading 12.3 of 54.0 MB".
+  - When everything is done, Ubuntu becomes the default terminal and Home opens.
+- **Tests:**
+  - plan and diagnosis tests;
+  - controller tests:
+    - every item in order;
+    - a known failure is fixed and the step runs again;
+    - an unknown failure stops and Retry resumes;
+    - running out of space stops without a fix;
+  - presenter tests;
+  - a UI test, `tests/guided_setup.rs`.
+- **Real run on the desktop** (the developer proot, the real Ubuntu archive):
+  - Ubuntu, core tools, C and C++, Python and Java were each installed and checked,
+    172.8 MB in all.
+  - Node.js was installed. Its check (`npm --version`) failed, because this
+    container's old proot cannot load a Node script (`node /tmp/a.js` fails the same
+    way); `node --version` works.
+  - The set-up stopped at that step with Retry, as designed.
+  - That run made the failure message show only the telling line ("Error: Cannot find
+    module …").
+  - The app's own proot on Android is newer, so the emulator and phone runs show
+    whether Node.js passes there.
+- **Fixes found by the real run:**
+  - The developer proot fails `[ -r ]` tests in `/etc/profile`. Each profile is now
+    sourced by one line appended to `/etc/profile` and `/etc/bash.bashrc`.
+  - "Already set up" needs every package in dpkg, not only the commands.
+- **Checks:** `cargo xtask ci` passes, and the Android-only code passes clippy with its
+  `cfg` pointed at Linux.
+- **U2 emulator follow-up:**
+  - The U2 emulator run restarted the app a few times right after "logging
+    initialised", with no crash record.
+  - The smoke script now keeps a 16 MB log, and on failure prints every line from the
+    app's processes and ActivityManager.

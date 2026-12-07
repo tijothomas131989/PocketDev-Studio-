@@ -32,7 +32,8 @@ pub use self_check::SelfCheckDepth;
 pub use sessions::SessionSummary;
 pub use settings::{FirstRun, Settings};
 pub use snapshot::{
-    AppSnapshot, CheckResult, Environments, InstallJob, Offer, ReportAction, ReportState,
-    SelfCheckReport, SelfCheckState, SettingsStatus, SetupJob, SetupState,
+    AppSnapshot, CheckResult, Environments, GuidedItem, GuidedSetup, GuidedState, InstallJob,
+    ItemStatus, Offer, ReportAction, ReportState, SelfCheckReport, SelfCheckState, SettingsStatus,
+    SetupJob, SetupState,
 };
 pub use toolchains::{ToolchainScan, ToolchainState, ToolchainStatus};

@@ -27,6 +27,9 @@ wait_for_self_check() {
 
 launch() {
   local run="$1"
+  # A large buffer: the emulator's own chatter must not push the app's
+  # first lines out before a failure is dumped.
+  adb logcat -G 16M || true
   adb logcat -c
   adb shell am start -W -n "$PKG/$ACTIVITY"
   local ok=0
@@ -41,6 +44,11 @@ launch() {
     # the full log, but it is not always reachable): show it here.
     echo "── run $run: crash buffer"
     adb logcat -d -b crash | tail -n 120 || true
+    echo "── run $run: the app's processes"
+    local pids
+    pids="$(grep -oE "Start proc [0-9]+:$PKG" "$OUT/android-run-$run-full.log" | grep -oE "[0-9]+" | sort -u | tr '\n' '|' || true)"
+    grep -E "${pids:+ (${pids%|}) |}$PKG|has died|Killing|lowmemorykiller|crash_dump|NativeActivity" \
+      "$OUT/android-run-$run-full.log" | head -n 200 || true
     echo "── run $run: fatal lines"
     grep -E "FATAL|JNI DETECTED|AndroidRuntime|F DEBUG|F libc|Abort message|panicked|ForegroundService|Exception" \
       "$OUT/android-run-$run-full.log" | tail -n 80 || true

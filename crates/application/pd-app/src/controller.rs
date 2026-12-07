@@ -28,6 +28,7 @@ use crate::toolchains::{self, ToolchainScan, ToolchainState};
 mod device;
 mod environments;
 mod foundation;
+mod guided;
 
 pub use device::work_notice;
 
@@ -83,6 +84,13 @@ pub enum AppCommand {
     RequestPermission(pd_ports::PermissionKind),
     /// The first-run permissions are done, whatever was allowed.
     FinishPermissions,
+    /// U3: install Ubuntu and the developer tools, item by item (or resume
+    /// after a failure).
+    StartGuidedSetup,
+    /// Stop the guided set-up; what is done stays done.
+    CancelGuidedSetup,
+    /// "Set up later": leave the first run without the set-up.
+    SkipGuidedSetup,
 }
 
 /// The ports the controller depends on, supplied by the composition root.
@@ -157,6 +165,8 @@ struct Shared {
     setups: Mutex<HashMap<EnvId, CancellationToken>>,
     /// Permissions and the foreground service (U2).
     device: device::DeviceSlot,
+    /// Cancels the guided set-up while it runs (U3).
+    guided: Mutex<Option<CancellationToken>>,
 }
 
 /// Single entry point for the UI. Cheap to clone (shared state).
@@ -327,6 +337,7 @@ impl AppController {
                 setups: Mutex::new(HashMap::new()),
                 installs: Mutex::new(HashMap::new()),
                 device: Mutex::new(device::Device::default()),
+                guided: Mutex::new(None),
             }),
         }
     }
@@ -489,6 +500,9 @@ impl AppController {
             AppCommand::RefreshPermissions => self.refresh_permissions(),
             AppCommand::RequestPermission(kind) => self.request_permission(kind),
             AppCommand::FinishPermissions => self.finish_permissions(),
+            AppCommand::StartGuidedSetup => self.start_guided(),
+            AppCommand::CancelGuidedSetup => self.cancel_guided(),
+            AppCommand::SkipGuidedSetup => self.skip_guided(),
             AppCommand::SessionsChanged(sessions) => {
                 let next = sessions.clone();
                 self.change(|s| s.sessions != sessions, |s| s.sessions = next);
@@ -633,6 +647,8 @@ impl AppController {
                 controller.apply_default(false);
                 // U2: a first run with nothing to ask moves on.
                 controller.refresh_permissions();
+                // U3: a set-up interrupted by a restart carries on.
+                controller.refresh_guided();
             }),
         );
     }
@@ -1143,8 +1159,9 @@ mod tests {
         let r = rig_with(Arc::default(), Vec::new());
         r.controller.dispatch(AppCommand::RestoreSettings);
         settle(&r.executor);
-        // A first run with nothing to ask saves that it is done.
-        assert_eq!(r.controller.snapshot().first_run, crate::FirstRun::Done);
+        // A first run with nothing to ask moves on to the set-up (which
+        // cannot run here: no installer).
+        assert_eq!(r.controller.snapshot().first_run, crate::FirstRun::SetUp);
         let before = r.store.puts.load(Ordering::SeqCst);
         for family in ThemeFamily::ALL {
             r.controller.dispatch(AppCommand::SetThemeFamily(family));
@@ -1906,7 +1923,7 @@ mod tests {
 
     #[test]
     fn the_catalogue_is_offered_once_environments_can_run() {
-        let r = rig_with(Arc::default(), Vec::new());
+        let r = rig_with(returning_store(), Vec::new());
         r.controller
             .attach_installer(Arc::new(FakeInstaller::default()));
         r.controller.dispatch(AppCommand::RestoreSettings);
@@ -2035,8 +2052,23 @@ mod tests {
         }
     }
 
+    /// A store from an earlier run whose first run is over, so the
+    /// guided set-up does not start by itself.
+    fn returning_store() -> Arc<MemStore> {
+        let store = Arc::new(MemStore::default());
+        store
+            .data
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(
+                (SETTINGS_NAMESPACE.to_owned(), SETTINGS_KEY.to_owned()),
+                b"firstrun=done\n".to_vec(),
+            );
+        store
+    }
+
     fn rig_with_ubuntu() -> (Rig, Arc<AptGuest>, EnvId) {
-        let r = rig_with(Arc::default(), Vec::new());
+        let r = rig_with(returning_store(), Vec::new());
         r.controller
             .attach_installer(Arc::new(FakeInstaller::default()));
         r.controller.dispatch(AppCommand::RestoreSettings);
@@ -2415,19 +2447,31 @@ mod tests {
         r.controller.dispatch(AppCommand::RefreshPermissions);
         assert_eq!(r.controller.snapshot().revision, after);
 
-        // Continue: saved, so the next launch opens on Home.
+        // Continue: on to the set-up, saved, so the next launch does not
+        // ask again.
         r.controller.dispatch(AppCommand::FinishPermissions);
         settle(&r.executor);
-        assert_eq!(r.controller.snapshot().first_run, crate::FirstRun::Done);
+        assert_eq!(r.controller.snapshot().first_run, crate::FirstRun::SetUp);
+        assert_eq!(
+            saved_settings(&store).map(|s| s.first_run),
+            Some(crate::FirstRun::SetUp)
+        );
+        let again = rig_with(Arc::clone(&store), Vec::new());
+        again.controller.attach_device(phone.clone(), phone);
+        again.controller.dispatch(AppCommand::RestoreSettings);
+        settle(&again.executor);
+        assert_eq!(
+            again.controller.snapshot().first_run,
+            crate::FirstRun::SetUp
+        );
+        // "Set up later" ends the first run.
+        again.controller.dispatch(AppCommand::SkipGuidedSetup);
+        settle(&again.executor);
+        assert_eq!(again.controller.snapshot().first_run, crate::FirstRun::Done);
         assert_eq!(
             saved_settings(&store).map(|s| s.first_run),
             Some(crate::FirstRun::Done)
         );
-        let again = rig_with(store, Vec::new());
-        again.controller.attach_device(phone.clone(), phone);
-        again.controller.dispatch(AppCommand::RestoreSettings);
-        settle(&again.executor);
-        assert_eq!(again.controller.snapshot().first_run, crate::FirstRun::Done);
     }
 
     #[test]
@@ -2464,5 +2508,313 @@ mod tests {
         );
         // Installed: the service stops.
         assert_eq!(notices.last(), Some(&None), "{notices:?}");
+    }
+
+    /// A guest for the guided set-up: apt "downloads" and "installs" what
+    /// it is asked to, and an item's checks pass once it is installed.
+    /// `fail`: (part of a script, what it prints, how many times).
+    #[derive(Default)]
+    struct SetupGuest {
+        scripts: Mutex<Vec<String>>,
+        downloaded: Mutex<Vec<String>>,
+        installed: Mutex<Vec<String>>,
+        fail: Mutex<Vec<(String, String, usize)>>,
+    }
+
+    impl SetupGuest {
+        fn ran(&self) -> Vec<String> {
+            self.scripts
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .clone()
+        }
+
+        fn answer(&self, script: &str) -> (i32, String, String) {
+            let mut fail = self.fail.lock().unwrap_or_else(PoisonError::into_inner);
+            if let Some(f) = fail.iter_mut().find(|f| f.2 > 0 && script.contains(&f.0)) {
+                f.2 -= 1;
+                return (100, String::new(), f.1.clone());
+            }
+            drop(fail);
+            let plan = pd_install::plan();
+            let packages_of = |script: &str| {
+                plan.iter()
+                    .map(|i| i.packages().join(" "))
+                    .find(|p| !p.is_empty() && script.ends_with(p.as_str()))
+            };
+            if script.contains("--print-uris") {
+                let p = packages_of(script).unwrap_or_default();
+                let done = self
+                    .downloaded
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .contains(&p);
+                let out = if done {
+                    String::new()
+                } else {
+                    "'http://ports/a.deb' a.deb 1500000 SHA256:x\n'http://ports/b.deb' b.deb 500000 SHA256:y\n".to_owned()
+                };
+                return (0, out, String::new());
+            }
+            if script.contains("--download-only") {
+                if let Some(p) = packages_of(script) {
+                    self.downloaded
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .push(p);
+                }
+                return (0, String::new(), String::new());
+            }
+            if script.contains("apt-get -q -y --no-install-recommends install ") {
+                if let Some(p) = packages_of(script) {
+                    self.installed
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .push(p);
+                }
+                return (0, String::new(), String::new());
+            }
+            if script.contains("du -sb") {
+                return (0, "1000\t/var/cache/apt/archives\n".into(), String::new());
+            }
+            // "Already set up?": the item's checks, joined.
+            if script.contains(") >/dev/null 2>&1 &&") {
+                let installed = self
+                    .installed
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner);
+                let ok = plan.iter().any(|i| {
+                    script.ends_with(&pd_install::verify_configure_script(i))
+                        && installed.contains(&i.packages().join(" "))
+                });
+                return (i32::from(!ok), String::new(), String::new());
+            }
+            (0, "ok 1.0\n".into(), String::new())
+        }
+    }
+
+    impl ExecutionEnvironment for SetupGuest {
+        fn describe(&self) -> pd_session::EnvironmentRef {
+            pd_session::EnvironmentRef {
+                key: "proot:ubuntu".into(),
+                kind: pd_session::EnvironmentKind::Proot,
+                name: "Ubuntu".into(),
+            }
+        }
+        fn capabilities(&self) -> pd_ports::Capabilities {
+            pd_ports::Capabilities {
+                terminals: true,
+                commands: true,
+            }
+        }
+        fn open_terminal(
+            &self,
+            _: pd_ports::SpawnRequest,
+            _: Arc<dyn pd_ports::PtyOutput>,
+        ) -> Result<Box<dyn pd_ports::PtySession>, pd_ports::PtyError> {
+            Err(pd_ports::PtyError::Unsupported("test".into()))
+        }
+        fn run(
+            &self,
+            spec: pd_ports::CommandSpec,
+            _: CancellationToken,
+        ) -> BoxFuture<'static, Result<pd_ports::CommandOutput, pd_ports::ExecError>> {
+            if spec.program != "sh" {
+                return Box::pin(std::future::ready(Err(pd_ports::ExecError::Spawn(
+                    "not found".into(),
+                ))));
+            }
+            let script = spec.args.get(1).cloned().unwrap_or_default();
+            self.scripts
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push(script.clone());
+            let (code, stdout, stderr) = self.answer(&script);
+            Box::pin(std::future::ready(Ok(pd_ports::CommandOutput {
+                code: Some(code),
+                stdout: stdout.into_bytes(),
+                stderr: stderr.into_bytes(),
+                truncated: false,
+                elapsed: Duration::ZERO,
+            })))
+        }
+    }
+
+    struct SetupGuests(Arc<SetupGuest>);
+    impl pd_ports::GuestLauncher for SetupGuests {
+        fn open(&self, _: &pd_install::EnvRecord) -> Result<Arc<dyn ExecutionEnvironment>, String> {
+            Ok(Arc::clone(&self.0) as Arc<dyn ExecutionEnvironment>)
+        }
+    }
+
+    /// A first run on a device that can run Ubuntu: nothing to ask, so the
+    /// set-up starts once the saved settings are read.
+    fn first_run_with(guest: &Arc<SetupGuest>, store: Arc<MemStore>) -> Rig {
+        let r = rig_with(store, Vec::new());
+        r.controller
+            .attach_installer(Arc::new(FakeInstaller::default()));
+        r.controller
+            .attach_guests(Arc::new(SetupGuests(Arc::clone(guest))));
+        r.controller.dispatch(AppCommand::RestoreSettings);
+        settle(&r.executor);
+        r
+    }
+
+    fn item<'a>(s: &'a AppSnapshot, id: &str) -> &'a crate::GuidedItem {
+        s.guided
+            .items
+            .iter()
+            .find(|i| i.id == id)
+            .unwrap_or_else(|| panic!("no item {id}"))
+    }
+
+    #[test]
+    fn the_first_run_sets_up_ubuntu_and_every_item_in_order() {
+        let guest = Arc::new(SetupGuest::default());
+        let r = first_run_with(&guest, Arc::default());
+        let s = r.controller.snapshot();
+        assert_eq!(s.guided.state, crate::GuidedState::Done, "{:?}", s.guided);
+        assert!(s.guided.available);
+        assert!(
+            s.guided
+                .items
+                .iter()
+                .all(|i| i.status == crate::ItemStatus::Done),
+            "{:?}",
+            s.guided.items
+        );
+        // Ubuntu came from the catalogue, through the installer.
+        let ubuntu = EnvId::new(pd_install::UBUNTU_ID).unwrap_or_else(|e| panic!("{e}"));
+        assert!(s.environments.installed.iter().any(|e| e.id == ubuntu));
+        assert_eq!(s.environments.default_env, Some(ubuntu));
+        // The first run is over, and the app opens on Home.
+        assert_eq!(s.first_run, crate::FirstRun::Done);
+        assert_eq!(s.route, Route::Home);
+
+        // Each package item: size, download, check, install, checks,
+        // profile, login check, in that order.
+        let java = item(&s, "java");
+        assert_eq!((java.files, java.total), (2, Some(2_000_000)));
+        assert_eq!(s.guided.bytes().0, s.guided.bytes().1);
+        assert_eq!(java.results.len(), 6, "{:?}", java.results);
+        assert!(
+            java.results[0].contains("2 files, 2.0 MB"),
+            "{:?}",
+            java.results
+        );
+        assert!(java.results[4].contains("/etc/profile.d/pocketdev-java.sh"));
+        let ran = guest.ran();
+        let at = |needle: &str| {
+            ran.iter()
+                .position(|s| s.contains(needle))
+                .unwrap_or_else(|| panic!("{needle} never ran"))
+        };
+        assert!(at("apt-get -q update") < at("--download-only ca-certificates"));
+        assert!(
+            at("--download-only openjdk-21-jdk-headless") < at("install openjdk-21-jdk-headless")
+        );
+        // The check itself (the "already set up?" probe before it holds the
+        // same text, joined with the others).
+        let javac = ran
+            .iter()
+            .position(|s| s == "javac -version 2>&1 | head -n 1")
+            .unwrap_or_else(|| panic!("javac was never checked"));
+        assert!(at("install openjdk-21-jdk-headless") < javac);
+        assert!(javac < at("pocketdev-java.sh"));
+        let login = ran
+            .iter()
+            .rposition(|s| s == "bash -lc 'test -x \"$JAVA_HOME/bin/javac\"'")
+            .unwrap_or_else(|| panic!("JAVA_HOME was never checked"));
+        assert!(at("pocketdev-java.sh") < login);
+    }
+
+    #[test]
+    fn known_failures_are_fixed_and_the_step_runs_again() {
+        let guest = Arc::new(SetupGuest::default());
+        guest.fail.lock().unwrap_or_else(PoisonError::into_inner).push((
+            "apt-get -q update".into(),
+            "W: Failed to fetch http://ports.ubuntu.com/  Temporary failure resolving 'ports.ubuntu.com'".into(),
+            1,
+        ));
+        let r = first_run_with(&guest, Arc::default());
+        let s = r.controller.snapshot();
+        assert_eq!(s.guided.state, crate::GuidedState::Done, "{:?}", s.guided);
+        assert!(
+            item(&s, "system")
+                .results
+                .contains(&"↻ Using public name servers".to_owned())
+        );
+        assert!(guest.ran().iter().any(|s| s.contains("nameserver 1.1.1.1")));
+    }
+
+    #[test]
+    fn an_unknown_failure_stops_and_retry_resumes_where_it_stopped() {
+        let guest = Arc::new(SetupGuest::default());
+        guest
+            .fail
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push((
+                "--download-only build-essential".into(),
+                "Segmentation fault".into(),
+                1,
+            ));
+        let store: Arc<MemStore> = Arc::default();
+        let r = first_run_with(&guest, Arc::clone(&store));
+        let s = r.controller.snapshot();
+        match &s.guided.state {
+            crate::GuidedState::Failed { item, step, reason } => {
+                assert_eq!(item, "C and C++");
+                assert_eq!(*step, pd_install::StepKind::Download);
+                assert!(reason.contains("Segmentation fault"), "{reason}");
+            }
+            other => panic!("{other:?}"),
+        }
+        assert_eq!(item(&s, "core").status, crate::ItemStatus::Done);
+        assert_eq!(item(&s, "c-cpp").status, crate::ItemStatus::Failed);
+        assert_eq!(item(&s, "python").status, crate::ItemStatus::Waiting);
+        // Still the first run: the set-up screen stays.
+        assert_eq!(s.first_run, crate::FirstRun::SetUp);
+
+        // Retry: what passed its checks is not installed again.
+        let installs_before = guest
+            .ran()
+            .iter()
+            .filter(|s| s.contains("install ca-certificates"))
+            .count();
+        r.controller.dispatch(AppCommand::StartGuidedSetup);
+        settle(&r.executor);
+        let s = r.controller.snapshot();
+        assert_eq!(s.guided.state, crate::GuidedState::Done, "{:?}", s.guided);
+        assert_eq!(item(&s, "core").status, crate::ItemStatus::AlreadyDone);
+        assert_eq!(item(&s, "c-cpp").status, crate::ItemStatus::Done);
+        let installs_after = guest
+            .ran()
+            .iter()
+            .filter(|s| s.contains("install ca-certificates"))
+            .count();
+        assert_eq!(installs_before, installs_after);
+        assert_eq!(s.first_run, crate::FirstRun::Done);
+    }
+
+    #[test]
+    fn out_of_space_stops_without_a_fix() {
+        let guest = Arc::new(SetupGuest::default());
+        guest
+            .fail
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push((
+                "install openjdk".into(),
+                "dpkg: error: No space left on device".into(),
+                5,
+            ));
+        let r = first_run_with(&guest, Arc::default());
+        match r.controller.snapshot().guided.state {
+            crate::GuidedState::Failed { reason, .. } => {
+                assert!(reason.contains("out of space"), "{reason}");
+            }
+            other => panic!("{other:?}"),
+        }
     }
 }

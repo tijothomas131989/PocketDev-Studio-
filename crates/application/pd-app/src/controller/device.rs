@@ -56,24 +56,12 @@ pub(super) type DeviceSlot = Mutex<Device>;
 /// `None` when nothing long is running.
 #[must_use]
 pub fn work_notice(s: &AppSnapshot) -> Option<WorkNotice> {
+    if let Some(notice) = guided_notice(s) {
+        return Some(notice);
+    }
     let envs = &s.environments;
     if let Some(job) = envs.jobs.iter().rev().find(|j| j.phase.step().is_some()) {
-        let progress = match job.phase {
-            Phase::Downloading {
-                received,
-                total: Some(total),
-                ..
-            } if total > 0 => u16::try_from(received.saturating_mul(1000) / total)
-                .ok()
-                .map(|p| p.min(1000)),
-            _ => None,
-        };
-        return Some(WorkNotice {
-            title: format!("Installing {} {}", job.name, job.version),
-            text: phase_text(&job.phase),
-            progress,
-            transfer: true,
-        });
+        return Some(work_notice_for_job(job));
     }
     if let Some(setup) = envs.setups.iter().rev().find(|j| j.state.is_running()) {
         let name = envs
@@ -109,6 +97,84 @@ pub fn work_notice(s: &AppSnapshot) -> Option<WorkNotice> {
         progress: None,
         transfer: false,
     })
+}
+
+/// The guided set-up, while it runs: the item and step, with the MB.
+fn guided_notice(s: &AppSnapshot) -> Option<WorkNotice> {
+    if s.guided.state != crate::GuidedState::Running {
+        return None;
+    }
+    let items = &s.guided.items;
+    let done = items
+        .iter()
+        .filter(|i| {
+            matches!(
+                i.status,
+                crate::ItemStatus::Done | crate::ItemStatus::AlreadyDone
+            )
+        })
+        .count();
+    let current = items
+        .iter()
+        .find(|i| i.status == crate::ItemStatus::Running);
+    // Ubuntu's download is the installer's job: its phase has the bytes.
+    if let Some(job) = s
+        .environments
+        .jobs
+        .iter()
+        .rev()
+        .find(|j| j.phase.step().is_some())
+    {
+        let mut n = work_notice_for_job(job);
+        n.title = format!("Setting up: {} ({} of {})", job.name, done + 1, items.len());
+        return Some(n);
+    }
+    let text = current.map_or_else(String::new, |i| {
+        let step = i.step.map_or("", pd_install::StepKind::label);
+        match i.total {
+            Some(total) if i.step == Some(pd_install::StepKind::Download) && total > 0 => {
+                format!("{step} {:.1} of {:.1} MB", mb(i.received), mb(total))
+            }
+            _ if !i.detail.is_empty() => format!("{step}: {}", i.detail),
+            _ => step.to_owned(),
+        }
+    });
+    let progress = current.and_then(|i| match (i.step, i.total) {
+        (Some(pd_install::StepKind::Download), Some(total)) if total > 0 => {
+            u16::try_from(i.received.min(total).saturating_mul(1000) / total).ok()
+        }
+        _ => None,
+    });
+    Some(WorkNotice {
+        title: format!(
+            "Setting up: {} ({} of {})",
+            current.map_or("developer tools", |i| i.name),
+            (done + 1).min(items.len()),
+            items.len()
+        ),
+        text,
+        progress,
+        transfer: true,
+    })
+}
+
+fn work_notice_for_job(job: &crate::InstallJob) -> WorkNotice {
+    let progress = match job.phase {
+        Phase::Downloading {
+            received,
+            total: Some(total),
+            ..
+        } if total > 0 => u16::try_from(received.saturating_mul(1000) / total)
+            .ok()
+            .map(|p| p.min(1000)),
+        _ => None,
+    };
+    WorkNotice {
+        title: format!("Installing {} {}", job.name, job.version),
+        text: phase_text(&job.phase),
+        progress,
+        transfer: true,
+    }
 }
 
 fn phase_text(phase: &Phase) -> String {
@@ -208,7 +274,7 @@ impl AppController {
             }
             let loaded = !matches!(s.settings, SettingsStatus::Loading);
             if loaded && nothing_to_ask && s.first_run == FirstRun::Permissions {
-                s.first_run = FirstRun::Done;
+                s.first_run = FirstRun::SetUp;
                 finished = Some(settings_of(s));
                 changed = true;
             }
@@ -217,6 +283,7 @@ impl AppController {
         if let Some(settings) = finished {
             tracing::info!(target: "pd::app", "first run: nothing to ask on this device");
             self.shared.save(Some(settings), None);
+            self.after_permissions();
         }
     }
 
@@ -233,7 +300,7 @@ impl AppController {
         let mut save = None;
         self.shared.update_if(|s| {
             if s.first_run == FirstRun::Permissions {
-                s.first_run = FirstRun::Done;
+                s.first_run = FirstRun::SetUp;
                 save = Some(settings_of(s));
                 true
             } else {
@@ -254,6 +321,7 @@ impl AppController {
                 if denied.is_empty() { "none".to_owned() } else { denied.join(", ") }
             );
             self.shared.save(Some(settings), None);
+            self.after_permissions();
         }
     }
 }

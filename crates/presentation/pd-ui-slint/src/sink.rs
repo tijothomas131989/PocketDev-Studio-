@@ -8,6 +8,7 @@ use pd_ports::SnapshotSink;
 use slint::SharedString;
 
 use crate::environments::EnvironmentsViewModel;
+use crate::guided::GuidedViewModel;
 use crate::navigation::RouteViewModel;
 use crate::permissions::PermissionsViewModel;
 use crate::self_check::SelfCheckViewModel;
@@ -17,7 +18,7 @@ use crate::ui::AppWindow;
 
 /// Everything derived from one snapshot, computed on the publishing thread so
 /// the UI thread only copies values into properties.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ScreenUpdate {
     self_check: SelfCheckViewModel,
     toolchains: ToolchainsViewModel,
@@ -25,6 +26,7 @@ pub(crate) struct ScreenUpdate {
     appearance: AppearanceViewModel,
     route: RouteViewModel,
     permissions: PermissionsViewModel,
+    guided: GuidedViewModel,
 }
 
 impl ScreenUpdate {
@@ -36,6 +38,7 @@ impl ScreenUpdate {
             appearance: AppearanceViewModel::present(snapshot),
             route: RouteViewModel::present(snapshot),
             permissions: PermissionsViewModel::present(snapshot),
+            guided: GuidedViewModel::present(snapshot),
         }
     }
 
@@ -47,6 +50,7 @@ impl ScreenUpdate {
         self.appearance.apply(window);
         self.route.apply(window);
         self.permissions.apply(window);
+        self.guided.apply(window);
         theme::animate_to(
             self.appearance.appearance,
             self.appearance.reduced_motion,

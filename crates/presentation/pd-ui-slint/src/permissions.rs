@@ -17,6 +17,8 @@ pub enum Gate {
     Splash,
     /// The first-run permissions, with Continue.
     Permissions,
+    /// The first-run set-up (U3), with "Set up later".
+    SetUp,
 }
 
 impl Gate {
@@ -25,6 +27,7 @@ impl Gate {
             Self::None => 0,
             Self::Splash => 1,
             Self::Permissions => 2,
+            Self::SetUp => 3,
         }
     }
 }
@@ -113,14 +116,20 @@ impl PermissionsViewModel {
             (n, a) if a == n => "All allowed".to_owned(),
             (n, a) => format!("{a} of {n} allowed"),
         };
-        let gate = if items.is_empty() {
-            Gate::None
-        } else if matches!(snapshot.settings, SettingsStatus::Loading) {
-            Gate::Splash
-        } else if snapshot.first_run == FirstRun::Permissions {
-            Gate::Permissions
+        let asks = !items.is_empty();
+        let sets_up = snapshot.guided.available;
+        let gate = if matches!(snapshot.settings, SettingsStatus::Loading) {
+            if asks || sets_up {
+                Gate::Splash
+            } else {
+                Gate::None
+            }
         } else {
-            Gate::None
+            match snapshot.first_run {
+                FirstRun::Permissions if asks => Gate::Permissions,
+                FirstRun::SetUp if sets_up => Gate::SetUp,
+                _ => Gate::None,
+            }
         };
         Self {
             items,
@@ -200,6 +209,15 @@ mod tests {
         assert_eq!(battery.tone, 1);
         // Child processes: optional, never counted.
         assert_eq!(vm.items[3].state, "Optional");
+
+        s.first_run = FirstRun::SetUp;
+        assert_eq!(
+            PermissionsViewModel::present(&s).gate,
+            Gate::None,
+            "nothing to set up"
+        );
+        s.guided.available = true;
+        assert_eq!(PermissionsViewModel::present(&s).gate, Gate::SetUp);
 
         s.first_run = FirstRun::Done;
         s.permissions = phone(PermissionState::Granted);

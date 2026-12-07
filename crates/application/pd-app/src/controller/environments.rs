@@ -7,18 +7,22 @@
 //! cannot be read (written by a newer version, say) is never written over:
 //! installs still work, but are not recorded, and Diagnostics says why.
 
+use std::future::Future;
 use std::sync::{Arc, PoisonError};
 
 use pd_core::Timestamp;
 use pd_install::{EnvId, EnvRecord, EnvRegistry, InstallRequest, Phase, Step};
-use pd_ports::{ExecutionEnvironment, GuestLauncher, InstallError, Installer, StorageError, boxed};
+use pd_ports::{
+    CancellationToken, ExecutionEnvironment, GuestLauncher, InstallError, Installer, StorageError,
+    boxed,
+};
 
 use super::{AppController, Shared};
 use crate::snapshot::{Environments, InstallJob, Offer};
 
 /// The catalogue for this device's architecture (empty where there is
 /// none).
-fn catalogue() -> Vec<InstallRequest> {
+pub(super) fn catalogue() -> Vec<InstallRequest> {
     pd_install::Arch::this_device().map_or_else(Vec::new, pd_install::catalogue)
 }
 
@@ -144,6 +148,7 @@ impl AppController {
             |s| !s.environments.available,
             |s| s.environments.available = true,
         );
+        self.refresh_guided();
     }
 
     /// Lets the app run installed environments on this device (proot), and
@@ -171,6 +176,7 @@ impl AppController {
             },
         );
         self.apply_default(false);
+        self.refresh_guided();
     }
 
     /// Installs the catalogue's `id`, where it is offered.
@@ -226,12 +232,32 @@ impl AppController {
     }
 
     pub(super) fn start_install(&self, request: InstallRequest) {
+        let cancel = self.shared.ports.executor.shutdown_token().child_token();
+        if let Some(task) = self.install_task(request, cancel) {
+            self.shared.ports.executor.spawn(
+                "install",
+                boxed(async move {
+                    let _ = task.await;
+                }),
+            );
+        }
+    }
+
+    /// Starts installing `request`: the job appears at once; the returned
+    /// task does the work and records the result. `None` when there is no
+    /// installer or `request` is already being installed. `cancel` stops it
+    /// (as does [`AppCommand::CancelInstall`](super::AppCommand)).
+    pub(super) fn install_task(
+        &self,
+        request: InstallRequest,
+        cancel: CancellationToken,
+    ) -> Option<impl Future<Output = Result<(), String>> + Send + 'static> {
         let Some(installer) = self.installer() else {
             tracing::warn!(target: "pd::install", "{}: no installer on this device", request.id);
-            return;
+            return None;
         };
         let id = request.id.clone();
-        let cancel = {
+        {
             let mut installs = self
                 .shared
                 .installs
@@ -239,12 +265,10 @@ impl AppController {
                 .unwrap_or_else(PoisonError::into_inner);
             if installs.contains_key(&id) {
                 tracing::info!(target: "pd::install", "{id} is already being installed");
-                return;
+                return None;
             }
-            let token = self.shared.ports.executor.shutdown_token().child_token();
-            installs.insert(id.clone(), token.clone());
-            token
-        };
+            installs.insert(id.clone(), cancel.clone());
+        }
         let job = InstallJob {
             id: id.clone(),
             name: request.name.clone(),
@@ -271,53 +295,54 @@ impl AppController {
                 }
             });
         });
-        self.shared.ports.executor.spawn(
-            "install",
-            boxed(async move {
-                let result = installer.install(request.clone(), sink, cancel).await;
-                shared
-                    .installs
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .remove(&request.id);
-                match result {
-                    Ok(done) => {
-                        let record = installed_record(request, done, shared.ports.clock.now());
-                        let mut save = None;
-                        shared.update(|s| {
-                            let envs = &mut s.environments;
-                            let mut registry = registry_of(envs);
-                            registry.upsert(record);
-                            envs.installed = registry.iter().cloned().collect();
-                            // Only over a registry that was read (or absent).
-                            if envs.loaded {
-                                save = Some(registry.encode());
-                            }
-                        });
-                        if let Some(bytes) = save {
-                            shared.save_registry(bytes);
+        Some(async move {
+            let result = installer.install(request.clone(), sink, cancel).await;
+            shared
+                .installs
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .remove(&request.id);
+            match result {
+                Ok(done) => {
+                    let record = installed_record(request, done, shared.ports.clock.now());
+                    let mut save = None;
+                    shared.update(|s| {
+                        let envs = &mut s.environments;
+                        let mut registry = registry_of(envs);
+                        registry.upsert(record);
+                        envs.installed = registry.iter().cloned().collect();
+                        // Only over a registry that was read (or absent).
+                        if envs.loaded {
+                            save = Some(registry.encode());
                         }
+                    });
+                    if let Some(bytes) = save {
+                        shared.save_registry(bytes);
                     }
-                    // The installer reported its own final phase.
-                    Err(InstallError::Failed { .. } | InstallError::Cancelled { .. }) => {}
-                    Err(e) => {
-                        tracing::warn!(target: "pd::install", "{}: {e}", request.id);
-                        let reason = e.to_string();
-                        shared.update(|s| {
-                            if let Some(j) =
-                                s.environments.jobs.iter_mut().find(|j| j.id == request.id)
-                            {
-                                j.phase = Phase::Failed {
-                                    step: Step::Download,
-                                    reason,
-                                    rolled_back: true,
-                                };
-                            }
-                        });
-                    }
+                    Ok(())
                 }
-            }),
-        );
+                // The installer reported its own final phase.
+                Err(e @ (InstallError::Failed { .. } | InstallError::Cancelled { .. })) => {
+                    Err(e.to_string())
+                }
+                Err(e) => {
+                    tracing::warn!(target: "pd::install", "{}: {e}", request.id);
+                    let reason = e.to_string();
+                    let shown = reason.clone();
+                    shared.update(|s| {
+                        if let Some(j) = s.environments.jobs.iter_mut().find(|j| j.id == request.id)
+                        {
+                            j.phase = Phase::Failed {
+                                step: Step::Download,
+                                reason: shown,
+                                rolled_back: true,
+                            };
+                        }
+                    });
+                    Err(reason)
+                }
+            }
+        })
     }
 
     pub(super) fn cancel_install(&self, id: &EnvId) {

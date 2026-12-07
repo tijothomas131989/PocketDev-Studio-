@@ -29,6 +29,8 @@ pub enum FirstRun {
     /// Asking for notifications, background work and battery use.
     #[default]
     Permissions,
+    /// U3: installing Ubuntu and the developer tools, where the device can.
+    SetUp,
     /// Finished: the app opens on Home.
     Done,
 }
@@ -37,6 +39,7 @@ impl FirstRun {
     const fn slug(self) -> &'static str {
         match self {
             Self::Permissions => "permissions",
+            Self::SetUp => "setup",
             Self::Done => "done",
         }
     }
@@ -44,6 +47,7 @@ impl FirstRun {
     fn from_slug(slug: &str) -> Option<Self> {
         match slug {
             "permissions" => Some(Self::Permissions),
+            "setup" => Some(Self::SetUp),
             "done" => Some(Self::Done),
             _ => None,
         }

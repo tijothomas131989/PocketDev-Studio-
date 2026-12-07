@@ -1,0 +1,221 @@
+import { PocketDevTheme, PdMetrics, PdType } from "../theme/tokens.slint";
+import { BodyText, BusyIndicator, CaptionText, CardA, CardB, PrimaryButton, ProgressBar, SectionTitle } from "../theme/components.slint";
+import { Page } from "../shell/page.slint";
+
+// U3: Ubuntu and the Linux foundation, item by item. Each item is
+// downloaded, checked, installed, checked, configured and checked.
+
+export struct SetupRow {
+    name: string,
+    // 0 waiting, 1 running, 2 done, 3 failed.
+    status: int,
+    // "Step 2 of 6 · Checking the download", "Installed", "Waiting".
+    step: string,
+    // A check's output, the fix being tried, why it failed.
+    detail: string,
+    // "12.3 of 54.0 MB", or empty.
+    size: string,
+    // 0–1 while a size is known; -1 otherwise.
+    progress: float,
+    // What each finished step found, one per line.
+    results: string,
+}
+
+// The set-up's progress and its buttons: the first run's screen, and a
+// card on Environments.
+export component SetupCard inherits CardA {
+    in property <[SetupRow]> rows;
+    in property <string> summary;
+    // 0–1 over the whole set-up; -1 when it has not started.
+    in property <float> progress;
+    in property <string> status;
+    in property <bool> failed;
+    in property <bool> can-start;
+    in property <string> start-label: "Start set-up";
+    in property <bool> can-cancel;
+    callback start();
+    callback cancel();
+
+    accessible-role: groupbox;
+    accessible-label: "Set-up";
+    VerticalLayout {
+        padding: 12px;
+        spacing: 6px;
+        SectionTitle { text: "Ubuntu and developer tools"; }
+        Text {
+            text: root.status;
+            font-size: PdType.body;
+            wrap: word-wrap;
+            horizontal-alignment: center;
+            color: root.failed ? PocketDevTheme.status-error : PocketDevTheme.text-secondary;
+            accessible-role: text;
+        }
+        if root.progress >= 0: VerticalLayout {
+            spacing: 4px;
+            ProgressBar {
+                value: root.progress;
+                label: "Set-up progress";
+            }
+            CaptionText {
+                text: root.summary;
+                accessible-role: text;
+            }
+        }
+        for row in root.rows: VerticalLayout {
+            padding-top: 6px;
+            padding-bottom: 6px;
+            spacing: 2px;
+            HorizontalLayout {
+                spacing: 10px;
+                // Wide enough for the three busy dots.
+                Rectangle {
+                    width: 36px;
+                    if row.status == 1: BusyIndicator {
+                        width: 36px;
+                        height: 20px;
+                    }
+                    if row.status != 1: Text {
+                        width: 36px;
+                        horizontal-alignment: center;
+                        text: row.status == 2 ? "✓" : row.status == 3 ? "✕" : "○";
+                        font-size: PdType.body;
+                        font-weight: 700;
+                        vertical-alignment: center;
+                        color: row.status == 2 ? PocketDevTheme.status-success
+                            : row.status == 3 ? PocketDevTheme.status-error : PocketDevTheme.text-muted;
+                    }
+                }
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    accessible-role: text;
+                    accessible-label: row.name + ": " + row.step;
+                    Text {
+                        text: row.name;
+                        font-size: PdType.body;
+                        font-weight: 600;
+                        wrap: word-wrap;
+                        horizontal-alignment: left;
+                        color: row.status == 0 ? PocketDevTheme.text-muted : PocketDevTheme.text-primary;
+                    }
+                    Text {
+                        text: row.step;
+                        font-size: PdType.caption;
+                        wrap: word-wrap;
+                        horizontal-alignment: left;
+                        color: PocketDevTheme.text-secondary;
+                    }
+                }
+                if row.size != "": Text {
+                    text: row.size;
+                    font-size: PdType.caption;
+                    font-weight: 600;
+                    vertical-alignment: center;
+                    color: PocketDevTheme.text-secondary;
+                    accessible-role: text;
+                }
+            }
+            if row.progress >= 0: ProgressBar {
+                value: row.progress;
+                label: row.name + " progress";
+            }
+            if row.detail != "": Text {
+                text: row.detail;
+                font-size: PdType.caption;
+                wrap: word-wrap;
+                horizontal-alignment: left;
+                color: row.status == 3 ? PocketDevTheme.status-error : PocketDevTheme.text-secondary;
+                accessible-role: text;
+            }
+            if row.results != "" && row.status != 0: Text {
+                text: row.results;
+                font-size: PdType.caption;
+                wrap: word-wrap;
+                horizontal-alignment: left;
+                color: PocketDevTheme.text-muted;
+                accessible-role: text;
+            }
+        }
+        HorizontalLayout {
+            alignment: center;
+            spacing: 8px;
+            padding-top: 4px;
+            if root.can-start: PrimaryButton {
+                text: root.start-label;
+                clicked => { root.start(); }
+            }
+            if root.can-cancel: PrimaryButton {
+                text: "Cancel";
+                clicked => { root.cancel(); }
+            }
+        }
+    }
+}
+
+// The first run's set-up screen: the card, and "Set up later".
+export component SetupScreen inherits Page {
+    in property <[SetupRow]> rows;
+    in property <string> summary;
+    in property <float> progress;
+    in property <string> status;
+    in property <bool> failed;
+    in property <bool> can-start;
+    in property <string> start-label;
+    in property <bool> can-cancel;
+    callback start();
+    callback cancel();
+    callback later();
+
+    CardB {
+        VerticalLayout {
+            padding: 16px;
+            spacing: 6px;
+            Text {
+                text: "Setting up your workspace";
+                font-size: PdType.heading;
+                font-weight: 700;
+                wrap: word-wrap;
+                horizontal-alignment: center;
+                color: PocketDevTheme.text-heading;
+                accessible-role: text;
+            }
+            BodyText {
+                text: "Ubuntu 24.04, then C and C++, Python, Java and Node.js, all in one Linux system. Each is downloaded, checked, installed, checked and set up. It keeps going in the background.";
+                accessible-role: text;
+            }
+        }
+    }
+    SetupCard {
+        rows: root.rows;
+        summary: root.summary;
+        progress: root.progress;
+        status: root.status;
+        failed: root.failed;
+        can-start: root.can-start;
+        start-label: root.start-label;
+        can-cancel: root.can-cancel;
+        start => { root.start(); }
+        cancel => { root.cancel(); }
+    }
+    Rectangle {
+        min-height: max(PdMetrics.touch-target, 40px);
+        accessible-role: button;
+        accessible-label: "Set up later";
+        accessible-action-default => { root.later(); }
+        Text {
+            text: "Set up later";
+            font-size: PdType.body;
+            font-weight: 600;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            color: PocketDevTheme.accent-text;
+            accessible-role: none;
+        }
+        TouchArea {
+            clicked => { root.later(); }
+        }
+    }
+    CaptionText {
+        text: "You can set it up any time from Settings, Environments.";
+        accessible-role: text;
+    }
+}
