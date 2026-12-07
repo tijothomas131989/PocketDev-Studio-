@@ -54,6 +54,15 @@ pub fn run(data_dir: PathBuf) -> Result<(), Box<dyn std::error::Error>> {
     let check_dir = data_dir.clone();
     let store = Arc::new(pd_storage::open_app_store(data_dir, vault));
 
+    // U2: the first-run permissions and the foreground service that keeps
+    // installs and terminals running in the background.
+    #[cfg(target_os = "android")]
+    let device = {
+        pd_platform_android::log_last_exit();
+        Arc::new(pd_platform_android::AndroidDevice::new(
+            ACTIVITY.load(std::sync::atomic::Ordering::Acquire),
+        ))
+    };
     #[cfg_attr(not(target_os = "android"), allow(unused_variables))]
     let (window, controller) = pd_ui_slint::launch(|ui| {
         let controller = AppController::new(AppPorts {
@@ -78,20 +87,15 @@ pub fn run(data_dir: PathBuf) -> Result<(), Box<dyn std::error::Error>> {
                 Arc::new(StorageProbe { store }),
             ],
         });
-        // U2: the first-run permissions and the foreground service that
-        // keeps installs and terminals running in the background. Before
-        // the saved settings are read, so a first run is not skipped as
-        // having nothing to ask.
+        // Before the saved settings are read, so a first run is not
+        // skipped as having nothing to ask.
         #[cfg(target_os = "android")]
-        {
-            pd_platform_android::log_last_exit();
-            let device = Arc::new(pd_platform_android::AndroidDevice::new(
-                ACTIVITY.load(std::sync::atomic::Ordering::Acquire),
-            ));
-            controller.attach_device(device.clone(), device);
-        }
+        controller.attach_device(device.clone(), device.clone());
         controller
     })?;
+    // Back on Home sends the app to the background instead of closing it.
+    #[cfg(target_os = "android")]
+    window.on_minimize_app(move || device.move_to_back());
     // Android: the system shell, running from the app's own folder (Stage
     // 1.3). The Ubuntu rootfs through proot comes with Stage 4. iOS has no
     // local terminal; the workspace keeps its demo there.
@@ -214,4 +218,9 @@ fn android_main(app: slint::android::AndroidApp) {
             tracing::error!(target: "pd::app", "startup failed: {e}");
         }
     }
+    // The activity is gone (its event loop ended). Android may keep this
+    // process and start the activity in it again, but Slint and the app's
+    // services start once per process: end it, so the next launch starts
+    // fresh instead of hanging on a blank screen.
+    std::process::exit(0);
 }

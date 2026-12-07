@@ -100,6 +100,20 @@ public final class PocketDevBridge {
     }
 
     /**
+     * Back on Home: the app goes to the background, as Home would, instead
+     * of closing; terminals and installs keep running.
+     */
+    public static void moveToBack(final Activity activity) {
+        MAIN.post(
+                new Runnable() {
+                    @Override
+                    public void run() {
+                        activity.moveTaskToBack(true);
+                    }
+                });
+    }
+
+    /**
      * Why the app's last process ended, when it crashed, was killed for not
      * answering, or failed to start; "" otherwise or before Android 11. The
      * app logs it at start, so a crash on a phone shows in Diagnostics.

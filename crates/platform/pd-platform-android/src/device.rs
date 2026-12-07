@@ -54,6 +54,30 @@ impl AndroidDevice {
             .flatten();
         Self { activity }
     }
+
+    /// Sends the app to the background (Back on Home), keeping its work
+    /// running.
+    pub fn move_to_back(&self) {
+        let Some(activity) = &self.activity else {
+            return;
+        };
+        let result = with_env(|env| {
+            let class = bridge(env, &context())?;
+            jtry!(
+                env,
+                env.call_static_method(
+                    &class,
+                    "moveToBack",
+                    "(Landroid/app/Activity;)V",
+                    &[JValue::Object(activity.as_obj())],
+                )
+            );
+            Ok(())
+        });
+        if let Err(e) = result {
+            tracing::warn!(target: "pd::android", "cannot go to the background: {e}");
+        }
+    }
 }
 
 /// Logs why the app's last process ended, when it crashed, stopped

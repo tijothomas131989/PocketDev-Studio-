@@ -2182,3 +2182,31 @@ clippy with its `cfg` pointed at Linux.
   abort message, and shows in Diagnostics → Logs.
 - **The emulator smoke test** now also fails when the app does not stay up for 20 s
   after the self-check.
+
+### U2 fix 3 — Back, reopening, and proot in the release APK
+
+- **Reported from a phone (`apk-11`):**
+  - After Back, the app could not be opened again until it was force-stopped.
+  - The log said "this APK has no proot".
+- **Back:**
+  - Back closed the activity, but Android kept the process.
+  - On the next launch, `android_main` ran again in that process, where Slint cannot
+    start a second time, and the screen hung.
+- **Fix:**
+  - The window catches Back first (`capture-key-pressed` on a FocusScope around all
+    content). Back closes a sheet, then opens the page's parent, then Home.
+  - Back on Home, or in the first run, moves the app to the background
+    (`moveTaskToBack`) instead of closing it, so terminals and installs keep running.
+  - If the activity is destroyed anyway, the process ends after the event loop, so
+    the next launch starts fresh.
+- **proot:**
+  - The release workflow ("Android APK") never built proot; only the CI's emulator
+    APK did.
+  - It now builds proot and talloc from the same pinned sources for each ABI it
+    packages.
+  - The job fails if the APK lacks `libproot.so`.
+- **Tests:**
+  - a UI test, `tests/back_button.rs`: parent, Home, then background; it also covers
+    a page opened from the bottom bar;
+  - the emulator smoke test now presses Back, opens the app again, and checks that
+    the same process is back in front.

@@ -189,6 +189,7 @@ export component AppWindow inherits Window {
     init => {
         PdLayout.size-class = root.size-class;
         PdType.platform-body = root.platform-rem;
+        back-scope.focus();
     }
     changed size-class => {
         PdLayout.size-class = root.size-class;
@@ -200,6 +201,42 @@ export component AppWindow inherits Window {
     changed route => {
         root.quick-actions-open = false;
         root.add-open = false;
+        // The page that had the focus is gone: Back must still arrive. A
+        // navigation item keeps its focus (arrow keys go on from there),
+        // and it is inside the Back handler too.
+        if !root.nav-focused {
+            back-scope.focus();
+        }
+        root.nav-focused = false;
+    }
+    // The route is changing from a navigation item, which has the focus.
+    private property <bool> nav-focused;
+    function navigate-from-bar(i: int) {
+        root.nav-focused = true;
+        root.navigate(i);
+    }
+
+    // Android's Back (and Escape on a keyboard): close a sheet, else open the
+    // page's parent, else Home; on Home (and in the first run, which keeps
+    // working in the background) the app goes to the background instead of
+    // closing. Unhandled, Android would finish the activity.
+    callback minimize-app();
+    public function go-back() -> bool {
+        if root.quick-actions-open || root.add-open {
+            root.quick-actions-open = false;
+            root.add-open = false;
+            return true;
+        }
+        if root.first-run-gate == 0 && root.back-route >= 0 {
+            root.navigate(root.back-route);
+            return true;
+        }
+        if root.first-run-gate == 0 && root.route != PdRoute.home {
+            root.navigate(PdRoute.home);
+            return true;
+        }
+        root.minimize-app();
+        return true;
     }
 
     // Safe area: space the system's bars (Android's status and navigation
@@ -240,263 +277,271 @@ export component AppWindow inherits Window {
         accessible-role: none;
     }
 
-    VerticalLayout {
-        // Hidden (and out of the accessibility tree) behind the first run.
-        visible: root.first-run-gate == 0;
-        // Sideways (landscape) the system bars sit at the sides; without a
-        // bottom navigation, the content keeps clear of the bottom one.
-        padding-left: root.insets.left;
-        padding-right: root.insets.right;
-        padding-bottom: PdLayout.uses-bottom-bar ? 0 : root.insets.bottom;
-        PocketDevTopBar {
-            inset-top: root.insets.top;
-            title: root.page-title;
-            // Back on a Settings page; otherwise the drawer's toggle.
-            has-leading: root.back-route >= 0 || PdLayout.uses-drawer;
-            leading-icon: root.back-route >= 0 ? PdIconName.back : PdIconName.menu;
-            leading-label: root.back-route >= 0 ? "Back"
-                : root.drawer-collapsed ? "Expand navigation" : "Collapse navigation";
-            leading-clicked => {
-                if root.back-route >= 0 {
-                    root.navigate(root.back-route);
-                } else {
-                    root.drawer-collapsed = !root.drawer-collapsed;
-                }
+    back-scope := FocusScope {
+        capture-key-pressed(event) => {
+            if event.text == Key.Back {
+                return root.go-back() ? accept : reject;
             }
-            has-trailing: true;
-            trailing-icon: PdIconName.more;
-            trailing-label: "Quick actions";
-            trailing-clicked => { root.quick-actions-open = true; }
+            reject
         }
-        HorizontalLayout {
-            if PdLayout.uses-rail: PocketDevNavigationRail {
+        VerticalLayout {
+            // Hidden (and out of the accessibility tree) behind the first run.
+            visible: root.first-run-gate == 0;
+            // Sideways (landscape) the system bars sit at the sides; without a
+            // bottom navigation, the content keeps clear of the bottom one.
+            padding-left: root.insets.left;
+            padding-right: root.insets.right;
+            padding-bottom: PdLayout.uses-bottom-bar ? 0 : root.insets.bottom;
+            PocketDevTopBar {
+                inset-top: root.insets.top;
+                title: root.page-title;
+                // Back on a Settings page; otherwise the drawer's toggle.
+                has-leading: root.back-route >= 0 || PdLayout.uses-drawer;
+                leading-icon: root.back-route >= 0 ? PdIconName.back : PdIconName.menu;
+                leading-label: root.back-route >= 0 ? "Back"
+                    : root.drawer-collapsed ? "Expand navigation" : "Collapse navigation";
+                leading-clicked => {
+                    if root.back-route >= 0 {
+                        root.navigate(root.back-route);
+                    } else {
+                        root.drawer-collapsed = !root.drawer-collapsed;
+                    }
+                }
+                has-trailing: true;
+                trailing-icon: PdIconName.more;
+                trailing-label: "Quick actions";
+                trailing-clicked => { root.quick-actions-open = true; }
+            }
+            HorizontalLayout {
+                if PdLayout.uses-rail: PocketDevNavigationRail {
+                    destinations: root.destinations;
+                    current: root.destination;
+                    navigate(i) => { root.navigate-from-bar(i); }
+                    add => { root.add-open = true; }
+                }
+                if PdLayout.uses-drawer: PocketDevNavigationDrawer {
+                    destinations: root.destinations;
+                    current: root.destination;
+                    collapsed: root.drawer-collapsed;
+                    navigate(i) => { root.navigate-from-bar(i); }
+                    add => { root.add-open = true; }
+                }
+                // The content area: the same element at every size class.
+                content := Rectangle {
+                    horizontal-stretch: 1;
+                    accessible-role: groupbox;
+                    accessible-label: "Content";
+                    if root.route == PdRoute.home: HomeScreen {
+                        app-version: root.app-version;
+                        platform-name: root.platform-name;
+                        milestone: root.milestone;
+                        environments-summary: root.environments-summary;
+                        runtimes-summary: root.runtimes-summary;
+                        navigate(i) => { root.navigate(i); }
+                    }
+                    if root.route == PdRoute.projects: ComingScreen {
+                        icon: PdIconName.folder;
+                        heading: "Projects";
+                        description: "Open a folder or clone a Git repository, then edit, build and run it in any environment.";
+                        stage: "Comes with the editor and Git stages.";
+                    }
+                    if root.route == PdRoute.chat: ComingScreen {
+                        icon: PdIconName.chat;
+                        heading: "Chat";
+                        description: "Ask the on-device assistant about your code, errors and terminal output.";
+                        stage: "Comes with the assistant stages.";
+                    }
+                    if root.route == PdRoute.terminal: WorkspaceScreen {
+                        window-width: root.width;
+                        terminal-rows: root.terminal-rows;
+                        terminal-cell-height: root.terminal-cell-height;
+                        terminal-text: root.terminal-text;
+                        terminal-grid-resized(w, h) => { root.terminal-grid-resized(w, h); }
+                        terminal-key(text, ctrl, alt, shift, meta) => { root.terminal-key(text, ctrl, alt, shift, meta) }
+                        terminal-pointer(kind, button, x, y, mods, touch) => { root.terminal-pointer(kind, button, x, y, mods, touch); }
+                        terminal-scroll(rows, x, y, mods) => { root.terminal-scroll(rows, x, y, mods); }
+                        terminal-extra-keys: root.terminal-extra-keys;
+                        terminal-ctrl-latched: root.terminal-ctrl-latched;
+                        terminal-alt-latched: root.terminal-alt-latched;
+                        terminal-extra-key(id) => { root.terminal-extra-key(id); }
+                        terminal-tabs: root.terminal-tabs;
+                        terminal-can-open-tab: root.terminal-can-open-tab;
+                        terminal-tab-selected(i) => { root.terminal-tab-selected(i); }
+                        terminal-tab-closed(i) => { root.terminal-tab-closed(i); }
+                        terminal-new-tab => { root.terminal-new-tab(); }
+                        terminal-focus-changed(on) => { root.terminal-focus-changed(on); }
+                    }
+                    if root.route == PdRoute.notes: ComingScreen {
+                        icon: PdIconName.note;
+                        heading: "Notes";
+                        description: "Keep notes, snippets and checklists next to your projects.";
+                        stage: "Comes with the projects stages.";
+                    }
+                    if root.route == PdRoute.settings: SettingsScreen {
+                        environments-summary: root.environments-summary;
+                        runtimes-summary: root.runtimes-summary;
+                        health-summary: root.health-summary;
+                        permissions-summary: root.permissions-summary;
+                        appearance-title: root.appearance-title;
+                        app-version: root.app-version;
+                        navigate(i) => { root.navigate(i); }
+                    }
+                    if root.route == PdRoute.environments: EnvironmentsScreen {
+                        setup-available: root.setup-available;
+                        setup-rows: root.setup-rows;
+                        setup-summary: root.setup-summary;
+                        setup-progress: root.setup-progress;
+                        setup-status: root.setup-status;
+                        setup-failed: root.setup-failed;
+                        setup-can-start: root.setup-can-start;
+                        setup-start-label: root.setup-start-label;
+                        setup-can-cancel: root.setup-can-cancel;
+                        start-setup => { root.start-setup(); }
+                        cancel-setup => { root.cancel-setup(); }
+                        environments-status: root.environments-status;
+                        environments: root.environments;
+                        environment-action(i) => { root.environment-action(i); }
+                        environment-open(i) => { root.environment-open(i); }
+                        environment-default(i) => { root.environment-default(i); }
+                    }
+                    if root.route == PdRoute.runtimes: RuntimesScreen {
+                        toolchains-status: root.toolchains-status;
+                        toolchains: root.toolchains;
+                        toolchains-busy: root.toolchains-busy;
+                        toolchains-can-scan: root.toolchains-can-scan;
+                        scan-toolchains => { root.scan-toolchains(); }
+                    }
+                    if root.route == PdRoute.health: DiagnosticsScreen {
+                        capabilities: root.capabilities;
+                        self-check-status: root.self-check-status;
+                        self-check-running: root.self-check-running;
+                        checks: root.checks;
+                        incidents: root.incidents;
+                        sessions: root.sessions;
+                        report-status: root.report-status;
+                        report-busy: root.report-busy;
+                        run-self-check => { root.run-self-check(); }
+                        copy-report => { root.copy-report(); }
+                        export-report => { root.export-report(); }
+                        tab <=> root.diagnostics-tab;
+                        tab-selected(i) => { root.diagnostics-tab-selected(i); }
+                        log-levels: root.log-levels;
+                        log-areas: root.log-areas;
+                        log-lines: root.log-lines;
+                        log-status: root.log-status;
+                        log-search <=> root.log-search;
+                        log-copy-status: root.log-copy-status;
+                        log-copy-busy: root.log-copy-busy;
+                        log-level-selected(i) => { root.log-level-selected(i); }
+                        log-area-selected(i) => { root.log-area-selected(i); }
+                        log-search-edited(t) => { root.log-search-edited(t); }
+                        copy-logs => { root.copy-logs(); }
+                    }
+                    if root.route == PdRoute.themes: AppearanceScreen {
+                        appearance-title: root.appearance-title;
+                        dark-mode: root.dark-mode;
+                        reduced-motion: root.reduced-motion;
+                        families-top: root.families-top;
+                        families-bottom: root.families-bottom;
+                        select-family(i) => { root.select-family(i); }
+                        set-dark-mode(on) => { root.set-dark-mode(on); }
+                        set-reduced-motion(on) => { root.set-reduced-motion(on); }
+                        settings-status: root.settings-status;
+                    }
+                    if root.route == PdRoute.permissions: PermissionsScreen {
+                        rows: root.permission-rows;
+                        summary: root.permissions-summary;
+                        request(kind) => { root.request-permission(kind); }
+                    }
+                    if root.route == PdRoute.about: AboutScreen {
+                        app-version: root.app-version;
+                        platform-name: root.platform-name;
+                        window-width: root.width;
+                        tap-count <=> root.tap-count;
+                        draft-text <=> root.draft-text;
+                    }
+                }
+            }
+            if PdLayout.uses-bottom-bar: PocketDevBottomNavigation {
                 destinations: root.destinations;
                 current: root.destination;
-                navigate(i) => { root.navigate(i); }
+                widest-label: root.widest-label;
+                inset-bottom: root.insets.bottom;
+                navigate(i) => { root.navigate-from-bar(i); }
                 add => { root.add-open = true; }
             }
-            if PdLayout.uses-drawer: PocketDevNavigationDrawer {
-                destinations: root.destinations;
-                current: root.destination;
-                collapsed: root.drawer-collapsed;
-                navigate(i) => { root.navigate(i); }
-                add => { root.add-open = true; }
-            }
-            // The content area: the same element at every size class.
-            content := Rectangle {
-                horizontal-stretch: 1;
-                accessible-role: groupbox;
-                accessible-label: "Content";
-                if root.route == PdRoute.home: HomeScreen {
-                    app-version: root.app-version;
-                    platform-name: root.platform-name;
-                    milestone: root.milestone;
-                    environments-summary: root.environments-summary;
-                    runtimes-summary: root.runtimes-summary;
-                    navigate(i) => { root.navigate(i); }
-                }
-                if root.route == PdRoute.projects: ComingScreen {
-                    icon: PdIconName.folder;
-                    heading: "Projects";
-                    description: "Open a folder or clone a Git repository, then edit, build and run it in any environment.";
-                    stage: "Comes with the editor and Git stages.";
-                }
-                if root.route == PdRoute.chat: ComingScreen {
-                    icon: PdIconName.chat;
-                    heading: "Chat";
-                    description: "Ask the on-device assistant about your code, errors and terminal output.";
-                    stage: "Comes with the assistant stages.";
-                }
-                if root.route == PdRoute.terminal: WorkspaceScreen {
-                    window-width: root.width;
-                    terminal-rows: root.terminal-rows;
-                    terminal-cell-height: root.terminal-cell-height;
-                    terminal-text: root.terminal-text;
-                    terminal-grid-resized(w, h) => { root.terminal-grid-resized(w, h); }
-                    terminal-key(text, ctrl, alt, shift, meta) => { root.terminal-key(text, ctrl, alt, shift, meta) }
-                    terminal-pointer(kind, button, x, y, mods, touch) => { root.terminal-pointer(kind, button, x, y, mods, touch); }
-                    terminal-scroll(rows, x, y, mods) => { root.terminal-scroll(rows, x, y, mods); }
-                    terminal-extra-keys: root.terminal-extra-keys;
-                    terminal-ctrl-latched: root.terminal-ctrl-latched;
-                    terminal-alt-latched: root.terminal-alt-latched;
-                    terminal-extra-key(id) => { root.terminal-extra-key(id); }
-                    terminal-tabs: root.terminal-tabs;
-                    terminal-can-open-tab: root.terminal-can-open-tab;
-                    terminal-tab-selected(i) => { root.terminal-tab-selected(i); }
-                    terminal-tab-closed(i) => { root.terminal-tab-closed(i); }
-                    terminal-new-tab => { root.terminal-new-tab(); }
-                    terminal-focus-changed(on) => { root.terminal-focus-changed(on); }
-                }
-                if root.route == PdRoute.notes: ComingScreen {
-                    icon: PdIconName.note;
-                    heading: "Notes";
-                    description: "Keep notes, snippets and checklists next to your projects.";
-                    stage: "Comes with the projects stages.";
-                }
-                if root.route == PdRoute.settings: SettingsScreen {
-                    environments-summary: root.environments-summary;
-                    runtimes-summary: root.runtimes-summary;
-                    health-summary: root.health-summary;
-                    permissions-summary: root.permissions-summary;
-                    appearance-title: root.appearance-title;
-                    app-version: root.app-version;
-                    navigate(i) => { root.navigate(i); }
-                }
-                if root.route == PdRoute.environments: EnvironmentsScreen {
-                    setup-available: root.setup-available;
-                    setup-rows: root.setup-rows;
-                    setup-summary: root.setup-summary;
-                    setup-progress: root.setup-progress;
-                    setup-status: root.setup-status;
-                    setup-failed: root.setup-failed;
-                    setup-can-start: root.setup-can-start;
-                    setup-start-label: root.setup-start-label;
-                    setup-can-cancel: root.setup-can-cancel;
-                    start-setup => { root.start-setup(); }
-                    cancel-setup => { root.cancel-setup(); }
-                    environments-status: root.environments-status;
-                    environments: root.environments;
-                    environment-action(i) => { root.environment-action(i); }
-                    environment-open(i) => { root.environment-open(i); }
-                    environment-default(i) => { root.environment-default(i); }
-                }
-                if root.route == PdRoute.runtimes: RuntimesScreen {
-                    toolchains-status: root.toolchains-status;
-                    toolchains: root.toolchains;
-                    toolchains-busy: root.toolchains-busy;
-                    toolchains-can-scan: root.toolchains-can-scan;
-                    scan-toolchains => { root.scan-toolchains(); }
-                }
-                if root.route == PdRoute.health: DiagnosticsScreen {
-                    capabilities: root.capabilities;
-                    self-check-status: root.self-check-status;
-                    self-check-running: root.self-check-running;
-                    checks: root.checks;
-                    incidents: root.incidents;
-                    sessions: root.sessions;
-                    report-status: root.report-status;
-                    report-busy: root.report-busy;
-                    run-self-check => { root.run-self-check(); }
-                    copy-report => { root.copy-report(); }
-                    export-report => { root.export-report(); }
-                    tab <=> root.diagnostics-tab;
-                    tab-selected(i) => { root.diagnostics-tab-selected(i); }
-                    log-levels: root.log-levels;
-                    log-areas: root.log-areas;
-                    log-lines: root.log-lines;
-                    log-status: root.log-status;
-                    log-search <=> root.log-search;
-                    log-copy-status: root.log-copy-status;
-                    log-copy-busy: root.log-copy-busy;
-                    log-level-selected(i) => { root.log-level-selected(i); }
-                    log-area-selected(i) => { root.log-area-selected(i); }
-                    log-search-edited(t) => { root.log-search-edited(t); }
-                    copy-logs => { root.copy-logs(); }
-                }
-                if root.route == PdRoute.themes: AppearanceScreen {
-                    appearance-title: root.appearance-title;
-                    dark-mode: root.dark-mode;
-                    reduced-motion: root.reduced-motion;
-                    families-top: root.families-top;
-                    families-bottom: root.families-bottom;
-                    select-family(i) => { root.select-family(i); }
-                    set-dark-mode(on) => { root.set-dark-mode(on); }
-                    set-reduced-motion(on) => { root.set-reduced-motion(on); }
-                    settings-status: root.settings-status;
-                }
-                if root.route == PdRoute.permissions: PermissionsScreen {
+        }
+
+        if root.first-run-gate == 1: SplashScreen {
+            width: root.width;
+            height: root.height;
+        }
+        if root.first-run-gate == 2: Rectangle {
+            background: PdBrush.background;
+            VerticalLayout {
+                padding-top: root.insets.top;
+                padding-bottom: root.insets.bottom;
+                padding-left: root.insets.left;
+                padding-right: root.insets.right;
+                PermissionsScreen {
+                    first-run: true;
                     rows: root.permission-rows;
                     summary: root.permissions-summary;
                     request(kind) => { root.request-permission(kind); }
-                }
-                if root.route == PdRoute.about: AboutScreen {
-                    app-version: root.app-version;
-                    platform-name: root.platform-name;
-                    window-width: root.width;
-                    tap-count <=> root.tap-count;
-                    draft-text <=> root.draft-text;
+                    finish => { root.finish-permissions(); }
                 }
             }
         }
-        if PdLayout.uses-bottom-bar: PocketDevBottomNavigation {
-            destinations: root.destinations;
-            current: root.destination;
-            widest-label: root.widest-label;
+
+        if root.first-run-gate == 3: Rectangle {
+            background: PdBrush.background;
+            VerticalLayout {
+                padding-top: root.insets.top;
+                padding-bottom: root.insets.bottom;
+                padding-left: root.insets.left;
+                padding-right: root.insets.right;
+                SetupScreen {
+                    rows: root.setup-rows;
+                    summary: root.setup-summary;
+                    progress: root.setup-progress;
+                    status: root.setup-status;
+                    failed: root.setup-failed;
+                    can-start: root.setup-can-start;
+                    start-label: root.setup-start-label;
+                    can-cancel: root.setup-can-cancel;
+                    start => { root.start-setup(); }
+                    cancel => { root.cancel-setup(); }
+                    later => { root.setup-later(); }
+                }
+            }
+        }
+
+        if root.quick-actions-open: QuickActionsSheet {
+            width: root.width;
+            height: root.height;
+            dark-mode: root.dark-mode;
+            inset-top: root.insets.top;
             inset-bottom: root.insets.bottom;
-            navigate(i) => { root.navigate(i); }
-            add => { root.add-open = true; }
+            close => { root.quick-actions-open = false; }
+            toggle-dark-mode => { root.set-dark-mode(!root.dark-mode); }
+            run-self-check => { root.run-self-check(); }
+            open-about => { root.navigate(PdRoute.about); }
         }
-    }
 
-    if root.first-run-gate == 1: SplashScreen {
-        width: root.width;
-        height: root.height;
-    }
-    if root.first-run-gate == 2: Rectangle {
-        background: PdBrush.background;
-        VerticalLayout {
-            padding-top: root.insets.top;
-            padding-bottom: root.insets.bottom;
-            padding-left: root.insets.left;
-            padding-right: root.insets.right;
-            PermissionsScreen {
-                first-run: true;
-                rows: root.permission-rows;
-                summary: root.permissions-summary;
-                request(kind) => { root.request-permission(kind); }
-                finish => { root.finish-permissions(); }
+        if root.add-open: AddSheet {
+            width: root.width;
+            height: root.height;
+            inset-top: root.insets.top;
+            inset-bottom: root.insets.bottom;
+            close => { root.add-open = false; }
+            new-terminal => {
+                root.navigate(PdRoute.terminal);
+                root.terminal-new-tab();
             }
+            install-environment => { root.navigate(PdRoute.environments); }
+            install-runtime => { root.navigate(PdRoute.runtimes); }
+            // U5 brings the import sheet; until then, the terminal.
+            import-script => { root.navigate(PdRoute.terminal); }
         }
-    }
-
-    if root.first-run-gate == 3: Rectangle {
-        background: PdBrush.background;
-        VerticalLayout {
-            padding-top: root.insets.top;
-            padding-bottom: root.insets.bottom;
-            padding-left: root.insets.left;
-            padding-right: root.insets.right;
-            SetupScreen {
-                rows: root.setup-rows;
-                summary: root.setup-summary;
-                progress: root.setup-progress;
-                status: root.setup-status;
-                failed: root.setup-failed;
-                can-start: root.setup-can-start;
-                start-label: root.setup-start-label;
-                can-cancel: root.setup-can-cancel;
-                start => { root.start-setup(); }
-                cancel => { root.cancel-setup(); }
-                later => { root.setup-later(); }
-            }
-        }
-    }
-
-    if root.quick-actions-open: QuickActionsSheet {
-        width: root.width;
-        height: root.height;
-        dark-mode: root.dark-mode;
-        inset-top: root.insets.top;
-        inset-bottom: root.insets.bottom;
-        close => { root.quick-actions-open = false; }
-        toggle-dark-mode => { root.set-dark-mode(!root.dark-mode); }
-        run-self-check => { root.run-self-check(); }
-        open-about => { root.navigate(PdRoute.about); }
-    }
-
-    if root.add-open: AddSheet {
-        width: root.width;
-        height: root.height;
-        inset-top: root.insets.top;
-        inset-bottom: root.insets.bottom;
-        close => { root.add-open = false; }
-        new-terminal => {
-            root.navigate(PdRoute.terminal);
-            root.terminal-new-tab();
-        }
-        install-environment => { root.navigate(PdRoute.environments); }
-        install-runtime => { root.navigate(PdRoute.runtimes); }
-        // U5 brings the import sheet; until then, the terminal.
-        import-script => { root.navigate(PdRoute.terminal); }
     }
 }

@@ -81,6 +81,28 @@ grep -q "Encrypted storage: PASS" "$OUT/android-run-1.log"
 grep -q "key: Android Keystore" "$OUT/android-run-1.log"
 grep -q "settings restored (first run: defaults)" "$OUT/android-run-1.log"
 
+# Back, then open again: the app goes to the background (same process),
+# and comes back to the front instead of hanging on a blank screen.
+before="$(adb shell pidof "$PKG" | tr -d '\r')"
+adb shell input keyevent KEYCODE_BACK
+sleep 3
+after="$(adb shell pidof "$PKG" | tr -d '\r' || true)"
+echo "Back: pid $before, then '$after'"
+adb shell am start -W -n "$PKG/$ACTIVITY"
+sleep 5
+again="$(adb shell pidof "$PKG" | tr -d '\r' || true)"
+resumed="$(adb shell dumpsys activity activities | grep -E "mResumedActivity|topResumedActivity" | head -n 2 || true)"
+echo "reopened: pid '$again'; $resumed"
+if [ -z "$again" ] || ! grep -q "$PKG" <<<"$resumed"; then
+  echo "the app did not come back after Back" >&2
+  adb logcat -d -b crash | tail -n 60 || true
+  exit 1
+fi
+if [ -n "$after" ] && [ "$again" != "$before" ]; then
+  echo "the app restarted instead of coming back to the front" >&2
+  exit 1
+fi
+
 adb shell am force-stop "$PKG"
 launch 2
 grep -q "Encrypted storage: PASS" "$OUT/android-run-2.log"

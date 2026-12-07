@@ -47,9 +47,11 @@ jobs:
           if [ "${{ inputs.include_x86_64 }}" = "true" ]; then
             echo "CARGO_NDK_TARGETS=-t arm64-v8a -t x86_64" >> "$GITHUB_ENV"
             echo "RUST_TARGETS=aarch64-linux-android x86_64-linux-android" >> "$GITHUB_ENV"
+            echo "ABIS=arm64-v8a x86_64" >> "$GITHUB_ENV"
           else
             echo "CARGO_NDK_TARGETS=-t arm64-v8a" >> "$GITHUB_ENV"
             echo "RUST_TARGETS=aarch64-linux-android" >> "$GITHUB_ENV"
+            echo "ABIS=arm64-v8a" >> "$GITHUB_ENV"
           fi
 
       - run: rustup target add $RUST_TARGETS
@@ -69,9 +71,24 @@ jobs:
             -o platforms/android/app/src/main/jniLibs \
             build -p pocketdev-mobile --lib --release
 
+      # Ubuntu and every Linux tool run through proot: without it the app
+      # cannot install or open an environment ("this APK has no proot").
+      # The same pinned sources as the CI's emulator APK (Stage 4.3).
+      - name: Build proot and talloc from pinned sources
+        run: |
+          export ANDROID_NDK_HOME="$ANDROID_NDK_LATEST_HOME"
+          JNI=platforms/android/app/src/main/jniLibs
+          for abi in $ABIS; do
+            bash platforms/android/build-proot.sh "$abi" "$JNI"
+            test -f "$JNI/$abi/libproot.so" || { echo "no proot for $abi"; exit 1; }
+          done
+          ls -l "$JNI"/*/libproot*.so
+
       - name: Package APK
         working-directory: platforms/android
-        run: ./gradlew --no-daemon assembleDebug
+        run: |
+          # One retry after a pause, for a rate-limited repository.
+          ./gradlew --no-daemon assembleDebug || { sleep 60; ./gradlew --no-daemon assembleDebug; }
 
       - name: Name the APK
         id: apk
@@ -79,6 +96,10 @@ jobs:
           SHA="$(git rev-parse --short HEAD)"
           NAME="PocketDev-Studio-${SHA}-debug.apk"
           cp platforms/android/app/build/outputs/apk/debug/app-debug.apk "$NAME"
+          # The packaged APK must carry proot for every ABI it was built for.
+          for abi in $ABIS; do
+            unzip -l "$NAME" | grep -q "lib/$abi/libproot.so" || { echo "the APK has no proot for $abi"; exit 1; }
+          done
           echo "name=$NAME" >> "$GITHUB_OUTPUT"
           echo "sha=$SHA" >> "$GITHUB_OUTPUT"
           ls -lh "$NAME"
