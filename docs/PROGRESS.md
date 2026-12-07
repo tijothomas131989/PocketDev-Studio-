@@ -1736,3 +1736,76 @@ checked with clippy by building it once as Linux (the files restored afterwards)
 - The guest's host name is the device's (`vm` on the desktop; not yet checked on Android):
   proot cannot change what `uname` reports.
 - Separate Play and full distribution channels (Part 4 of the plan) are not set up yet.
+
+## Stage 6: Linux foundation
+
+The plan gives this stage only its name (Part 4: "PRoot → Ubuntu → Linux Foundation") and
+says it registers into the Toolchain Registry. Read here as: the developer tools a fresh
+Ubuntu needs, installed from inside the app, and found by the Runtime Manager.
+
+| Step | What | State |
+|---|---|---|
+| 6.1 | The foundation: packages and the apt steps that install them, as data | Done (2026-12-07) |
+| 6.2 | **Set up** in the app; the Runtime Manager then scans the guest | Done (2026-12-07) |
+| 6.3 | On the emulator: set up, then compile and run C, make, git, Python, HTTPS | Done (2026-12-07) |
+
+### 6.1 The foundation (2026-12-07)
+
+- `pd-install::foundation`: `ca-certificates`, `curl`, `git`, `build-essential` (gcc,
+  g++, make, C headers), `python3`, `less`. Steps: `apt-get update`, `apt-get install -y
+  --no-install-recommends …` (non-interactive), `apt-get clean`. Each is safe to run
+  again.
+- Pinning: apt checks every package against Ubuntu's signed index, but it cannot pin a
+  set of versions that stays installable. The release (24.04, pinned in the catalogue)
+  is the pin; package versions are that release's updates on the day of the set-up.
+- 2 tests.
+
+### 6.2 Set up in the app (2026-12-07)
+
+- **Controller** (`SetUpFoundation`, `CancelSetup`): opens the guest through its
+  launcher and runs the steps one at a time (30 minutes each at most). It reports "Step
+  2 of 3: Installing 6 packages". A failure keeps the end of apt's output. One set-up per
+  environment, none while it is being installed. When it succeeds, the guest becomes the
+  environment the Runtime Manager scans, and a scan starts. 3 tests; a mutation (failed
+  steps counted as passed) is caught.
+- **Diagnostics:** a **Developer tools** row under each installed environment the
+  catalogue knows (it uses apt): **Set up**, then progress with **Cancel**, then "Set up:
+  the Toolchains card lists what this environment has". A failure shows **Try again**.
+  1 presenter test.
+- **Bug found by the visual check, fixed:** after the first set-up, every tool Ubuntu did
+  not have showed as a *failure* ("node exited with code 127: /usr/bin/env: 'node': No
+  such file or directory"; `docs/evidence/stage6-toolchains-before-127-fix.png`). In a
+  PRoot guest, programs start through `env`, which answers 127 ("command not found",
+  POSIX). `pd-toolchain` now reads 127 as missing. 1 test.
+- **Real desktop app (Xvfb, release build, Ubuntu's proot opt-in):**
+  - The row offered **Set up** (`stage6-setup-offer.png`), then showed "Step 1 of 3:
+    Updating the package lists" with **Cancel** (`stage6-setup-running.png`).
+  - The first set-up took 82 s, and a second one 5.6 s (it only checks what is there).
+  - Toolchains: **4 of 12 found in Ubuntu 24.04 LTS 24.04.5, Linux (PRoot)**: Git
+    2.43.0, Python 3.12.3, C compiler 13.3.0, Make 4.3; the rest "Not found"
+    (`stage6-toolchains-in-ubuntu.png`).
+  - In the guest's terminal, `gcc` compiled a C program that printed "built in Ubuntu",
+    and `git --version` answered (`stage6-compile-in-ubuntu.png`). The `lesspipe`
+    warning is gone, because `less` is now installed.
+
+### 6.3 On the emulator (2026-12-07)
+
+Full CI run 47829022818: **all 15 jobs green**; emulator check **20/20 passed**. On top of
+the Stage 5 checks:
+
+- the three set-up steps, run exactly as the app runs them: **42 s** in all on the x86_64
+  emulator;
+- a C program compiled with `cc -O2` ran ("built here"); `make` ran a Makefile; `git
+  init` and a commit worked; Python 3 imported `ssl` and `sqlite3`; `curl` fetched
+  `https://cdimage.ubuntu.com/…/SHA256SUMS` (200), so the guest trusts the CA bundle;
+- start-up: median 31 ms per command.
+
+**Local gate:** `cargo xtask ci` passes. The emulator check's scripts were also run on
+the host before pushing, and printed the expected output.
+
+**Still open:**
+- A finished set-up is not remembered across restarts. After a restart the row offers
+  **Set up** again (5.6 s when nothing changed), and the Runtime Manager scans the
+  device again. Stage 8's Environment Manager is the place to record it.
+- The Runtime Manager scans one environment at a time: the device's, or the last guest
+  set up.
