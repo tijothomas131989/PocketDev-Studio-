@@ -93,7 +93,10 @@ EOF
     || { tail -40 "$WORK/talloc-configure.log"; exit 1; }
   make -j"$(nproc)" > "$WORK/talloc-make.log" 2>&1 || { tail -40 "$WORK/talloc-make.log"; exit 1; }
   mkdir -p "$WORK/talloc/lib" "$WORK/talloc/include"
-  "$AR" rcs "$WORK/talloc/lib/libtalloc.a" bin/default/talloc*.o
+  # With libreplace's objects: talloc calls its stand-ins (such as
+  # rep_memset_explicit) for what Bionic lacks.
+  "$AR" rcs "$WORK/talloc/lib/libtalloc.a" bin/default/talloc*.o \
+    $(find bin/default/lib/replace -name '*.o' ! -path '*/test/*')
   cp talloc.h "$WORK/talloc/include/"
 )
 
