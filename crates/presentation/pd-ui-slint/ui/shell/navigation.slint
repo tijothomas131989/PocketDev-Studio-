@@ -322,20 +322,27 @@ export component PocketDevNavigationRail inherits Rectangle {
     accessible-role: tab-list;
     accessible-label: "Navigation rail";
 
-    VerticalLayout {
-        padding-top: 12px;
-        spacing: 4px;
-        alignment: start;
-        AddButton {
-            layout: 1;
-            add => { root.add(); }
-        }
-        for d in root.destinations: NavItem {
-            destination: d;
-            selected: d.index == root.current;
-            layout: 1;
-            count: root.destinations.length;
-            navigate(i) => { root.navigate(i); }
+    // Scrolls when the window is short (a phone on its side), so the rail
+    // never makes the window taller than the screen.
+    Flickable {
+        content-height: max(self.height, rail-items.preferred-height);
+        interactive: rail-items.preferred-height > self.height;
+        rail-items := VerticalLayout {
+            padding-top: 12px;
+            padding-bottom: 12px;
+            spacing: 4px;
+            alignment: start;
+            AddButton {
+                layout: 1;
+                add => { root.add(); }
+            }
+            for d in root.destinations: NavItem {
+                destination: d;
+                selected: d.index == root.current;
+                layout: 1;
+                count: root.destinations.length;
+                navigate(i) => { root.navigate(i); }
+            }
         }
     }
     Rectangle {
@@ -360,20 +367,25 @@ export component PocketDevNavigationDrawer inherits Rectangle {
     accessible-role: tab-list;
     accessible-label: "Navigation drawer";
 
-    VerticalLayout {
-        padding-top: 12px;
-        spacing: 4px;
-        alignment: start;
-        AddButton {
-            layout: root.collapsed ? 3 : 2;
-            add => { root.add(); }
-        }
-        for d in root.destinations: NavItem {
-            destination: d;
-            selected: d.index == root.current;
-            layout: root.collapsed ? 3 : 2;
-            count: root.destinations.length;
-            navigate(i) => { root.navigate(i); }
+    Flickable {
+        content-height: max(self.height, drawer-items.preferred-height);
+        interactive: drawer-items.preferred-height > self.height;
+        drawer-items := VerticalLayout {
+            padding-top: 12px;
+            padding-bottom: 12px;
+            spacing: 4px;
+            alignment: start;
+            AddButton {
+                layout: root.collapsed ? 3 : 2;
+                add => { root.add(); }
+            }
+            for d in root.destinations: NavItem {
+                destination: d;
+                selected: d.index == root.current;
+                layout: root.collapsed ? 3 : 2;
+                count: root.destinations.length;
+                navigate(i) => { root.navigate(i); }
+            }
         }
     }
     Rectangle {

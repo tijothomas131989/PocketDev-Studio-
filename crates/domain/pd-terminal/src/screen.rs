@@ -106,6 +106,7 @@ impl Default for Modes {
 pub(crate) enum Charset {
     #[default]
     Ascii,
+
     /// DEC special graphics (line drawing), selected by `ESC ( 0`.
     DecSpecial,
 }
@@ -1125,14 +1126,20 @@ impl Screen {
         }
     }
 
-    /// Changes the size. Rows are not re-wrapped; shrinking moves the top
-    /// rows into the history (primary screen), growing pulls them back.
+    /// Changes the size. A new width re-wraps the main screen and its
+    /// history; a new height alone moves the top rows into the history
+    /// (shrinking) or pulls them back (growing). The alternate screen is
+    /// cut or padded: its programs redraw it.
     pub fn resize(&mut self, cols: usize, lines: usize) {
         let (cols, lines) = clamp_size(cols, lines);
         if cols == self.cols && lines == self.lines {
             return;
         }
         let bg = Color::Default;
+        let reflowed = cols != self.cols;
+        // The text flows to the new width, so nothing is cut off and
+        // turning the phone back restores it.
+        let pending = reflowed && self.reflow_primary(cols, lines);
         for row in self.primary.iter_mut().chain(self.alternate.iter_mut()) {
             row.resize(cols, bg);
         }
@@ -1140,7 +1147,9 @@ impl Screen {
 
         // Primary screen.
         let mut cursor_shift: isize = 0;
-        if lines < self.lines {
+        if reflowed {
+            // Done by the reflow.
+        } else if lines < self.lines {
             let mut excess = self.lines - lines;
             let cursor_row = if self.alt_active {
                 self.saved_primary.map_or(0, |s| s.cursor.row)
@@ -1191,7 +1200,7 @@ impl Screen {
         self.lines = lines;
         self.cursor.row = self.cursor.row.min(lines - 1);
         self.cursor.col = self.cursor.col.min(cols - 1);
-        self.cursor.pending_wrap = false;
+        self.cursor.pending_wrap = pending;
         for s in [&mut self.saved_primary, &mut self.saved_alternate]
             .into_iter()
             .flatten()
@@ -1239,6 +1248,154 @@ fn dec_special(c: char) -> char {
         '~' => '·',
         other => other,
     }
+}
+
+impl Screen {
+    /// Re-wraps the main screen's lines, history included, at `cols`, and
+    /// fits the result into `lines` rows with the cursor's line on screen.
+    fn reflow_primary(&mut self, cols: usize, lines: usize) -> bool {
+        let blank = Cell::blank(Color::Default);
+        let saved = self.alt_active;
+        let cursor = if saved {
+            self.saved_primary.map_or((0, 0), |s| {
+                (
+                    s.cursor.row,
+                    s.cursor.col + usize::from(s.cursor.pending_wrap),
+                )
+            })
+        } else {
+            (
+                self.cursor.row,
+                self.cursor.col + usize::from(self.cursor.pending_wrap),
+            )
+        };
+        let old_history = self.history.len();
+        let last = self
+            .primary
+            .iter()
+            .rposition(|r| r.cells.iter().any(|c| *c != blank))
+            .map_or(cursor.0, |l| l.max(cursor.0));
+        let rows: Vec<Row> = self
+            .history
+            .drain(..)
+            .chain(self.primary.drain(..).take(last + 1))
+            .collect();
+        let cursor_row = old_history + cursor.0;
+
+        let mut out: Vec<Row> = Vec::new();
+        let mut at = (0, 0, false);
+        let mut line: Vec<Cell> = Vec::new();
+        let mut mark: Option<usize> = None;
+        let count = rows.len();
+        let mut after_wrap = false;
+        for (i, row) in rows.into_iter().enumerate() {
+            // A wide character that did not fit left a blank before it.
+            if after_wrap
+                && row.cells.first().is_some_and(Cell::is_wide)
+                && line.last() == Some(&blank)
+            {
+                line.pop();
+            }
+            if i == cursor_row {
+                mark = Some(line.len() + cursor.1);
+            }
+            let wrapped = row.wrapped && i + 1 < count;
+            after_wrap = wrapped;
+            line.extend(row.cells);
+            if !wrapped
+                && let Some(p) = rewrap(&mut out, std::mem::take(&mut line), cols, mark.take())
+            {
+                at = p;
+            }
+        }
+
+        let start = out.len().saturating_sub(lines).min(at.0);
+        let screen: Vec<Row> = out.split_off(start);
+        let kept = if self.history_limit == 0 {
+            0
+        } else {
+            out.len().min(self.history_limit)
+        };
+        let dropped = out.len() - kept;
+        self.history = out.into_iter().skip(dropped).collect();
+        self.pushed = (self.pushed + start as u64).saturating_sub(old_history as u64);
+        self.primary = screen;
+        self.primary.truncate(lines);
+        self.primary.resize(lines, Row::blank(cols, Color::Default));
+        let row = at.0 - start;
+        let col = at.1.min(cols - 1);
+        if saved {
+            if let Some(s) = &mut self.saved_primary {
+                s.cursor.row = row;
+                s.cursor.col = col;
+                s.cursor.pending_wrap = at.2;
+            }
+            false
+        } else {
+            self.cursor.row = row;
+            self.cursor.col = col;
+            at.2
+        }
+    }
+}
+
+/// Wraps one logical line into rows of `cols` cells, appended to `out`.
+/// `mark` is the cursor's cell in the line; its new (row, column) in `out`
+/// is returned, with whether it sits after a full row (pending wrap).
+/// Trailing blank cells are dropped (up to the cursor), and a
+/// wide character never splits across rows.
+fn rewrap(
+    out: &mut Vec<Row>,
+    mut line: Vec<Cell>,
+    cols: usize,
+    mark: Option<usize>,
+) -> Option<(usize, usize, bool)> {
+    let blank = Cell::blank(Color::Default);
+    let mut len = line.len();
+    while len > 0 && line[len - 1] == blank {
+        len -= 1;
+    }
+    if let Some(m) = mark {
+        len = len.max(m);
+    }
+    line.resize(len, blank);
+    let mut found = None;
+    let mut row: Vec<Cell> = Vec::with_capacity(cols);
+    let mut i = 0;
+    while i < line.len() {
+        let cell = line[i];
+        let width = if cell.is_wide() { 2 } else { 1 };
+        if row.len() + width > cols {
+            row.resize(cols, blank);
+            out.push(Row {
+                cells: std::mem::replace(&mut row, Vec::with_capacity(cols)),
+                wrapped: true,
+            });
+        }
+        if mark == Some(i) {
+            found = Some((out.len(), row.len(), false));
+        }
+        row.push(cell);
+        if width == 2 {
+            let spacer = line.get(i + 1).copied().filter(Cell::is_spacer);
+            row.push(spacer.unwrap_or(blank));
+            i += usize::from(spacer.is_some());
+        }
+        i += 1;
+    }
+    if mark.is_some() && found.is_none() {
+        found = Some(if row.len() >= cols {
+            (out.len(), cols - 1, true)
+        } else {
+            (out.len(), row.len(), false)
+        });
+    }
+    row.resize(cols, blank);
+    out.push(Row {
+        cells: row,
+        wrapped: false,
+    });
+    found
 }
 
 #[cfg(test)]

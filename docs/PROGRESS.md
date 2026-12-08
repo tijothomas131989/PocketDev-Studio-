@@ -2268,3 +2268,26 @@ clippy with its `cfg` pointed at Linux.
   formats by unit tests in `pd-app` (the install line is run in a real `sh`).
 - **Not yet:** a native file dialog on the desktop (use Path); pausing under proot
   is to be confirmed on a real phone.
+
+### U4/U5 fix 1 — found on a real phone (2026-12-08)
+
+- **Text lost on rotation:** a new width cut every row on screen to that width,
+  and widening never brought the text back (each wrapped line lost the columns
+  past the narrowest width it went through). The main screen and its history
+  now re-wrap to the new width, keeping the cursor with its text; a wide
+  character never splits. The alternate screen is left to its program.
+- **"groups: cannot find name for group ID 3003" in Ubuntu:** Android gives the
+  app's processes groups (inet, everybody, the app's own) that the guest's
+  `/etc/group` does not list. They are added, as `aid_*`, before a session
+  starts.
+- **`/proc/version`** is hidden from apps on Android 13+; the guest now sees a
+  stand-in line with the kernel's release.
+- **Tab names:** "Ubuntu 24.04 LTS 3", not "Ubuntu 24.04 LTS 24.04.5 3".
+- **Nothing scrolled with the phone on its side:** the navigation rail (shown
+  on a wide window) was taller than the screen and stretched the whole window,
+  so no page had anything to scroll. The rail and the drawer scroll on their
+  own now. A short window also hides the Terminal's card header and resource
+  strip (Inspect shows the same) and lets the screen shrink to 3 lines.
+- **Tests:** three re-wrap tests in `pd-terminal`, the groups and version lines
+  in `pd-exec`, and a landscape pass in `tests/adaptive_layout.rs` (800×360 and
+  740×330, every page), which fails without the rail fix.

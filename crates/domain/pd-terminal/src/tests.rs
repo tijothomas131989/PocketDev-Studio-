@@ -520,12 +520,14 @@ fn shrinking_drops_empty_rows_below_the_cursor_first() {
 }
 
 #[test]
-fn narrowing_truncates_rows_and_clamps_the_cursor() {
+fn narrowing_rewraps_and_clamps_the_cursor() {
     let mut t = term(8, 2);
     t.feed("abcde漢".as_bytes());
     t.screen_mut().resize(6, 2);
+    // The wide character does not fit after "abcde": it moves down.
     assert_eq!(row(&t, 0), "abcde");
-    assert_eq!(t.screen().cursor_position().1, 5);
+    assert_eq!(row(&t, 1), "漢");
+    assert_eq!(t.screen().cursor_position(), (1, 2));
     t.feed(b"\x1b[1;1H\x1b[9C");
     assert_eq!(t.screen().cursor_position().1, 5);
 }
@@ -546,6 +548,57 @@ fn resize_while_on_the_alternate_screen_keeps_the_primary() {
     t.feed(b"\x1b[?1049l");
     assert_eq!(text(&t), "3\n4");
     assert_eq!(t.screen().cursor_position(), (1, 1));
+}
+
+#[test]
+fn a_new_width_rewraps_and_loses_nothing() {
+    // Reported from a phone: turning it cut wrapped lines to the narrower
+    // width for good.
+    let mut t = term(10, 4);
+    t.feed(b"$ echo abcdefghijklmn\r\nabcdefghijklmn\r\n$ ");
+    assert_eq!(text(&t), "n\nabcdefghij\nklmn\n$");
+    let all = t.screen().all_text();
+    // Narrower, then wider: the same text, re-wrapped.
+    t.screen_mut().resize(6, 4);
+    assert_eq!(t.screen().all_text(), all);
+    t.screen_mut().resize(30, 4);
+    assert_eq!(t.screen().all_text(), all);
+    assert_eq!(text(&t), "$ echo abcdefghijklmn\nabcdefghijklmn\n$\n");
+    // The cursor stays after the prompt, and typing goes on from there.
+    assert_eq!(t.screen().cursor_position(), (2, 2));
+    t.feed(b"ls");
+    assert_eq!(row(&t, 2), "$ ls");
+    assert_eq!(t.screen().history_len(), 0);
+}
+
+#[test]
+fn rewrapping_keeps_the_cursor_line_on_screen_and_the_rest_in_history() {
+    let mut t = term(8, 3);
+    t.feed(b"one\r\ntwo\r\nthree\r\nfour\r\n12345678abcd");
+    assert_eq!(t.screen().cursor_position(), (2, 4));
+    t.screen_mut().resize(4, 3);
+    // "12345678abcd" is three rows now; the cursor follows its "d".
+    assert_eq!(text(&t), "1234\n5678\nabcd");
+    // After the last column, the next character wraps first.
+    assert_eq!(t.screen().cursor_position(), (2, 3));
+    t.feed(b"!");
+    assert_eq!(text(&t), "5678\nabcd\n!");
+    t.feed(b"\x08\x08\x1b[K");
+    assert_eq!(t.screen().all_text(), "one\ntwo\nthree\nfour\n12345678abcd");
+    t.screen_mut().resize(12, 3);
+    assert_eq!(text(&t), "three\nfour\n12345678abcd");
+}
+
+#[test]
+fn rewrapping_never_splits_a_wide_character() {
+    let mut t = term(5, 3);
+    t.feed("ab漢字cd".as_bytes());
+    t.screen_mut().resize(3, 3);
+    assert_eq!(t.screen().all_text(), "ab漢字cd");
+    // "ab" | "漢" | "字c" | "d": the screen shows the last three.
+    assert_eq!(row(&t, 0), "漢");
+    assert_eq!(row(&t, 1), "字c");
+    assert_eq!(row(&t, 2), "d");
 }
 
 // ---- Selection ----------------------------------------------------------------------

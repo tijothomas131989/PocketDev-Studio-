@@ -6,6 +6,7 @@
 //! - resizing across every breakpoint keeps UI state;
 //! - transient overlays close on a size class change (law 6);
 //! - every screen fits a 320 px phone, also at 200% text;
+//! - every screen fits a phone on its side (short and wide);
 //! - arrow keys (keyboard, TV D-pad) move between destinations.
 //!
 //! One test function: Slint's platform is per process and single-threaded.
@@ -387,6 +388,35 @@ fn adaptive_layout_end_to_end() -> Result<(), Box<dyn std::error::Error>> {
             "Workspace at {override_px}px text: {over:#?}"
         );
     }
+    // 9. A phone on its side (reported from a device: nothing scrolled).
+    //    The rail must not make the window taller than the screen, so each
+    //    page keeps its own scrolling, and the Terminal's command line is
+    //    on screen.
+    app.set_font_size_override(0.0);
+    for (w, h) in [(800_u32, 360_u32), (740, 330)] {
+        for route in Route::ALL {
+            controller.dispatch(AppCommand::Navigate(route));
+            resize(&screen, w, h);
+            assert!(app.get_short_height(), "{w}x{h} is short");
+            let rail = ElementHandle::find_by_accessible_label(&app, "Navigation rail")
+                .next()
+                .expect("the rail shows on a wide phone");
+            let bottom = rail.absolute_position().y + rail.size().height;
+            assert!(
+                bottom <= px(h) + 0.5,
+                "{route} at {w}x{h}: the content is {bottom} px tall"
+            );
+        }
+        controller.dispatch(AppCommand::Navigate(Route::Terminal));
+        resize(&screen, w, h);
+        let line = ElementHandle::find_by_accessible_label(&app, "Command line")
+            .next()
+            .expect("the command line");
+        let bottom = line.absolute_position().y + line.size().height;
+        assert!(bottom <= px(h), "command line ends at {bottom} in {w}x{h}");
+    }
+    resize(&screen, 320, H);
+
     // State is still intact after all of it.
     assert_eq!(app.get_tap_count(), 3);
     assert_eq!(app.get_draft_text(), "survives resizing");

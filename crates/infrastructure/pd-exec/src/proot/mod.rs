@@ -12,6 +12,7 @@
 //! all in its process group). Terminals go through the device's pty.
 
 mod args;
+mod prepare;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -169,7 +170,7 @@ impl ProotEnvironment {
     ///
     /// # Errors
     /// Not Linux or Android, proot missing, or not a root file system.
-    pub fn new(proot: ProotConfig, guest: ProotGuest) -> Result<Self, ProotError> {
+    pub fn new(proot: ProotConfig, mut guest: ProotGuest) -> Result<Self, ProotError> {
         if !SUPPORTED {
             return Err(ProotError::Unsupported);
         }
@@ -183,6 +184,7 @@ impl ProotEnvironment {
         let shell = guest_shell(&guest.rootfs).ok_or(ProotError::NotARootfs(rootfs))?;
         std::fs::create_dir_all(&proot.tmp_dir)
             .map_err(|e| ProotError::TmpDir(proot.tmp_dir.display().to_string(), e.to_string()))?;
+        prepare::prepare(&mut guest);
         tracing::info!(
             target: "pd::proot",
             "{} at {}: shell {shell}",
@@ -227,7 +229,8 @@ impl pd_ports::GuestLauncher for ProotLauncher {
     ) -> Result<Arc<dyn ExecutionEnvironment>, String> {
         let guest = ProotGuest {
             id: record.id.to_string(),
-            name: format!("{} {}", record.name, record.version),
+            // The name already carries the release ("Ubuntu 24.04 LTS").
+            name: record.name.clone(),
             rootfs: PathBuf::from(&record.path),
             binds: ProotGuest::standard_binds(),
         };

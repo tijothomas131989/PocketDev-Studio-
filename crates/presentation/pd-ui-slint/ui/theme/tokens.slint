@@ -71,6 +71,9 @@ export enum WindowSizeClass { compact, medium, expanded, large, extra-large }
 
 export global PdLayout {
     in property <WindowSizeClass> size-class: WindowSizeClass.compact;
+    // The window is short (a phone on its side): screens drop what can be
+    // reached another way.
+    in property <bool> short-height;
     // Workspace panes side by side: 1, 2 (Expanded, Large) or 3 (Extra large).
     out property <int> panes: size-class == WindowSizeClass.extra-large ? 3
         : size-class == WindowSizeClass.expanded || size-class == WindowSizeClass.large ? 2 : 1;
@@ -82,5 +85,5 @@ export global PdLayout {
     out property <bool> uses-rail: size-class == WindowSizeClass.medium;
     out property <bool> uses-drawer: !uses-bottom-bar && !uses-rail;
     // Page padding grows with the window; content never exceeds a readable width.
-    out property <length> page-padding: size-class == WindowSizeClass.compact ? 12px : 24px;
+    out property <length> page-padding: size-class == WindowSizeClass.compact || short-height ? 12px : 24px;
 }

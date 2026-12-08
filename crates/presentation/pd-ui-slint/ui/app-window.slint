@@ -182,6 +182,7 @@ export component AppWindow inherits Window {
         : root.width >= 1200px ? WindowSizeClass.large
         : root.width >= 840px ? WindowSizeClass.expanded
         : root.width >= 600px ? WindowSizeClass.medium : WindowSizeClass.compact;
+    out property <bool> short-height: root.height < 500px;
     out property <bool> overlay-open: root.quick-actions-open || root.add-open;
     private property <bool> quick-actions-open;
     private property <bool> add-open;
@@ -189,8 +190,12 @@ export component AppWindow inherits Window {
 
     init => {
         PdLayout.size-class = root.size-class;
+        PdLayout.short-height = root.short-height;
         PdType.platform-body = root.platform-rem;
         back-scope.focus();
+    }
+    changed short-height => {
+        PdLayout.short-height = root.short-height;
     }
     changed size-class => {
         PdLayout.size-class = root.size-class;
